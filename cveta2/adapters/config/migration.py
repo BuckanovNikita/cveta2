@@ -3,6 +3,7 @@
 Never touches a global configuration.
 """
 
+import errno
 import hashlib
 import os
 import stat
@@ -204,6 +205,8 @@ _OBSTACLE_REASONS: Final[dict[MigrationObstacle, str]] = {
 }
 # Reads of the personal file, the last one confirming the bytes the replace is built from.
 _PASSES: Final = 3
+# fsync errors that mean "a directory cannot be synced here", not "the write failed".
+_UNSYNCABLE: Final = frozenset({errno.EINVAL, errno.ENOTSUP, errno.EBADF})
 
 
 class PersonalMigrationBlockedError(ManagedError):
@@ -266,15 +269,23 @@ def _exists(path: Path) -> bool:
         return False
 
 
+def _is_file(path: Path) -> bool:
+    """Tell whether *path* is a regular file; a path that cannot be checked counts as none."""
+    try:
+        return path.is_file()
+    except OSError:
+        return False
+
+
 def _reference(raw: Mapping[object, object], personal: Path, selected_global: Path | None) -> str | None:
     """Choose the reference to write: the selected global file, else the file's own usable reference."""
     if selected_global is not None:
         try:
             selected = selected_global.expanduser()
-            if selected.exists():
+            if _is_file(selected):
                 return str(selected.resolve())
         except (OSError, RuntimeError):
-            pass  # a selection that cannot be checked is not usable
+            pass  # a selection that cannot be resolved is not usable
     value = raw.get("global_config")
     if value is None:
         value = raw.get("project_config")
@@ -284,7 +295,7 @@ def _reference(raw: Mapping[object, object], personal: Path, selected_global: Pa
     candidate = Path(value)
     if not candidate.is_absolute():
         candidate = personal.parent / candidate
-    return value if _exists(candidate) else None
+    return value if _is_file(candidate) else None
 
 
 def _obstacle(target: Path, status: os.stat_result) -> MigrationObstacle | None:
@@ -306,6 +317,22 @@ def _backup_bytes(candidate: Path, status: os.stat_result) -> bytes | None:
         return candidate.read_bytes()
     except OSError:
         return None
+
+
+def _sync_directory(directory: Path) -> None:
+    """Commit *directory*'s entries to disk, so a backup link survives a crash after the replace."""
+    try:
+        descriptor = os.open(directory, os.O_RDONLY)
+    except OSError:
+        return  # a directory that cannot be opened (Windows, or no read permission) cannot be synced
+    try:
+        os.fsync(descriptor)
+    except OSError as error:
+        # A platform or filesystem that cannot sync a directory says so; any other error is a failed write.
+        if error.errno not in _UNSYNCABLE:
+            raise
+    finally:
+        os.close(descriptor)
 
 
 def _write_backup(target: Path, content: bytes) -> Path:
@@ -367,6 +394,7 @@ def migrate_personal_file(personal: Path, *, selected_global: Path | None) -> Pe
         payload = config_yaml_bytes(migrated.document)
         try:
             backup = _write_backup(target, content)
+            _sync_directory(backup.parent)
         except OSError as error:
             raise PersonalMigrationBlockedError(target, "write_failed", type(error).__name__) from error
         current = _read_regular(target)

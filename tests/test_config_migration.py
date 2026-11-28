@@ -1,8 +1,10 @@
 """Keep-list builder and on-disk one-step migration of a personal configuration."""
 
+import errno
 import hashlib
 import os
 import stat
+from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import patch
 
@@ -265,6 +267,27 @@ def test_a_reference_that_cannot_be_checked_gives_a_standalone_file(tmp_path: Pa
     assert result.report.reference_dropped is True
 
 
+def test_a_directory_as_the_selected_global_file_gives_a_standalone_file(tmp_path: Path) -> None:
+    path = write_layout(tmp_path, OLD_LAYOUTS["v0.1.0"])
+    folder = tmp_path / "team-folder"
+    folder.mkdir()
+    result = _migrate(path, folder)
+    raw = read_config(path)
+    assert "schema_version" not in raw
+    assert "global_config" not in raw
+    assert result.report.attached is False
+
+
+def test_a_directory_as_the_own_reference_gives_a_standalone_file(tmp_path: Path) -> None:
+    (tmp_path / "team-folder").mkdir()
+    path = _old(tmp_path, global_config="team-folder")
+    result = _migrate(path)
+    raw = read_config(path)
+    assert "schema_version" not in raw
+    assert "global_config" not in raw
+    assert result.report.reference_dropped is True
+
+
 def test_an_absolute_own_reference_is_kept_as_written(tmp_path: Path) -> None:
     (tmp_path / "team").mkdir()
     team = write_team(tmp_path / "team")
@@ -480,17 +503,80 @@ def test_a_dangling_symlink_or_a_symlink_to_a_directory_is_left_alone(tmp_path: 
     assert list(tmp_path.rglob("*.bak")) == []
 
 
-def _rewrite_after_backup(monkeypatch: pytest.MonkeyPatch, texts: list[str]) -> None:
-    """Follow every backup write with another writer saving the next of *texts* to the file."""
+def _after_backup(monkeypatch: pytest.MonkeyPatch, actions: list[Callable[[Path], object]]) -> None:
+    """Follow every backup write with another writer applying the next of *actions* to the file."""
     write_backup = migration._write_backup
-    remaining = iter(texts)
+    remaining = iter(actions)
 
-    def rewriting_backup(target: Path, content: bytes) -> Path:
+    def interfered_backup(target: Path, content: bytes) -> Path:
         backup = write_backup(target, content)
-        target.write_text(next(remaining), encoding="utf-8")
+        next(remaining)(target)
         return backup
 
-    monkeypatch.setattr(migration, "_write_backup", rewriting_backup)
+    monkeypatch.setattr(migration, "_write_backup", interfered_backup)
+
+
+def _rewrite_after_backup(monkeypatch: pytest.MonkeyPatch, texts: list[str]) -> None:
+    """Follow every backup write with another writer saving the next of *texts* to the file."""
+
+    def rewrite(text: str) -> Callable[[Path], object]:
+        return lambda target: target.write_text(text, encoding="utf-8")
+
+    _after_backup(monkeypatch, [rewrite(text) for text in texts])
+
+
+def test_a_file_removed_after_the_backup_is_left_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = write_layout(tmp_path, OLD_LAYOUTS["v0.1.0"])
+    _after_backup(monkeypatch, [Path.unlink])
+    assert migrate_personal_file(path, selected_global=None) is None
+    assert not path.exists()
+
+
+def _watch_directory_syncs(monkeypatch: pytest.MonkeyPatch, path: Path, error: int | None) -> list[tuple[int, bytes]]:
+    """Record the inode and the personal file's bytes at every directory fsync; fail those with *error*."""
+    real_fsync = os.fsync
+    synced: list[tuple[int, bytes]] = []
+
+    def fsync(descriptor: int) -> None:
+        status = os.fstat(descriptor)
+        if not stat.S_ISDIR(status.st_mode):
+            real_fsync(descriptor)
+            return
+        synced.append((status.st_ino, path.read_bytes()))
+        if error is not None:
+            raise OSError(error, os.strerror(error))
+        real_fsync(descriptor)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    return synced
+
+
+def test_the_backup_directory_is_synced_before_the_replace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = write_layout(tmp_path, OLD_LAYOUTS["v0.1.0"])
+    original = path.read_bytes()
+    synced = _watch_directory_syncs(monkeypatch, path, None)
+    _migrate(path)
+    assert synced == [(tmp_path.stat().st_ino, original)]
+
+
+def test_a_directory_that_cannot_be_synced_here_does_not_stop_the_migration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = write_layout(tmp_path, OLD_LAYOUTS["v0.1.0"])
+    _watch_directory_syncs(monkeypatch, path, errno.EINVAL)
+    assert "sync_roots" not in read_config(_migrate(path).path)
+
+
+def test_a_failed_directory_sync_stops_the_migration_and_keeps_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = write_layout(tmp_path, OLD_LAYOUTS["v0.1.0"])
+    original = path.read_bytes()
+    _watch_directory_syncs(monkeypatch, path, errno.EIO)
+    with pytest.raises(PersonalMigrationBlockedError) as caught:
+        migrate_personal_file(path, selected_global=None)
+    assert caught.value.obstacle == "write_failed"
+    assert path.read_bytes() == original
 
 
 def test_a_file_rewritten_meanwhile_to_a_current_layout_is_not_replaced(
