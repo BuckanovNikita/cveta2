@@ -208,6 +208,9 @@ class Catalog:
     pieces: set[str] = field(default_factory=set)
     hints: set[str] = field(default_factory=set)
     contexts: set[str] = field(default_factory=set)
+    versions: set[str] = field(default_factory=set)
+    task_choices: set[str] = field(default_factory=set)
+    choice_separator: str | None = None
     decisions: list[str] = field(default_factory=list)
     captions: set[str] = field(default_factory=set)
     wrappers: dict[str, str] = field(default_factory=dict)
@@ -253,11 +256,27 @@ def _read_wrapper(catalog: Catalog, fn: ast.FunctionDef, bindings: Bindings) -> 
 
 def _read_fragment(catalog: Catalog, function: str, node: ast.AST, bindings: Bindings) -> None:
     if isinstance(node, ast.Return) and node.value is not None:
+        if (
+            function == "_format_task_choices"
+            and isinstance(node.value, ast.Call)
+            and isinstance(node.value.func, ast.Attribute)
+        ):
+            separator = node.value.func.value
+            if (
+                node.value.func.attr == "join"
+                and isinstance(separator, ast.Constant)
+                and isinstance(separator.value, str)
+            ):
+                catalog.choice_separator = separator.value
         # These callbacks return the displayed validation error or failed transfer.
         if function in {"_validate_hex_color", "_sync_project"}:
             catalog.roots.update(_templates(node.value, bindings))
-        if function in {"_split_missing", "_version", "_place", "_journal_recovery_hint"}:
+        if function == "_version":
+            catalog.versions.update(_templates(node.value, bindings))
+        if function in {"_split_missing", "_place", "_journal_recovery_hint"}:
             catalog.pieces.update(_templates(node.value, bindings))
+    elif isinstance(node, ast.JoinedStr) and function == "_format_task_choices":
+        catalog.task_choices.update(_templates(node, bindings))
     elif isinstance(node, ast.JoinedStr) and function in {
         "_error_details",
         "_roots",
@@ -370,6 +389,9 @@ _VALUE_PATTERNS = (
 
 
 def _part_pattern(expr: str, index: int) -> str:
+    for prefix, group in (("_version(", "version"), ("_format_task_choices(", "choices")):
+        if expr.startswith(prefix):
+            return rf"(?P<{group}{index}>.+?)"
     if kind := _PART_KINDS.get(expr):
         return rf"(?P<{kind}{index}>[\s\S]+)"
     if expr == "issues[0]['msg']":
@@ -404,12 +426,14 @@ class Messages:
         """Index complete messages and each family of interpolated text."""
         self.catalog = catalog
         self.indices = {
-            kind: self._compile(templates, structured=kind == "field")
+            kind: self._compile(templates, structured=kind in {"field", "task"})
             for kind, templates in {
                 "root": catalog.roots,
                 "cause": catalog.roots,
                 "hint": catalog.hints,
                 "context": catalog.contexts,
+                "version": catalog.versions,
+                "task": catalog.task_choices,
                 "inner": catalog.pieces | catalog.roots,
                 "field": {t for t in catalog.pieces if "item['msg']" in t},
             }.items()
@@ -430,7 +454,13 @@ class Messages:
         """Require every fixed part and recursively match interpolated diagnostics."""
         if _external_example(value, external):
             return True
-        if kind not in {"root", "hint", "context"} and re.fullmatch(PLACEHOLDER, value):
+        if kind == "choices":
+            separator = self.catalog.choice_separator
+            return separator is not None and any(
+                re.fullmatch(f"{item.pattern}(?:{re.escape(separator)}{item.pattern})*", value)
+                for item in self.indices["task"][1]
+            )
+        if kind in {"inner", "field", "cause"} and re.fullmatch(PLACEHOLDER, value):
             return True
         literals, patterns = self.indices[kind]
         if value in literals:
