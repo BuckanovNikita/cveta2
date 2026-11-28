@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from cveta2.adapters.config.projects_cache import OrgProjects
+from cveta2.domain.errors import InteractiveModeRequiredError
 from cveta2.domain.models import OrganizationInfo, ProjectInfo
 from cveta2.interfaces.commands.interactive.entities import (
     _NEXT_ORG_VALUE,
@@ -15,6 +16,13 @@ from cveta2.interfaces.commands.interactive.entities import (
 )
 
 _ENTITIES = "cveta2.interfaces.commands.interactive.entities"
+
+
+@pytest.fixture(autouse=True)
+def interactive_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Simulate a terminal user; the non-interactive tests set the variable back."""
+    monkeypatch.delenv("CVETA2_NO_INTERACTIVE", raising=False)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
 
 
 def _pages() -> list[OrgProjects]:
@@ -107,3 +115,27 @@ def test_no_projects_anywhere_exits() -> None:
         pytest.raises(SystemExit),
     ):
         select_project(client)
+
+
+@pytest.mark.parametrize(
+    "projects",
+    [[ProjectInfo(id=1, name="personal-proj")], []],
+    ids=["with-projects", "no-projects"],
+)
+def test_non_interactive_run_refuses_before_scanning_cvat(
+    monkeypatch: pytest.MonkeyPatch, projects: list[ProjectInfo]
+) -> None:
+    """Without a terminal the picker must not walk CVAT or write the cache first."""
+    monkeypatch.setenv("CVETA2_NO_INTERACTIVE", "true")
+    client = _client(org=None)
+    client.list_organizations.return_value = [OrganizationInfo(slug="acme", name="Acme")]
+    client.list_projects.return_value = projects
+    with (
+        patch(f"{_ENTITIES}.load_orgs_cache", return_value=[]),
+        patch(f"{_ENTITIES}.save_orgs_cache") as save_cache,
+        pytest.raises(InteractiveModeRequiredError, match="--project / -p"),
+    ):
+        select_project(client)
+    client.list_organizations.assert_not_called()
+    client.list_projects.assert_not_called()
+    save_cache.assert_not_called()
