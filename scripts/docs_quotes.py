@@ -2,12 +2,14 @@
 
 import ast
 import re
+from collections import defaultdict
 from dataclasses import dataclass, field
+from functools import cache
 from itertools import product
 from pathlib import Path
 
 HEADING = re.compile(r"^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$")
-SPAN = re.compile(r"`([^`]+)`|«([^«»]+)»|“([^“”]+)”")
+SPAN = re.compile(r'`([^`]+)`|«([^«»]+)»|“([^“”]+)”|"([^"]+)"')
 COMMAND = re.compile(r"^(?:cveta2|uv run|python|export|task)(?:\s|$)")
 PLACEHOLDER = r"(?:<[^<>\n]+>|…|\.\.\.)"
 # An example value can be a path, number, identifier, quoted value or comma-separated list.
@@ -43,7 +45,11 @@ def _spans(line: str, number: int, *, message: bool = False) -> list[Quote]:
             or re.fullmatch(r"(?:[a-z_]+: (?:true|false|[0-9]+)|(?:--?[\w-]+)(?: [^ ]+){0,3})", value)
         ):
             continue
-        if (" " in value or message) and not re.fullmatch(r"(?:--?[\w-]+(?:[ /]+--?[\w-]+)*|[\w./-]+)", value):
+        one_word = re.fullmatch(r"[^\W\d_]+[.!?]", value) is not None
+        quoted_prose = (match[1] is None or "сообщени" in line.casefold() or message) and one_word
+        if quoted_prose or (
+            (" " in value or message) and not re.fullmatch(r"(?:--?[\w-]+(?:[ /]+--?[\w-]+)*|[\w./-]+)", value)
+        ):
             quotes.append(Quote(number, value, external))
     return quotes
 
@@ -306,9 +312,18 @@ def _read_function(
         catalog.roots.add("\n".join(prompts))
 
 
-def _catalog(root: Path) -> Catalog:
-    """Collect formatter inputs from product code at their point of use."""
-    catalog = Catalog()
+@dataclass
+class Module:
+    """A parsed module and top-level constants used by its diagnostic emitters."""
+
+    path: Path
+    tree: ast.Module
+    constants: Bindings
+    functions: list[ast.FunctionDef]
+
+
+def _modules(root: Path) -> list[Module]:
+    modules = []
     for file in sorted((root / "cveta2").rglob("*.py")):
         tree = ast.parse(file.read_text(encoding="utf-8"))
         constants = {
@@ -320,9 +335,132 @@ def _catalog(root: Path) -> Catalog:
             for target in node.targets
             if isinstance(target, ast.Name)
         }
-        catalog.hints.update(v for k, v in constants.items() if k.endswith("_HINT"))
         functions = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)]
-        by_name = {fn.name: fn for fn in functions}
+        modules.append(Module(file.relative_to(root), tree, constants, functions))
+    return modules
+
+
+def _entry_points(cli: Module) -> dict[str, set[str]]:
+    registry = next(fn for fn in cli.functions if fn.name == "_command_specs")
+    commands = next(node for node in ast.walk(registry) if isinstance(node, ast.Return))
+    if not isinstance(commands.value, (ast.Tuple, ast.List)):
+        raise TypeError("Cannot locate the command registry")
+    return {
+        str(command.args[0].value): {
+            n.id for n in ast.walk(command) if isinstance(n, ast.Name) and n.id.startswith("run_")
+        }
+        for command in commands.value.elts
+        if isinstance(command, ast.Call) and isinstance(command.args[0], ast.Constant)
+    }
+
+
+def _active_handlers(modules: list[Module]) -> dict[str, set[ast.FunctionDef]]:
+    """Follow calls and callback references from each command's registered handler."""
+    cli = next(m for m in modules if m.path.as_posix() == "cveta2/interfaces/cli.py")
+    incoming = [m for m in modules if m.path.is_relative_to("cveta2/interfaces/commands")]
+    by_name: dict[str, set[ast.FunctionDef]] = defaultdict(set)
+    for module in incoming:
+        for fn in module.functions:
+            by_name[fn.name].add(fn)
+    edges: dict[ast.FunctionDef, set[ast.FunctionDef]] = defaultdict(set)
+    for module in incoming:
+        local = {fn.name: {fn} for fn in module.functions}
+        for fn in module.functions:
+            for node in ast.walk(fn):
+                if isinstance(node, ast.Name):
+                    edges[fn].update(local.get(node.id, by_name.get(node.id, set())))
+                elif isinstance(node, ast.Attribute):
+                    edges[fn].update(by_name.get(node.attr, set()))
+    return {
+        command: _reachable({fn for entry in entries for fn in by_name[entry]}, edges)
+        for command, entries in _entry_points(cli).items()
+    }
+
+
+def _reachable(
+    entries: set[ast.FunctionDef], edges: dict[ast.FunctionDef, set[ast.FunctionDef]]
+) -> set[ast.FunctionDef]:
+    reached: set[ast.FunctionDef] = set()
+    pending = list(entries)
+    while pending:
+        fn = pending.pop()
+        if fn not in reached:
+            reached.add(fn)
+            pending.extend(edges[fn])
+    return reached
+
+
+# Operation packages implement named use cases. Config, shared models and transport errors
+# can be used across commands. Incoming interfaces use handler reachability instead.
+_OPERATIONS = {
+    "managed": {"dataset"},
+    "convert": {"convert"},
+    "upload": {"upload"},
+    "task_ops": {"task"},
+    "whats_new": {"whats-new"},
+    "merge": {"merge"},
+    "fetch_draft": {"fetch"},
+    "fetch": {"fetch", "fetch-task"},
+    "dataset_bundle": {"verify", "upload-dataset", "dataset"},
+    "verify": {"verify", "upload-dataset", "dataset"},
+}
+
+
+_CVAT_COMMANDS = {
+    "dataset",
+    "fetch",
+    "fetch-task",
+    "ignore",
+    "labels",
+    "s3-sync",
+    "setup",
+    "task",
+    "upload",
+    "whats-new",
+}
+_BUNDLE_COMMANDS = {"dataset", "fetch", "verify", "upload-dataset"}
+# Adapters are injected through ports; their implementations need not be imported by the consumer.
+_ADAPTER_OWNERS = {
+    "adapters/cvat": _CVAT_COMMANDS,
+    "application/client": _CVAT_COMMANDS,
+    "adapters/class_api": _BUNDLE_COMMANDS,
+    "adapters/clearml": _BUNDLE_COMMANDS | {"doctor"},
+    "adapters/clearml/diagnostics": {"doctor"},
+    "adapters/s3/diagnostics": {"doctor"},
+    "adapters/files/conversion": {"convert"},
+    "adapters/files/verification": {"verify", "dataset", "upload-dataset"},
+    "domain/bundle": _BUNDLE_COMMANDS,
+    "domain/verification": {"verify", "dataset", "upload-dataset"},
+    "domain/conversion": {"convert"},
+    "domain/upload": {"upload"},
+    "domain/merge": {"merge"},
+}
+
+
+def _applies(module: Module, command: str) -> bool:
+    if module.path.is_relative_to("cveta2/application/use_cases"):
+        operation = module.path.relative_to("cveta2/application/use_cases").parts[0].removesuffix(".py")
+        family = "managed" if operation.startswith("managed_") else operation
+        return family not in _OPERATIONS or command in _OPERATIONS[family]
+    relative = module.path.relative_to("cveta2").with_suffix("")
+    if relative.name.startswith("managed_") and relative.parts[0] == "adapters":
+        return command == "dataset"
+    owners = next(
+        (_ADAPTER_OWNERS[p.as_posix()] for p in (relative, *relative.parents) if p.as_posix() in _ADAPTER_OWNERS), None
+    )
+    return owners is None or command in owners
+
+
+def _catalog(modules: list[Module], command: str, active: set[ast.FunctionDef]) -> Catalog:
+    """Collect formatter inputs from product code at their point of use."""
+    catalog = Catalog()
+    for module in modules:
+        if not _applies(module, command):
+            continue
+        tree, constants = module.tree, module.constants
+        incoming = module.path.is_relative_to("cveta2/interfaces/commands")
+        functions = [fn for fn in module.functions if not incoming or fn in active]
+        by_name = {fn.name: fn for fn in module.functions}
         for fn in functions:
             _read_function(catalog, fn, by_name, constants)
         for node in tree.body:
@@ -332,6 +470,8 @@ def _catalog(root: Path) -> Catalog:
                 and isinstance(node.value, ast.Dict)
             ):
                 catalog.pieces.update(v for value in node.value.values for v in _templates(value, constants))
+    if command != "dataset":
+        catalog.captions.clear()
     catalog.roots.update(
         [
             t.replace("{failure.caption}", cap)
@@ -404,6 +544,7 @@ def _part_pattern(expr: str, index: int) -> str:
     return _PART_VALUES.get(expr, rf"(?:{VALUE}|s3://{PLACEHOLDER}|{PLACEHOLDER}(?:/[\w.-]+)+)")
 
 
+@cache
 def _pattern(template: str) -> re.Pattern[str]:
     parts = re.split(r"(\{[^{}]+\})", template)
     return re.compile(
@@ -476,10 +617,12 @@ class Messages:
 
 
 def check_quotes(root: Path) -> int:
-    messages = Messages(_catalog(root))
+    modules = _modules(root)
+    active = _active_handlers(modules)
     failures = 0
     total = 0
     for page in sorted((root / "docs/commands").glob("*.md")):
+        messages = Messages(_catalog(modules, page.stem, active.get(page.stem, set())))
         for quote in quotes(page):
             total += 1
             wrapper = messages.catalog.wrappers.get(page.stem, "")
