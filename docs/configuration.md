@@ -249,7 +249,7 @@ overrides:
 
 Переопределения разрешает ключ `local_overrides: true` в общем файле. Без этого ключа или с `false` личный файл, где в `overrides` задано хотя бы одно значение, отклоняется. Пустые блоки без значений (например, `retail: {}` или `publication: {}`) ничего не переопределяют и не мешают ни при каком значении `local_overrides`. Сообщение об ошибке:
 
-```
+```text
 Личная конфигурация содержит локальные переопределения (overrides.projects.retail.publication.clearml.dataset), но общая конфигурация их не разрешает. Удалите их из раздела overrides личного файла или попросите команду выполнить: cveta2 setup --global --local-overrides on
 ```
 
@@ -310,6 +310,8 @@ upload:
 
 Доступ к S3 cveta2 получает через boto3, обычным для него способом: `AWS_ACCESS_KEY_ID` и `AWS_SECRET_ACCESS_KEY`, `~/.aws/credentials` или роль IAM. Сам cveta2 эти переменные не читает. Проверить, видит ли boto3 ключи, можно командой [`cveta2 doctor`](commands/doctor.md).
 
+Доступ к ClearML так же получает SDK ClearML: из `~/clearml.conf` (или файла из `CLEARML_CONFIG_FILE`) и переменных `CLEARML_*`, например `CLEARML_API_ACCESS_KEY`, `CLEARML_API_SECRET_KEY` или `CLEARML_AUTH_TOKEN`. Эти настройки тоже проверяет [`cveta2 doctor`](commands/doctor.md).
+
 ### Порядок для подключения к CVAT
 
 Для адреса, организации, логина, пароля и таймаута: значение по умолчанию из пакета < личный файл < переменные окружения. Пустая переменная не переопределяет значение из файла.
@@ -330,10 +332,10 @@ CVAT identity environment overrides conflict with shared project configuration
 Interactive prompt required but CVETA2_NO_INTERACTIVE=true. <подсказка, какой флаг или переменную задать>
 ```
 
-Если переменная не задана, но терминала нет (например, cron или CI со стандартным вводом в конце файла), сообщение такое:
+Стандартный ввод без терминала действует так же, как `CVETA2_NO_INTERACTIVE=true`, для каждого вопроса каждой команды. Это закрытый ввод, а также ввод из канала или файла (cron, CI, `echo ... | cveta2 ...`). Команда не задаёт вопрос, а завершается с кодом 1 и сообщением:
 
 ```text
-Interactive prompt required but standard input is closed. <подсказка>
+Interactive prompt required but standard input is not a terminal. <подсказка>
 ```
 
 В скриптах задавайте `CVETA2_NO_INTERACTIVE=true` и передавайте все нужные значения флагами и переменными. Логин и пароль задайте в личном файле или через `CVAT_USERNAME` и `CVAT_PASSWORD`. Что именно нужно каждой команде, описано в разделе «Интерактивный и неинтерактивный режим» на её странице, например в [`cveta2 setup`](commands/setup.md#интерактивный-и-неинтерактивный-режим).
