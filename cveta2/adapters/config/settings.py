@@ -861,10 +861,10 @@ def _parse_int_env(name: str, minimum: int = 1) -> int | None:
     try:
         value = int(raw)
     except ValueError:
-        logger.warning(f"Некорректное значение {name}={raw!r} — ожидается целое число; значение игнорируется.")
+        logger.warning(f"Некорректное значение {name} — ожидается целое число; значение игнорируется.")
         return None
     if value < minimum:
-        logger.warning(f"Значение {name}={value} должно быть не меньше {minimum}; игнорируется.")
+        logger.warning(f"Значение {name} должно быть не меньше {minimum}; игнорируется.")
         return None
     return value
 

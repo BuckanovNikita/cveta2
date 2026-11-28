@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -723,6 +726,36 @@ def test_a_worker_count_below_one_is_reported_not_swallowed(
 
     assert _parse_int_env("CVETA2_S3_WORKERS") is None
     assert any("CVETA2_S3_WORKERS" in message for message in capture_logs)
+
+
+def test_unusable_environment_values_are_named_but_not_echoed(tmp_path: Path) -> None:
+    """The warning names the variable and never repeats what the shell held (ADR 0004)."""
+    cfg_path = write_config_yaml(tmp_path / "config.yaml", cvat={"host": "http://localhost:8080"})
+    env = {name: value for name, value in os.environ.items() if not name.startswith(("CVETA2_", "CVAT_"))}
+    env |= {
+        "HOME": str(tmp_path),
+        "XDG_CONFIG_HOME": str(tmp_path / ".config"),
+        "XDG_CACHE_HOME": str(tmp_path / ".cache"),
+        "CVETA2_CONFIG": str(cfg_path),
+        "CVETA2_S3_WORKERS": "DO-NOT-SHOW-7919",
+        "CVETA2_RETRY_ATTEMPTS": "-7919",
+    }
+    result = subprocess.run(
+        [sys.executable, "-m", "cveta2", "setup", "--list"],
+        env=env,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "CVETA2_S3_WORKERS" in result.stderr
+    assert "CVETA2_RETRY_ATTEMPTS" in result.stderr
+    for output in (result.stdout, result.stderr):
+        assert "DO-NOT-SHOW-7919" not in output
+        assert "-7919" not in output
 
 
 @pytest.mark.parametrize(
