@@ -7,11 +7,6 @@ import sys
 from pathlib import Path
 from typing import TextIO
 
-from loguru import logger
-from pydantic import ValidationError
-
-from cveta2.composition.runtime import cli_external_failures
-from cveta2.domain.errors import Cveta2Error
 from cveta2.interfaces import managed_datasets
 from cveta2.interfaces.commands._helpers import global_config_from_args
 from cveta2.interfaces.commands._parsers import add_global_config_arg
@@ -84,17 +79,15 @@ def configure_managed(parser: argparse.ArgumentParser) -> None:
 
 
 def run_managed(args: argparse.Namespace) -> None:
-    """Report operational failures with exit code 2, distinct from an unready preparation."""
-    try:
-        output = _stdout_for_json_only() if args.json else sys.stdout
-        # Translate SDK exceptions before assigning the managed operation's exit status.
-        with cli_external_failures():
-            result, status = _dispatch(args)
-        output.write(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
-        output.flush()
-    except (Cveta2Error, ValidationError, OSError) as error:
-        logger.error(f"Ошибка операции с набором данных: {error}")
-        raise SystemExit(2) from error
+    """Print the result as JSON; exit 1 for an unready preparation, 2 for a failed feedback delivery.
+
+    An operational failure leaves stdout empty: the CLI boundary reports it with the
+    status the command registry assigns to this group.
+    """
+    output = _stdout_for_json_only() if args.json else sys.stdout
+    result, status = _dispatch(args)
+    output.write(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
+    output.flush()
     if status:
         raise SystemExit(status)
 

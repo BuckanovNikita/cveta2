@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, version
 from typing import TYPE_CHECKING
 
+from loguru import logger
 from pydantic import ValidationError
 
 from cveta2.composition.runtime import cli_external_failures
@@ -48,14 +49,26 @@ if TYPE_CHECKING:
 
 
 @dataclass(frozen=True, slots=True)
+class OperationalFailure:
+    """How a command ends when the operation itself fails: a logged caption and an exit status."""
+
+    caption: str
+    status: int
+
+
+@dataclass(frozen=True, slots=True)
 class CommandSpec:
-    """One CLI subcommand: name, help, argument wiring and handler."""
+    """One CLI subcommand: name, help, argument wiring and handler.
+
+    Without *operational_failure* a failed command ends with its message and status 1.
+    """
 
     name: str
     help: str
     handler: "Callable[[argparse.Namespace], None] | None" = None
     configure: "Callable[[argparse.ArgumentParser], None] | None" = None
     subcommands: "tuple[CommandSpec, ...]" = ()
+    operational_failure: OperationalFailure | None = None
 
 
 def _command_specs() -> "tuple[CommandSpec, ...]":
@@ -70,6 +83,8 @@ def _command_specs() -> "tuple[CommandSpec, ...]":
             "Управление наборами CVAT/S3 и версиями ClearML.",
             run_managed,
             configure_managed,
+            # Status 1 belongs to an unready preparation, so a failed operation takes 2.
+            operational_failure=OperationalFailure("Ошибка операции с набором данных", 2),
         ),
         CommandSpec(
             "verify",
@@ -196,7 +211,7 @@ def _register(
         for sub in spec.subcommands:
             _register(nested, sub)
     else:
-        parser.set_defaults(handler=spec.handler)
+        parser.set_defaults(handler=spec.handler, operational_failure=spec.operational_failure)
 
 
 class CliApp:
@@ -230,12 +245,18 @@ class CliApp:
         such errors first; the Python API keeps raising them unchanged.
         """
         handler: Callable[[argparse.Namespace], None] = args.handler
+        failure: OperationalFailure | None = args.operational_failure
         try:
             with cli_external_failures():
                 handler(args)
-        except Cveta2Error as e:
-            sys.exit(str(e))
-        except ValidationError as error:
+        except (Cveta2Error, ValidationError, OSError) as error:
+            if failure is not None:
+                logger.error(f"{failure.caption}: {error}")
+                raise SystemExit(failure.status) from error
+            if isinstance(error, Cveta2Error):
+                sys.exit(str(error))
+            if not isinstance(error, ValidationError):
+                raise
             details = "; ".join(
                 f"{'.'.join(str(part) for part in item['loc'])}: {item['msg']}"
                 for item in error.errors(include_input=False, include_url=False)
