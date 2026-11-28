@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from cveta2.adapters.config.project import migration_proposal, project_config_path, read_config
+from cveta2.adapters.config.project import project_config_path, read_config
 from cveta2.domain.managed.models import ManagedError
 from cveta2.interfaces.commands.setup import run_setup
 from tests.helpers import parse_cli_args
@@ -74,25 +74,6 @@ def test_attachment_writes_global_config(tmp_path: Path, monkeypatch: pytest.Mon
         "schema_version": 1,
         "global_config": str(new.resolve()),
     }
-
-
-def _legacy(path: Path, **extra: str) -> Path:
-    return _write(
-        path,
-        {"cvat": {"host": "https://cvat.example", "organization": "team", "username": "alice"}, **extra},
-    )
-
-
-def test_migration_writes_global_config(tmp_path: Path) -> None:
-    proposal = migration_proposal(_legacy(tmp_path / "personal.yaml"))
-
-    assert proposal.personal["global_config"] == str(tmp_path.resolve() / "project-config.yaml")
-
-
-def test_migration_accepts_a_legacy_file_that_selects_with_global_config(tmp_path: Path) -> None:
-    proposal = migration_proposal(_legacy(tmp_path / "personal.yaml", global_config="team.yaml"))
-
-    assert proposal.unresolved == ()
 
 
 def test_a_versioned_personal_file_without_a_reference_names_the_key_and_the_command(

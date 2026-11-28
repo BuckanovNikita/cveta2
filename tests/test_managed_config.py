@@ -3,7 +3,6 @@
 import json
 import multiprocessing
 import os
-import secrets
 import stat
 import sys
 from collections.abc import Callable
@@ -19,14 +18,11 @@ from cveta2.adapters.config import project as project_config
 from cveta2.adapters.config.project import (
     SharedConfigConflictError,
     SharedIdentityMismatchError,
-    activate_migration,
     attach_project_config,
     load_global_config,
     load_project_config,
-    migration_proposal,
     project_config_path,
     read_config,
-    recover_migration,
     write_shared_project_fields,
 )
 from cveta2.adapters.config.settings import (
@@ -220,87 +216,6 @@ def test_policy_writes_shared_and_local_cache_saves_stay_personal(
         roots.save(cfg)
 
 
-def test_preview_has_no_writes_or_secrets_and_activation_preserves_backup(
-    tmp_path: Path,
-) -> None:
-    """The exact split is reviewed first; backups retain original private bytes."""
-    cfg = legacy(tmp_path / "personal.yaml")
-    original = cfg.read_bytes()
-    proposal = migration_proposal(cfg)
-    assert not proposal.unresolved
-    assert cfg.read_bytes() == original
-    assert not proposal.shared_path.exists()
-    assert "private" not in json.dumps(proposal.preview())
-    activate_migration(proposal)
-    assert read_config(cfg)["schema_version"] == 1
-    cvat = read_config(cfg)["cvat"]
-    assert isinstance(cvat, dict)
-    assert "host" not in cvat
-    project = load_project_config(cfg).projects["project-7"]
-    assert project.id == 7
-    assert read_config(cfg)["image_cache"] == {"project-7": "/local/images"}
-    assert "name" not in project.model_dump()
-    assert project.sync_root == "s3://bucket/images"
-    assert project.ignore == [{"id": 4, "name": ""}]
-    assert "images_root" not in json.dumps(read_config(proposal.shared_path))
-    backups = list(tmp_path.glob("*.bak"))
-    assert len(backups) == 1
-    assert backups[0].read_bytes() == original
-    assert backups[0].stat().st_mode & 0o077 == 0
-    second = migration_proposal(cfg)
-    assert activate_migration(second) == proposal.shared_path
-    assert len(list(tmp_path.glob("*.bak"))) == 1
-
-
-def test_ambiguous_identity_and_existing_shared_conflict_block(tmp_path: Path) -> None:
-    """No task/project identity is fabricated from a legacy name."""
-    cfg = legacy(tmp_path / "personal.yaml")
-    (tmp_path / "projects.yaml").unlink()
-    proposal = migration_proposal(cfg)
-    assert any("identity" in item for item in proposal.unresolved)
-    with pytest.raises(ManagedError, match="unresolved"):
-        activate_migration(proposal)
-    target = shared(tmp_path / "project-config.yaml", "https://different.example")
-    before = target.read_bytes()
-    assert migration_proposal(cfg).unresolved
-    assert target.read_bytes() == before
-
-
-def test_migration_cancel_and_stale_preview(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Cancel is no-op; approval cannot activate a proposal of changed bytes."""
-    cfg = legacy(tmp_path / "personal.yaml")
-    original = cfg.read_bytes()
-    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
-    monkeypatch.setattr(primitives, "confirm", lambda *_args, **_kwargs: False)
-    setup.run_setup(parse_cli_args("setup", "--config", str(cfg), "--migrate-config"))
-    assert cfg.read_bytes() == original
-    assert not (tmp_path / "project-config.yaml").exists()
-    proposal = migration_proposal(cfg)
-    cfg.write_bytes(original + b"\n# changed\n")
-    with pytest.raises(ManagedError, match="changed after"):
-        activate_migration(proposal)
-
-
-def test_interrupted_approved_activation_recovers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A journal allows shared-first activation to resume after interruption."""
-    cfg = legacy(tmp_path / "personal.yaml")
-    proposal = migration_proposal(cfg)
-    original_link = os.link
-    monkeypatch.setattr(
-        os,
-        "link",
-        lambda *_args: (_ for _ in ()).throw(OSError("interrupted")),
-    )
-    with pytest.raises(OSError, match="interrupted"):
-        activate_migration(proposal)
-    assert not proposal.shared_path.exists()
-    assert cfg.read_bytes() == next(iter(tmp_path.glob("*.bak"))).read_bytes()
-    monkeypatch.setattr(os, "link", original_link)
-    assert recover_migration(cfg)
-    assert load_project_config(cfg).projects["project-7"].id == 7
-    assert not recover_migration(cfg)
-
-
 def test_mixed_legacy_requires_review_and_duplicate_yaml_rejected(
     tmp_path: Path,
 ) -> None:
@@ -312,21 +227,6 @@ def test_mixed_legacy_requires_review_and_duplicate_yaml_rejected(
     shared_file.write_text("schema_version: 1\nschema_version: 1\n", encoding="utf-8")
     with pytest.raises(ManagedError, match="unique"):
         attach_project_config(write(tmp_path / "fresh.yaml", {}), shared_file)
-
-
-def test_unclassified_nested_fields_require_review(tmp_path: Path) -> None:
-    """Never discard legacy nested settings from the migration preview."""
-    cfg = legacy(tmp_path / "personal.yaml")
-    raw = read_config(cfg)
-    cvat = raw["cvat"]
-    assert isinstance(cvat, dict)
-    cvat["unknown_secret"] = "not-in-preview"
-    write(cfg, raw)
-    proposal = migration_proposal(cfg)
-    assert any("cvat.unknown_secret" in item for item in proposal.unresolved)
-    assert "not-in-preview" not in json.dumps(proposal.preview())
-    with pytest.raises(ManagedError, match="unresolved"):
-        activate_migration(proposal)
 
 
 @pytest.mark.parametrize(
@@ -357,63 +257,6 @@ def test_config_accepts_reused_nonrecursive_yaml_aliases(tmp_path: Path) -> None
     config.write_text("first: &shared {name: cat}\nsecond: *shared\n", encoding="utf-8")
 
     assert read_config(config) == {"first": {"name": "cat"}, "second": {"name": "cat"}}
-
-
-def test_migration_creates_missing_shared_destination_ancestors(tmp_path: Path) -> None:
-    config = legacy(tmp_path / "personal.yaml")
-    original = config.read_bytes()
-    target = tmp_path / "new" / "team" / "shared.yaml"
-    proposal = migration_proposal(config, project_path=target)
-
-    assert activate_migration(proposal) == target
-
-    assert load_project_config(config).projects["project-7"].id == 7
-    assert next(tmp_path.glob("*.bak")).read_bytes() == original
-    assert project_config_path(config) == target
-
-
-def test_recovery_after_shared_activation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep the original personal file recoverable if its final switch fails."""
-    cfg = legacy(tmp_path / "personal.yaml")
-    proposal = migration_proposal(cfg)
-    original = cfg.read_bytes()
-    replace = Path.replace
-
-    def interrupted(path: Path, target: Path) -> Path:
-        if path.name.startswith(f".{cfg.name}.migration-") and target == cfg:
-            raise OSError("switch interrupted")
-        return replace(path, target)
-
-    monkeypatch.setattr(Path, "replace", interrupted)
-    with pytest.raises(OSError, match="switch interrupted"):
-        activate_migration(proposal)
-    assert proposal.shared_path.exists()
-    assert cfg.read_bytes() == original
-    monkeypatch.setattr(Path, "replace", replace)
-    assert recover_migration(cfg)
-    assert load_project_config(cfg).projects["project-7"].id == 7
-
-
-def test_migration_preserves_preexisting_hidden_stage_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Only unique task-owned stages may be written or cleaned up."""
-    cfg = legacy(tmp_path / "personal.yaml")
-    proposal = migration_proposal(cfg)
-    sentinels = [
-        cfg.with_name(f".{cfg.name}.migration-{'0' * 16}"),
-        proposal.shared_path.with_name(f".{proposal.shared_path.name}.migration-{'0' * 16}"),
-    ]
-    for path in sentinels:
-        path.write_bytes(b"pre-existing user data")
-    # Backup, colliding personal stage, retry, colliding shared stage, retry, journal.
-    tokens = iter(str(number) * 16 for number in (1, 0, 2, 0, 3, 4))
-    monkeypatch.setattr(secrets, "token_hex", lambda _size: next(tokens))
-    activate_migration(proposal)
-    for path in sentinels:
-        assert path.read_bytes() == b"pre-existing user data"
-    stages = list(tmp_path.glob(".*.migration-*"))
-    assert sorted(stages) == sorted(sentinels)
-    assert cfg.stat().st_mode & 0o777 == 0o600
-    assert next(iter(tmp_path.glob("*.bak"))).stat().st_mode & 0o777 == 0o600
 
 
 @pytest.mark.parametrize("mode", [0o664, 0o640, 0o660])
@@ -507,96 +350,9 @@ def test_explicit_shared_path_without_saved_reference(tmp_path: Path, monkeypatc
     assert "CVETA2_GLOBAL_CONFIG" not in os.environ
 
 
-def test_concurrent_journal_is_not_overwritten(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A transaction racing after preview cannot overwrite another journal."""
-    cfg = legacy(tmp_path / "personal.yaml")
-    proposal = migration_proposal(cfg)
-    journal = cfg.with_name(f"{cfg.name}.migration.json")
-    original_write = project_config._private_write
-
-    def racing_write(path: Path, content: bytes, **kwargs: bool) -> None:
-        if path == journal:
-            path.write_bytes(b"another transaction")
-        original_write(path, content, **kwargs)
-
-    monkeypatch.setattr(project_config, "_private_write", racing_write)
-    with pytest.raises(ManagedError, match="Another approved migration"):
-        activate_migration(proposal)
-    assert journal.read_bytes() == b"another transaction"
-    assert not list(tmp_path.glob(".*.migration-*"))
-    assert not proposal.shared_path.exists()
-
-
-@pytest.mark.skipif(os.name != "posix", reason="POSIX owner-only file mode")
-def test_interrupted_migration_claim_is_private_and_cleaned_up(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    cfg = legacy(tmp_path / "personal.yaml")
-    original = cfg.read_bytes()
-    proposal = migration_proposal(cfg)
-    claimed: list[Path] = []
-
-    def interrupted_stage(path: Path, _content: bytes, _purpose: str) -> Path:
-        claimed.append(path)
-        assert path.read_bytes() == b""
-        assert stat.S_IMODE(path.stat().st_mode) == 0o600
-        raise OSError("stage unavailable")
-
-    monkeypatch.setattr(project_config, "_stage_bytes", interrupted_stage)
-    previous_umask = os.umask(0)
-    try:
-        with pytest.raises(OSError, match="stage unavailable"):
-            activate_migration(proposal)
-    finally:
-        os.umask(previous_umask)
-
-    assert claimed
-    assert all(not path.exists() for path in claimed)
-    assert cfg.read_bytes() == original
-    assert not proposal.shared_path.exists()
-
-
 # ---------------------------------------------------------------------------
-# Legacy migration review and attachment validation
+# Attachment validation
 # ---------------------------------------------------------------------------
-
-
-def _legacy_registry(tmp_path: Path, names: dict[str, int], ignore: dict[str, object] | None = None) -> Path:
-    path = tmp_path / "personal.yaml"
-    path.write_text(
-        yaml.safe_dump(
-            {
-                "cvat": {"host": "https://cvat.example"},
-                "sync_roots": {name: f"s3://bucket/{identity}" for name, identity in names.items()},
-                "ignore": ignore or {},
-            }
-        )
-    )
-    (tmp_path / "projects.yaml").write_text(
-        yaml.safe_dump(
-            {
-                "organizations": [
-                    {
-                        "slug": "",
-                        "projects": [{"id": identity, "name": name} for name, identity in names.items()],
-                    }
-                ]
-            }
-        )
-    )
-    return path
-
-
-def test_migration_key_collision_requires_review_without_losing_active_policy(
-    tmp_path: Path,
-) -> None:
-    """Generated and literal project keys cannot silently overwrite each other."""
-    path = _legacy_registry(tmp_path, {"A B": 7, "project-7": 8})
-    original = path.read_bytes()
-    proposal = migration_proposal(path)
-    assert any("collision" in reason.lower() for reason in proposal.unresolved)
-    with pytest.raises(ManagedError, match="unresolved"):
-        activate_migration(proposal)
-    assert path.read_bytes() == original
-    assert not proposal.shared_path.exists()
 
 
 def _personal_and_shared(tmp_path: Path, legacy_key: str) -> tuple[Path, Path]:
@@ -621,25 +377,6 @@ def test_attachment_refuses_an_unknown_section_without_writing(tmp_path: Path) -
         attach_project_config(personal, shared)
     assert not isinstance(caught.value, MigrationRequired)
     assert personal.read_bytes() == original
-
-
-def test_numeric_string_ignore_entries_survive_reviewed_migration(
-    tmp_path: Path,
-) -> None:
-    """Legacy scalar and dictionary IDs retain the same exclusion semantics."""
-    path = _legacy_registry(
-        tmp_path,
-        {"main": 7},
-        {"main": [" 42 ", {"id": "43", "name": "old", "silent": True}]},
-    )
-    proposal = migration_proposal(path)
-    assert not proposal.unresolved
-    activate_migration(proposal)
-    shared = yaml.safe_load(proposal.shared_path.read_bytes())
-    assert shared["projects"]["main"]["ignore"] == [
-        {"id": 42, "name": ""},
-        {"id": 43, "name": "old", "description": "", "silent": True},
-    ]
 
 
 # ---------------------------------------------------------------------------
@@ -952,65 +689,6 @@ def test_personal_blank_task_cache_s3_still_means_unset() -> None:
     assert CacheProjectSettings(task_cache_s3="").task_cache_s3 is None
 
 
-@pytest.mark.parametrize(("umask", "shared_mode"), [(0o022, 0o644), (0o002, 0o664), (0o077, 0o600)])
-def test_approved_migration_creates_the_shared_file_with_the_umask_mode(
-    tmp_path: Path, umask: int, shared_mode: int
-) -> None:
-    """Colleagues must be able to read the team file; credentials stay private."""
-    cfg = legacy(tmp_path / "personal.yaml")
-    proposal = migration_proposal(cfg)
-    previous = os.umask(umask)
-    try:
-        activate_migration(proposal)
-    finally:
-        os.umask(previous)
-    assert proposal.shared_path.stat().st_mode & 0o777 == shared_mode
-    assert cfg.stat().st_mode & 0o777 == 0o600
-    assert next(iter(tmp_path.glob("*.bak"))).stat().st_mode & 0o777 == 0o600
-
-
-def _journal_with_stages(cfg: Path, *, drop: str) -> Path:
-    """Write a journal whose named stage file is missing, as after a cleanup."""
-    stages = {
-        "staged_shared": cfg.with_name(f".{cfg.name}.shared-stage"),
-        "staged_personal": cfg.with_name(f".{cfg.name}.personal-stage"),
-    }
-    for name, stage in stages.items():
-        if name != drop:
-            stage.write_bytes(b"schema_version: 1\n")
-    journal = cfg.with_name(f"{cfg.name}.migration.json")
-    journal.write_text(
-        json.dumps(
-            {
-                "shared_path": str(cfg.with_name("project-config.yaml")),
-                "staged_shared": str(stages["staged_shared"]),
-                "staged_personal": str(stages["staged_personal"]),
-                "shared_hash": "0",
-                "personal_hash": "0",
-                "original_hash": project_config._digest(cfg.read_bytes()),
-            }
-        ),
-        encoding="utf-8",
-    )
-    return journal
-
-
-def test_journal_with_a_missing_personal_stage_is_a_recoverable_typed_error(tmp_path: Path) -> None:
-    cfg = legacy(tmp_path / "personal.yaml")
-    journal = _journal_with_stages(cfg, drop="staged_personal")
-    shared_path = cfg.with_name("project-config.yaml")
-    shared_path.write_bytes(b"schema_version: 1\n")
-    data = json.loads(journal.read_bytes())
-    data["shared_hash"] = project_config._digest(shared_path.read_bytes())
-    journal.write_text(json.dumps(data), encoding="utf-8")
-
-    with pytest.raises(ManagedError) as caught:
-        recover_migration(cfg)
-
-    assert str(journal) in str(caught.value)
-    assert "personal-stage" in str(caught.value)
-
-
 # ---------------------------------------------------------------------------
 # Wizard attachment of an existing shared file
 # ---------------------------------------------------------------------------
@@ -1075,24 +753,6 @@ def test_wizard_refuses_an_existing_shared_file_with_another_identity(
     assert "other-team" not in str(caught.value)
     assert team.read_bytes() == before
     assert "global_config" not in read_config(cfg)
-
-
-def test_migration_accepts_a_semantically_equal_hand_written_shared_file(tmp_path: Path) -> None:
-    """Omitted null defaults do not make an existing shared file differ."""
-    cfg = write(
-        tmp_path / "personal.yaml",
-        {"cvat": {"host": "https://cvat.example", "organization": "team", "username": "a", "password": "p"}},
-    )
-    team = tmp_path / "team.yaml"
-    team.write_text("cvat: {organization: team, host: 'https://cvat.example/'}\nschema_version: 1\n", encoding="utf-8")
-    before = team.read_bytes()
-
-    proposal = migration_proposal(cfg, team)
-
-    assert proposal.unresolved == ()
-    activate_migration(proposal)
-    assert team.read_bytes() == before
-    assert read_config(cfg)["global_config"] == str(team.resolve())
 
 
 # ---------------------------------------------------------------------------
@@ -1196,15 +856,13 @@ def test_overlapping_policy_saves_refuse_contention_then_preserve_both_edits(
     shared_file = alice.with_name("alice-projects.yaml")
     overlapping = False
 
-    def overlap_before_replace(
-        path: Path, content: bytes, *, replace: bool = False, preserve_permissions: bool = False
-    ) -> None:
+    def overlap_before_replace(path: Path, content: bytes, *, preserve_permissions: bool = False) -> None:
         nonlocal overlapping
         if path == shared_file and not overlapping:
             overlapping = True
             with pytest.raises(SharedConfigConflictError):
                 bob_config.save(bob)
-        original_write(path, content, replace=replace, preserve_permissions=preserve_permissions)
+        original_write(path, content, preserve_permissions=preserve_permissions)
 
     monkeypatch.setattr(project_config, "_private_write", overlap_before_replace)
     alice_config.save(alice)
@@ -1245,12 +903,10 @@ def _hold_shared_policy_save(personal: Path, ready: ProcessConnection) -> None:
     config.projects["A"] = "s3://bucket/100"
     original_write = project_config._private_write
 
-    def pause_before_replace(
-        path: Path, content: bytes, *, replace: bool = False, preserve_permissions: bool = False
-    ) -> None:
+    def pause_before_replace(path: Path, content: bytes, *, preserve_permissions: bool = False) -> None:
         ready.send("locked")
         ready.recv()
-        original_write(path, content, replace=replace, preserve_permissions=preserve_permissions)
+        original_write(path, content, preserve_permissions=preserve_permissions)
 
     with pytest.MonkeyPatch.context() as patched:
         patched.setattr(project_config, "_private_write", pause_before_replace)
@@ -1321,42 +977,6 @@ def test_policy_save_refuses_a_symlinked_lock_without_touching_its_target(tmp_pa
     assert victim.read_bytes() == b"untouched"
     assert lock_path.is_symlink()
     assert shared_path.read_bytes() == original
-
-
-@pytest.mark.parametrize(
-    "section",
-    [{"sync_roots": {"main": ""}}, {"cache": {"projects": {"main": {"task_cache_s3": "", "ignored_prefix": ""}}}}],
-    ids=["sync-root", "cache-policy"],
-)
-def test_migration_treats_blank_legacy_roots_as_unset(tmp_path: Path, section: dict[str, object]) -> None:
-    """Legacy readers ignore blank values, so migration must not turn them into invalid policy."""
-    path = _legacy_registry(tmp_path, {"main": 7})
-    raw = read_config(path)
-    raw.pop("sync_roots")
-    write(path, {**raw, **section})
-
-    proposal = migration_proposal(path)
-
-    assert proposal.unresolved == ()
-    activate_migration(proposal)
-    project = load_project_config(path).projects["main"]
-    assert (project.sync_root, project.task_cache_s3, project.ignored_prefix) == (None, None, None)
-
-
-def test_migration_reports_an_unusable_legacy_root_for_review(tmp_path: Path) -> None:
-    path = _legacy_registry(tmp_path, {"main": 7})
-    raw = read_config(path)
-    raw["sync_roots"] = {"main": "s3:///DO_NOT_LOG"}
-    write(path, raw)
-    original = path.read_bytes()
-
-    proposal = migration_proposal(path)
-
-    assert any("projects.main.sync_root" in item for item in proposal.unresolved)
-    assert "DO_NOT_LOG" not in json.dumps(proposal.unresolved)
-    with pytest.raises(ManagedError, match="unresolved"):
-        activate_migration(proposal)
-    assert path.read_bytes() == original
 
 
 # Team writes use the raw global file as their baseline
@@ -1450,14 +1070,6 @@ def test_team_write_adds_no_new_keys_to_an_untouched_file(tmp_path: Path) -> Non
     document = yaml.safe_load(target.read_text(encoding="utf-8"))
     assert {"schema_version", "cvat", "projects", "datasets"} >= set(document)
     assert all("publication" not in project for project in document["projects"].values())
-
-
-def test_migration_preview_of_a_versioned_file_shows_the_raw_global_file(tmp_path: Path) -> None:
-    cfg, _team = _overridden(tmp_path)
-
-    proposal = migration_proposal(cfg)
-
-    assert proposal.shared == load_global_config(cfg).model_dump()
 
 
 def _duplicate_destination(path: Path) -> Path:
