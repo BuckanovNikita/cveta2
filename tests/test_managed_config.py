@@ -269,6 +269,7 @@ def test_migration_cancel_and_stale_preview(tmp_path: Path, monkeypatch: pytest.
     """Cancel is no-op; approval cannot activate a proposal of changed bytes."""
     cfg = legacy(tmp_path / "personal.yaml")
     original = cfg.read_bytes()
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(primitives, "confirm", lambda *_args, **_kwargs: False)
     setup.run_setup(parse_cli_args("setup", "--config", str(cfg), "--migrate-config"))
     assert cfg.read_bytes() == original
@@ -997,6 +998,7 @@ def test_damaged_migration_journal_is_a_recoverable_typed_error(
         journal.write_text(json.dumps({"shared_path": str(tmp_path / "project-config.yaml")}), encoding="utf-8")
     else:
         _journal_with_stages(cfg, drop="staged_shared")
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(primitives, "confirm", lambda *_args, **_kwargs: True)
 
     with pytest.raises(ManagedError) as caught:

@@ -1,5 +1,6 @@
 """Tests for the shared interactive primitives."""
 
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import patch
@@ -42,6 +43,7 @@ _PROMPTS: dict[str, tuple[str, Callable[..., object]]] = {
 @pytest.fixture
 def interactive(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("CVETA2_NO_INTERACTIVE", raising=False)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
 
 
 @pytest.mark.parametrize(

@@ -94,6 +94,23 @@ def test_environment_disables_bundle_prompts_on_a_terminal(monkeypatch: pytest.M
     prompt.assert_not_called()
 
 
+def test_closed_standard_input_reports_missing_decisions_without_prompting(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv("CVETA2_NO_INTERACTIVE", raising=False)
+    monkeypatch.setattr(sys, "stdin", None)
+    missing = MissingDecisions((Decision("dataset_name", "Choose a dataset name"),))
+    monkeypatch.setattr(verification, "prepare_dataset", Mock(side_effect=missing))
+    prompt = Mock(side_effect=AssertionError("Interactive prompt was reached"))
+    monkeypatch.setattr(verification, "collect_decisions", prompt)
+    source = tmp_path / "source"
+    source.mkdir()
+    with pytest.raises(SystemExit) as caught:
+        CliApp().run(["verify", str(source), "--clearml-project", "datasets"])
+    assert caught.value.code == 2
+    prompt.assert_not_called()
+
+
 @pytest.mark.parametrize(("flags", "expected"), [([], False), (["--force-resplit"], True)])
 def test_upload_dataset_force_resplit_reaches_the_api(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, flags: list[str], *, expected: bool

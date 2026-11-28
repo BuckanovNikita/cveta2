@@ -113,6 +113,67 @@ def test_unattended_setup_exits_while_input_pipe_is_still_open(tmp_path: Path) -
     assert config.read_bytes() == original
 
 
+def _legacy_config(tmp_path: Path) -> Path:
+    """Write a personal config that `--migrate-config` can split without open questions."""
+    write_config_yaml(
+        tmp_path / "projects.yaml",
+        organizations=[{"slug": "team", "name": "Team", "projects": [{"id": 7, "name": "Main project"}]}],
+    )
+    return write_config_yaml(
+        tmp_path / "config.yaml",
+        cvat={"host": "https://cvat.example", "organization": "team", "username": "alice", "password": "private"},
+        sync_roots={"Main project": "s3://bucket/images"},
+    )
+
+
+def test_unattended_migration_exits_while_input_pipe_is_still_open(tmp_path: Path) -> None:
+    config = _legacy_config(tmp_path)
+    original = config.read_bytes()
+    read_fd, write_fd = os.pipe()
+    with os.fdopen(read_fd) as reader, os.fdopen(write_fd, "w"):
+        result = subprocess.run(  # noqa: S603 - exercise the local module with a test-owned config.
+            [
+                sys.executable,
+                "-m",
+                "cveta2",
+                "setup",
+                "--config",
+                str(config),
+                "--migrate-config",
+                "--global-config",
+                str(tmp_path / "team.yaml"),
+            ],
+            stdin=reader,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert "cveta2 setup --help" in result.stderr
+    assert "Подтвердить" not in result.stderr
+    assert config.read_bytes() == original
+    assert not (tmp_path / "team.yaml").exists()
+
+
+def test_setup_with_closed_standard_input_exits_with_the_hint(tmp_path: Path) -> None:
+    config = write_config_yaml(tmp_path / "config.yaml", cvat={"username": "before"})
+    original = config.read_bytes()
+    result = subprocess.run(  # noqa: S603 - exercise the local module with a test-owned config.
+        ["/bin/sh", "-c", 'exec "$@" <&-', "sh", sys.executable, "-m", "cveta2", "setup", "--config", str(config)],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert "cveta2 setup --help" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert config.read_bytes() == original
+
+
 def test_setup_wizard_reads_projects_beside_custom_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     config_path = tmp_path / "profile" / "config.yaml"
     config_path.parent.mkdir()

@@ -55,6 +55,7 @@ from cveta2.adapters.config.settings import (
     require_interactive,
     resolve_images_cache_dir,
     should_raise_on_fetch_failure,
+    stdin_is_terminal,
 )
 from cveta2.application.settings import (
     CacheProjectSettings,
@@ -132,6 +133,7 @@ __all__ = [
     "resolve_images_cache_dir",
     "save_orgs_cache",
     "should_raise_on_fetch_failure",
+    "stdin_is_terminal",
     "update_org_projects",
     "write_local_overrides",
     "write_shared_project_fields",

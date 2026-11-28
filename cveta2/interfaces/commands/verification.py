@@ -1,13 +1,12 @@
 """Russian CLI presentation for the CSV check, bundle preparation and bundle publication."""
 
 import argparse
-import sys
 from pathlib import Path
 
 from loguru import logger
 from pydantic import ValidationError
 
-from cveta2.composition.configuration import is_interactive_disabled
+from cveta2.composition.configuration import is_interactive_disabled, stdin_is_terminal
 from cveta2.domain.bundle.models import ClassChange, UploadCancelled
 from cveta2.domain.bundle.preparation import MissingDecisions, PreparedDataset, PrepareOptions
 from cveta2.domain.errors import Cveta2Error
@@ -207,7 +206,7 @@ def _prepare(args: argparse.Namespace) -> None:
             result = prepare_dataset(args.input, output_dir=args.output_dir, options=options)
             break
         except MissingDecisions as error:
-            if args.non_interactive or is_interactive_disabled() or not sys.stdin.isatty():
+            if args.non_interactive or is_interactive_disabled() or not stdin_is_terminal():
                 raise
             options = collect_decisions(options, error.decisions)
     _report_preparation(result)

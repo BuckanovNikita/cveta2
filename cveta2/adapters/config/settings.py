@@ -3,6 +3,7 @@
 import importlib.resources
 import os
 import stat
+import sys
 from pathlib import Path
 from typing import ClassVar, NamedTuple, Self, override
 
@@ -46,6 +47,16 @@ def is_interactive_disabled() -> bool:
     return _env_flag("CVETA2_NO_INTERACTIVE", "true")
 
 
+def stdin_is_terminal() -> bool:
+    """Return True when standard input is an open terminal.
+
+    A pipe that never delivers a byte would leave a prompt waiting, and Python
+    sets ``sys.stdin`` to ``None`` when the descriptor is closed.
+    """
+    stream = sys.stdin
+    return stream is not None and stream.isatty()
+
+
 def is_cache_disabled() -> bool:
     """Return True when CVETA2_DISABLE_CACHE is set to 'true' (case-insensitive)."""
     return _env_flag("CVETA2_DISABLE_CACHE", "true")
@@ -68,6 +79,8 @@ def require_interactive(hint: str) -> None:
     """
     if is_interactive_disabled():
         raise InteractiveModeRequiredError(f"Interactive prompt required but CVETA2_NO_INTERACTIVE=true. {hint}")
+    if not stdin_is_terminal():
+        raise InteractiveModeRequiredError(f"Interactive prompt required but standard input is not a terminal. {hint}")
 
 
 def get_config_path(config_path: Path | None = None) -> Path:
