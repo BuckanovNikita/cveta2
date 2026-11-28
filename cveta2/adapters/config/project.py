@@ -222,8 +222,7 @@ def load_global_config(personal_path: Path | None = None, project_path: Path | N
     try:
         return ProjectConfig.model_validate(read_config(path))
     except ValidationError as error:
-        fields = ", ".join(".".join(str(part) for part in issue["loc"]) for issue in error.errors())
-        raise ManagedError(f"Invalid shared project configuration {path}; fields: {fields}") from error
+        raise ManagedError(_invalid_shared(f"Invalid shared project configuration {path}", error)) from error
 
 
 def optional_global_config(personal_path: Path | None = None, project_path: Path | None = None) -> ProjectConfig | None:
@@ -372,7 +371,17 @@ def _validated_shared_file(selected: Path) -> ProjectConfig:
     try:
         return ProjectConfig.model_validate(read_config(selected))
     except ValidationError as error:
-        raise ManagedError(f"Invalid shared project configuration: {selected}") from error
+        raise ManagedError(_invalid_shared(f"Invalid shared project configuration {selected}", error)) from error
+
+
+def _invalid_shared(prefix: str, error: ValidationError, fields_label: str = "fields") -> str:
+    """Name the invalid fields, or the reason of a rule that names no field."""
+    issues = error.errors()
+    fields = ", ".join(".".join(str(part) for part in issue["loc"]) for issue in issues if issue["loc"])
+    if not fields:
+        # A model-level rule, such as the destination-pair collision, names no field.
+        return f"{prefix}: {issues[0]['msg']}"
+    return f"{prefix}; {fields_label}: {fields}"
 
 
 def _save_attachment(personal_path: Path, raw: dict[str, object], selected: Path) -> Path:
@@ -600,13 +609,8 @@ def _validated_change(path: Path, document: dict[str, object]) -> ProjectConfig:
     try:
         return ProjectConfig.model_validate(document)
     except ValidationError as error:
-        issues = error.errors()
         prefix = f"Общая конфигурация {path} после изменения некорректна"
-        fields = ", ".join(".".join(str(part) for part in issue["loc"]) for issue in issues if issue["loc"])
-        if not fields:
-            # A model-level rule, such as the destination-pair collision, names no field.
-            raise ManagedError(f"{prefix}: {issues[0]['msg']}") from error
-        raise ManagedError(f"{prefix}; поля: {fields}") from error
+        raise ManagedError(_invalid_shared(prefix, error, "поля")) from error
 
 
 def _write_shared_project_fields_locked(  # noqa: PLR0913 - the locked half of write_shared_project_fields

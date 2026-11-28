@@ -148,7 +148,7 @@ dataset publish        -> новая версия в ClearML
 | `Ошибка операции с набором данных: Shared project configuration is not attached; use setup --global-config PATH or CVETA2_GLOBAL_CONFIG` | Общая конфигурация не подключена. Передайте `--global-config`, задайте `CVETA2_GLOBAL_CONFIG` или подключите файл через `setup`: см. [configuration.md](../configuration.md). |
 | `Ошибка операции с набором данных: Unknown managed dataset: <имя>` | В разделе `datasets` нет такого ключа. Проверьте имя через `cveta2 dataset list`. |
 | `Ошибка операции с набором данных: Invalid shared project configuration <путь>; fields: datasets.<имя>.sources.<номер>` | У источника `cvat` нет `project` или задан `uri`; у `s3-csv` адрес не вида `s3://bucket/key.csv`. |
-| `Ошибка операции с набором данных: Invalid shared project configuration <путь>; fields: ` (после `fields:` ничего нет) | Нарушено правило всего файла, и сообщение не называет поле. Проверьте: ключи проектов и датасетов имеют допустимый вид; источник `cvat` ссылается на ключ из `projects`; пара `clearml.project` + `clearml.dataset` не повторяется; у проектов разные `id`. |
+| `Ошибка операции с набором данных: Invalid shared project configuration <путь>: Value error, <причина>` | Нарушено правило всего файла, и сообщение называет причину: `ClearML destination pairs must be unique: <проект>/<датасет>` — пара `clearml.project` + `clearml.dataset` повторяется; `CVAT project identities must be unique` — у проектов одинаковые `id`; `Project and dataset keys must be safe identifiers` — ключ проекта или датасета недопустимого вида; `Unknown shared project: <ключ>` — источник `cvat` ссылается на ключ, которого нет в `projects`. |
 
 ## list
 

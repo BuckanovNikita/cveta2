@@ -212,7 +212,7 @@ datasets:
 
 Каждая запись описывает управляемый датасет: источники — проекты CVAT или CSV в S3, назначение в ClearML (`clearml.project`, `clearml.dataset` и необязательный `clearml.output_uri`, по умолчанию его нет), адрес API классов (`api_url`), корни S3 изображений (`s3_roots`), исключённые классы (`empty_classes`) и решения о пересечении ([overlap decision](../GLOSSARY.md), `overlaps`). Источник типа `cvat` ссылается на ключ из `projects`. Все поля и правила описаны на странице [`cveta2 dataset`](commands/dataset.md#описание-датасета-в-общей-конфигурации).
 
-Пары назначения ClearML (`clearml.project` и `clearml.dataset`) уникальны среди всех `projects.<ключ>.publication` и всех `datasets.<ключ>`. Команда `setup --global`, которая создала бы повтор, ничего не записывает и сообщает `Общая конфигурация <путь> после изменения некорректна: Value error, ClearML destination pairs must be unique: <проект>/<датасет>`. Если повтор уже есть в файле, команды, которые читают общий файл, останавливаются с ошибкой `Invalid shared project configuration <путь>; fields: ` без списка полей.
+Пары назначения ClearML (`clearml.project` и `clearml.dataset`) уникальны среди всех `projects.<ключ>.publication` и всех `datasets.<ключ>`. Команда `setup --global`, которая создала бы повтор, ничего не записывает и сообщает `Общая конфигурация <путь> после изменения некорректна: Value error, ClearML destination pairs must be unique: <проект>/<датасет>`. Если повтор уже есть в файле, команды, которые читают общий файл, и `setup --global-config` останавливаются с ошибкой `Invalid shared project configuration <путь>: Value error, ClearML destination pairs must be unique: <проект>/<датасет>`.
 
 ## Локальные переопределения
 
