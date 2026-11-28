@@ -1,10 +1,12 @@
 """Training-bundle policy around the offline validator, preserving original evidence."""
 
+import re
 from collections import defaultdict
 from pathlib import PurePath
 from typing import Literal
 
 import pandas as pd
+from detection_dataset_contract import ContractError, validate_rows
 
 from cveta2.domain.bundle.classes import class_lookup
 from cveta2.domain.bundle.models import BundleValidation, DatasetMetadata, UploadError
@@ -213,12 +215,39 @@ def _prepare_policy(
     return working, issues, blockers, groups
 
 
+def _publication_blockers(frame: pd.DataFrame, metadata: DatasetMetadata, inspection: MediaInspection) -> list[str]:
+    """Check the literal cells from the captured CSV using the paths and dimensions already inspected."""
+    if metadata.schema_version is None:
+        return ["Missing dataset.yaml schema_version. Prepare again or set schema_version: 1 before publication."]
+    paths = {}
+    sizes = {}
+    raw_paths = frame["image_path"].tolist()
+    for fact in inspection.rows:
+        if fact.canonical_path is not None:
+            path = PurePath(fact.canonical_path)
+            paths[raw_paths[fact.row_position]] = path
+            sizes[path] = fact.size
+    try:
+        validate_rows(
+            frame.columns.tolist(),
+            frame.itertuples(index=False, name=None),
+            resolve_path=lambda raw: paths.get(raw) or PurePath(raw),
+            image_size=sizes.get,
+        )
+    except ContractError as error:
+        # Contract diagnostics can contain cell values. Keep the row location and omit those values.
+        location = re.match(r"CSV row \d+", str(error))
+        return [f"{location[0] if location else 'dataset.csv'} violates the published detection dataset v1 contract."]
+    return []
+
+
 def validate_bundle(
     frame: pd.DataFrame,
     metadata: DatasetMetadata,
     *,
     inspection: MediaInspection | None = None,
     allow_empty_split: bool = False,
+    for_publication: bool = False,
 ) -> BundleValidation:
     """Canonicalize classes and quarantine untrainable image records.
 
@@ -294,6 +323,8 @@ def validate_bundle(
         input_image_count=core.input_image_count,
         clean_image_count=len(set(clean["image_name"])) if "image_name" in clean else 0,
     )
+    if for_publication and not blockers and result.is_valid and not result.requires_cleanup:
+        blockers.extend(_publication_blockers(frame, metadata, inspection))
     return BundleValidation(
         result=result,
         broken_images=frame.iloc[broken_image_positions].copy(deep=True),

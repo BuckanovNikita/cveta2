@@ -4,6 +4,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import pandas as pd
+from detection_dataset_contract import SCHEMA_VERSION
 from loguru import logger
 from pydantic import ValidationError
 
@@ -98,14 +99,16 @@ def _roots(frame: pd.DataFrame, roots: ImageRoots, services: BundleServices) -> 
 
 
 def _validate(
-    frame: pd.DataFrame, metadata: DatasetMetadata, services: BundleServices, *, allow_empty_split: bool = False
+    frame: pd.DataFrame, metadata: DatasetMetadata, services: BundleServices, *, for_publication: bool = False
 ) -> BundleValidation:
     inspection = services.media.inspect(
         frame,
         profile="clearml-yolo",
         options=ValidationOptions(check_images=True, emit_warnings=False),
     )
-    return validate_bundle(frame, metadata, inspection=inspection, allow_empty_split=allow_empty_split)
+    return validate_bundle(
+        frame, metadata, inspection=inspection, allow_empty_split=True, for_publication=for_publication
+    )
 
 
 def _parent_metadata(parent: DatasetParent | None, services: BundleServices) -> DatasetMetadata | None:
@@ -263,8 +266,10 @@ def prepare_dataset(
     roots = _roots(
         frame, ImageRoots(local_root=[*kept, *resolved.local_roots], s3_root=list(resolved.s3_roots)), services
     )
-    metadata = DatasetMetadata(clearml=destination, api_url=api_url, classes=classes, images=roots)
-    validation = _validate(frame, metadata, services, allow_empty_split=True)
+    metadata = DatasetMetadata(
+        clearml=destination, schema_version=SCHEMA_VERSION, api_url=api_url, classes=classes, images=roots
+    )
+    validation = _validate(frame, metadata, services)
     task_error = None
     try:
         tasks = derive_tasks(snapshot.tables, validation.result.clean)
@@ -405,7 +410,7 @@ def _check_rows(
     if count := images_without_split(bundle.dataset):
         raise UploadError(f"dataset.csv не готов к публикации:\n  {_split_missing(count, bundle.directory)}")
     # Every split is filled, so the empty-split mode differs only in leaving trainability to the lines below.
-    validation = _validate(bundle.dataset, metadata, services, allow_empty_split=True)
+    validation = _validate(bundle.dataset, metadata, services, for_publication=True)
     result = validation.result
     if validation.blockers or result.structural_errors or result.requires_cleanup:
         problems = [

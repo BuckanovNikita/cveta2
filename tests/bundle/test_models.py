@@ -111,3 +111,9 @@ def test_metadata_clearml_block_round_trips_and_omits_absent_values() -> None:
         project="Retail/Datasets", dataset="retail-shelves", output_uri="s3://my-bucket/.clearml"
     )
     assert parsed.model_dump() == data
+
+
+@pytest.mark.parametrize("value", [None, True, "1", 1.0, 2])
+def test_metadata_requires_a_supported_integer_when_version_is_present(value: object) -> None:
+    with pytest.raises(ValidationError, match="schema_version"):
+        DatasetMetadata.model_validate({"api_url": "https://example.org", "classes": {}, "schema_version": value})

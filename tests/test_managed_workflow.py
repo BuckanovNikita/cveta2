@@ -467,7 +467,19 @@ def test_setup_attach_and_cli_list_never_modify_shared_config(
 
 
 def test_managed_publish_passes_three_files_without_output_uri(workflow: Workflow, tmp_path: Path) -> None:
-    api.publish_dataset(_prepare(workflow, tmp_path), **workflow.options)
+    prepared = _prepare(workflow, tmp_path)
+    path = prepared / "dataset.yaml"
+    metadata = yaml.safe_load(path.read_bytes())
+    assert metadata.pop("schema_version") == 1
+    path.write_text(yaml.safe_dump(metadata), encoding="utf-8")
+    with pytest.raises(ManagedError, match="schema_version"):
+        api.publish_dataset(prepared, **workflow.options)
+    assert workflow.clearml.publications == []
+    metadata["schema_version"] = 1
+    path.write_text(yaml.safe_dump(metadata), encoding="utf-8")
+    result = api.publish_dataset(prepared, **workflow.options)
+    published = workflow.clearml.root / result.dataset_id
+    assert yaml.safe_load((published / "dataset.yaml").read_bytes())["schema_version"] == 1
     assert workflow.clearml.published_calls == [(("dataset.csv", "dataset.yaml", "tasks.yaml"), None)]
 
 
@@ -1466,6 +1478,24 @@ def _change_registry(monkeypatch: pytest.MonkeyPatch, *, name: str = "cat", thre
         )
     ]
     monkeypatch.setattr(HttpClassApi, "fetch", lambda _self, _url: changed)
+
+
+def test_managed_publish_checks_the_edited_csv_against_the_wire_contract(
+    workflow: Workflow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prepared = _prepare(workflow, tmp_path)
+    _change_registry(monkeypatch, name="background")
+    metadata_path = prepared / "dataset.yaml"
+    metadata = yaml.safe_load(metadata_path.read_bytes())
+    metadata["classes"]["background"] = metadata["classes"].pop("cat")
+    metadata_path.write_text(yaml.safe_dump(metadata), encoding="utf-8")
+    table = prepared / "dataset.csv"
+    rows = pd.read_csv(table, dtype=str, keep_default_na=False)
+    rows.assign(instance_label="background").to_csv(table, index=False)
+
+    with pytest.raises(ManagedError, match="CSV row 2"):
+        api.publish_dataset(prepared, **workflow.options)
+    assert workflow.clearml.publications == []
 
 
 def test_registry_rename_after_preparation_stops_publication(

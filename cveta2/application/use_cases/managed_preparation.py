@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import cast
 
 import pandas as pd
+from detection_dataset_contract import SCHEMA_VERSION
 from loguru import logger
 
 from cveta2.application.ports.dataset_bundle import S3Storage
@@ -183,7 +184,7 @@ def managed_bookkeeping(  # noqa: PLR0913, PLR0917 - every input of the derived 
         cvat=config.cvat,
         assignments=dict(assignments),
     )
-    return metadata.model_copy(update={"managed": managed}), tasks
+    return metadata.model_copy(update={"schema_version": SCHEMA_VERSION, "managed": managed}), tasks
 
 
 def published_assignments(parent_metadata: DatasetMetadata | None) -> dict[str, SplitName]:
