@@ -599,16 +599,27 @@ def test_migration_key_collision_requires_review_without_losing_active_policy(
     assert not proposal.shared_path.exists()
 
 
-@pytest.mark.parametrize("legacy_key", ["sync_roots", "ignore", "unknown_section"])
-def test_attachment_validates_final_versioned_bytes_before_write(tmp_path: Path, legacy_key: str) -> None:
-    """Empty obsolete sections must not become invalid version-one state."""
+def _personal_and_shared(tmp_path: Path, legacy_key: str) -> tuple[Path, Path]:
     personal = tmp_path / "personal.yaml"
     personal.write_text(yaml.safe_dump({"cvat": {"username": "alice"}, legacy_key: {}}))
     shared = tmp_path / "shared.yaml"
     shared.write_text(yaml.safe_dump({"schema_version": 1, "cvat": {"host": "https://cvat.example"}}))
+    return personal, shared
+
+
+@pytest.mark.parametrize("legacy_key", ["sync_roots", "ignore"])
+def test_attachment_removes_an_empty_legacy_section(tmp_path: Path, legacy_key: str) -> None:
+    personal, shared = _personal_and_shared(tmp_path, legacy_key)
+    attach_project_config(personal, shared)
+    assert legacy_key not in read_config(personal)
+
+
+def test_attachment_refuses_an_unknown_section_without_writing(tmp_path: Path) -> None:
+    personal, shared = _personal_and_shared(tmp_path, "unknown_section")
     original = personal.read_bytes()
-    with pytest.raises(MigrationRequired):
+    with pytest.raises(ManagedError) as caught:
         attach_project_config(personal, shared)
+    assert not isinstance(caught.value, MigrationRequired)
     assert personal.read_bytes() == original
 
 

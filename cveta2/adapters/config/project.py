@@ -390,10 +390,47 @@ def write_personal_file(path: Path, content: bytes) -> None:
     _private_write(path, content, replace=True)
 
 
+def _is_empty(value: object) -> bool:
+    return value is None or (isinstance(value, str | list | dict) and not value)
+
+
+def _attachable(raw: dict[str, object]) -> dict[str, object]:
+    """Drop what is empty and so owns nothing: legacy sections, an empty address, an emptied ``cvat``."""
+    kept = {key: value for key, value in raw.items() if key not in _SHARED_KEYS or not _is_empty(value)}
+    if isinstance(kept.get("cvat"), dict):
+        cvat = {
+            key: value
+            for key, value in _dict(kept["cvat"]).items()
+            if key not in ("host", "organization") or value not in (None, "")
+        }
+        if cvat:
+            kept["cvat"] = cvat
+        else:
+            del kept["cvat"]
+    return kept
+
+
+def _plural(count: int, noun: str) -> str:
+    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
+
+
+def _attachment_obstacles(raw: dict[str, object]) -> list[str]:
+    """List what must be removed before attaching, by count and fixed key name only."""
+    obstacles: list[str] = []
+    if unknown := len(set(raw) - _PERSONAL_KEYS):
+        obstacles.append(_plural(unknown, "unknown top-level section"))
+    cvat = _dict(raw.get("cvat"))
+    if "host" in cvat or "organization" in cvat:
+        obstacles.append("cvat.host/cvat.organization")
+    if settings := len(set(cvat) - {"host", "organization", "username", "password", "request_timeout"}):
+        obstacles.append(_plural(settings, "unknown cvat setting"))
+    return obstacles
+
+
 def attach_project_config(personal_path: Path, project_path: Path) -> Path:
     """Validate and save an absolute reference without changing shared bytes."""
     selected = project_path.expanduser().resolve()
-    raw = read_config(personal_path, missing_ok=True)
+    raw = _attachable(read_config(personal_path, missing_ok=True))
     validate_personal(raw)
     _validated_shared_file(selected)
     return _save_attachment(personal_path, raw, selected)
@@ -408,7 +445,7 @@ def attach_existing_project_config(personal_path: Path, project_path: Path) -> P
     attachment is refused.  The shared file is never rewritten.
     """
     selected = project_path.expanduser().resolve()
-    raw = read_config(personal_path, missing_ok=True)
+    raw = _attachable(read_config(personal_path, missing_ok=True))
     shared = _validated_shared_file(selected)
     cvat = dict(_dict(raw.get("cvat")))
     if "host" in cvat or "organization" in cvat:
@@ -452,9 +489,13 @@ def _save_attachment(personal_path: Path, raw: dict[str, object], selected: Path
     raw = {**raw, "schema_version": 1, "global_config": str(selected)}
     try:
         validate_personal(raw)
+    except MigrationRequired:
+        raise
     except ManagedError as error:
-        raise MigrationRequired(
-            "Legacy fields require reviewed separation before attachment: cveta2 setup --migrate-config"
+        if not (obstacles := _attachment_obstacles(raw)):
+            raise
+        raise ManagedError(
+            f"Personal configuration {personal_path} cannot be attached; remove {', '.join(obstacles)}"
         ) from error
     _private_write(personal_path, config_yaml_bytes(raw), replace=True)
     return selected
