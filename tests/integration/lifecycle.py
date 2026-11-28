@@ -86,11 +86,12 @@ SESSION_TOKEN_LABEL = "cveta2-integration/session-token"
 MODULE = "uv run python -m tests.integration.lifecycle"
 COCO8_URL = "https://github.com/ultralytics/assets/releases/download/v0.0.0/coco8.zip"
 QUOTA_MANIFEST = "quota.yaml"
-SERVICE_MANIFESTS = ("cvat.yaml", "minio.yaml", "clearml.yaml")
+SERVICE_MANIFESTS = ("cvat.yaml", "minio.yaml", "clearml.yaml", "class-api.yaml")
 # Local name -> (Service, port) of every port-forward the host needs.
 FORWARDS: dict[str, tuple[str, int]] = {
     "cvat": ("cvat-backend-service", 8080),
     "minio": ("minio", 9000),
+    "class-api": ("class-api", 8080),
     "clearml-api": ("clearml-apiserver", 8008),
     "clearml-files": ("clearml-fileserver", 8081),
 }
@@ -908,6 +909,30 @@ def manifest_dir(root: Path) -> Path:
     return root / "tests" / "integration" / "k8s"
 
 
+def seeded_registry(root: Path) -> dict[str, Any]:
+    """Serve the same label names that seed_cvat creates; class numbers follow COCO order."""
+    project = root / "tests/fixtures/cvat/coco8-dev/project.json"
+    labels = json.loads(project.read_text(encoding="utf-8"))["labels"]
+    records = [
+        {
+            "id": label["id"],
+            "number": number,
+            "name": label["name"],
+            "techClass": False,
+            "isPeriodical": False,
+            "isCritical": False,
+            "threshold": 0.5,
+        }
+        for number, label in enumerate(labels)
+    ]
+    return {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {"name": "seed-classes"},
+        "data": {"classes.json": json.dumps(records)},
+    }
+
+
 def session_file(root: Path) -> Path:
     return root / "tests" / "integration" / ".session"
 
@@ -997,6 +1022,7 @@ class Session:
             CVAT_INTEGRATION_PASSWORD=user["password"],
             CVAT_INTEGRATION_ORG=user["organization"],
             CVAT_INTEGRATION_PROJECT=f"{self.namespace} coco8-dev",
+            CLASS_API_URL=url["class-api"] + "/classes.json",
             MINIO_ENDPOINT=url["minio"],
             MINIO_ENDPOINT_FOR_CVAT=f"http://minio.{self.namespace}.svc.cluster.local:9000",
             MINIO_ACCESS_KEY=minio["access-key"],
@@ -1072,6 +1098,15 @@ class Session:
         return bool(labels.get(SESSION_TOKEN_LABEL) == self.token)
 
     def deploy(self) -> None:
+        kubectl_ok(
+            "-n",
+            self.namespace,
+            "apply",
+            "-f",
+            "-",
+            stdin=json.dumps(seeded_registry(self.root)),
+            what="applying the seeded class registry",
+        )
         files = [arg for name in SERVICE_MANIFESTS for arg in ("-f", str(manifest_dir(self.root) / name))]
         kubectl_ok("-n", self.namespace, "apply", *files, what="applying the CVAT, MinIO and ClearML manifests")
         log("CVAT, MinIO and ClearML applied; waiting until they are ready")
