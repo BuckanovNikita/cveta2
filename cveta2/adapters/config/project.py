@@ -452,6 +452,7 @@ def _attachment_obstacles(raw: dict[str, object]) -> list[str]:
 
 def attach_project_config(personal_path: Path, project_path: Path) -> Path:
     """Validate and save an absolute reference without changing shared bytes."""
+    require_current_layout(personal_path)
     selected = project_path.expanduser().resolve()
     raw = _attachable(read_config(personal_path, missing_ok=True))
     validate_personal(raw)
@@ -467,6 +468,7 @@ def attach_existing_project_config(personal_path: Path, project_path: Path) -> P
     same atomic personal write that adds the reference; otherwise the
     attachment is refused.  The shared file is never rewritten.
     """
+    require_current_layout(personal_path)
     selected = project_path.expanduser().resolve()
     raw = _attachable(read_config(personal_path, missing_ok=True))
     shared = _validated_shared_file(selected)
@@ -776,6 +778,7 @@ def create_global_config(personal_path: Path, global_path: Path, identity: CvatI
     The name is claimed exclusively, so an existing file is never replaced;
     when the attachment is refused the new file is removed again.
     """
+    require_current_layout(personal_path)
     global_path = global_path.expanduser().resolve()
     refusal = (
         f"Файл {global_path} уже существует; подключите его: "
@@ -814,6 +817,7 @@ def write_local_overrides(
     result merges into a valid configuration. Removing only is always allowed,
     so a user can clean up overrides the global file does not accept.
     """
+    require_current_layout(personal_path)
     raw = read_config(personal_path, missing_ok=True)
     raw_global = load_global_config(personal_path, global_path)
     for field in changes:

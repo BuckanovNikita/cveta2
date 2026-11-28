@@ -99,6 +99,28 @@ def test_a_blocked_migration_only_warns_in_merge(tmp_path: Path, capture_logs: l
     assert not any(sentinel in warnings[0] for sentinel in SENTINELS)
 
 
+@pytest.mark.parametrize("command", ["verify", "upload-dataset"])
+def test_a_blocked_migration_only_warns_in_verify_and_upload_dataset(
+    tmp_path: Path, capture_logs: list[str], command: str
+) -> None:
+    path = write_layout(tmp_path, OLD_LAYOUTS["v0.1.0"])
+    path.chmod(0o444)
+    before = path.read_bytes()
+    if command == "verify":
+        unreadable = tmp_path / "input.csv"
+        unreadable.write_text('a,b\n"unterminated,b\n', encoding="utf-8")
+        argv = ["verify", str(unreadable)]
+    else:
+        argv = ["upload-dataset", str(tmp_path / "not-a-bundle")]
+    with pytest.raises(SystemExit) as caught:
+        CliApp().run(argv)
+    assert caught.value.code == 2  # the command's own input error; the migration stop exits with its message
+    warnings = [m for m in capture_logs if str(path.resolve()) in m]
+    assert len(warnings) == 1
+    assert not any(sentinel in warnings[0] for sentinel in SENTINELS)
+    assert path.read_bytes() == before
+
+
 def test_json_stdout_stays_parseable_when_a_migration_runs(
     tmp_path: Path, capture_logs: list[str], capfd: pytest.CaptureFixture[str]
 ) -> None:

@@ -1,11 +1,13 @@
 """Detection of older personal layouts and the Python API refusal."""
 
+import stat
 from pathlib import Path
 
 import pytest
 
 import cveta2
 from cveta2.adapters.config.project import GlobalConfigAsPersonalError, legacy_layout
+from cveta2.adapters.config.settings import CvatConfig
 from cveta2.domain.managed.models import ManagedError, MigrationRequired
 from tests.legacy_layouts import (
     CURRENT_LAYOUTS,
@@ -81,6 +83,17 @@ def test_python_api_refuses_an_old_file_without_rewriting_it(tmp_path: Path, nam
     assert not any(sentinel in str(caught.value) for sentinel in SENTINELS)
     assert path.read_bytes() == before
     assert {p.name for p in tmp_path.iterdir()} <= {"config.yaml", TEAM_FILE}
+
+
+@pytest.mark.parametrize("name", sorted(OLD_LAYOUTS))
+def test_cvat_config_from_file_refuses_an_old_file_without_touching_it(tmp_path: Path, name: str) -> None:
+    path = write_layout(tmp_path, OLD_LAYOUTS[name])
+    path.chmod(0o644)
+    before = path.read_bytes()
+    with pytest.raises(MigrationRequired):
+        CvatConfig.from_file(path)
+    assert path.read_bytes() == before
+    assert stat.S_IMODE(path.stat().st_mode) == 0o644
 
 
 def test_python_api_refuses_an_old_file_selected_with_a_global_file(tmp_path: Path) -> None:

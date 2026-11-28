@@ -1,5 +1,6 @@
 """Attaching a personal file to a global file: empty leftovers go, other leftovers are refused by count."""
 
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -7,12 +8,41 @@ import pytest
 from cveta2.adapters.config.project import (
     attach_existing_project_config,
     attach_project_config,
+    create_global_config,
     read_config,
+    write_local_overrides,
 )
-from cveta2.domain.managed.models import ManagedError, MigrationRequired
+from cveta2.domain.managed.models import CvatIdentity, ManagedError, MigrationRequired
 from cveta2.interfaces.cli import CliApp
 from tests.helpers import write_config_yaml
-from tests.legacy_layouts import CURRENT_LAYOUTS, TEAM_FILE, write_layout, write_team
+from tests.legacy_layouts import CURRENT_LAYOUTS, OLD_LAYOUTS, TEAM_FILE, write_layout, write_team
+
+_CREATED: str = "created-team.yaml"
+# Each personal-file writer, called with the personal path and an existing global file.
+_WRITERS: dict[str, Callable[[Path, Path], object]] = {
+    "attach_project_config": attach_project_config,
+    "attach_existing_project_config": attach_existing_project_config,
+    "write_local_overrides": lambda personal, team: write_local_overrides(
+        personal, "main", {"publication": None}, global_path=team
+    ),
+    "create_global_config": lambda personal, team: create_global_config(
+        personal, team.with_name(_CREATED), CvatIdentity(host="https://team-cvat.example")
+    ),
+}
+
+
+@pytest.mark.parametrize("layout", ["v0.1.0", "v0.11-int-key-duplicate-cvat"])
+@pytest.mark.parametrize("writer", sorted(_WRITERS))
+def test_personal_file_writers_refuse_an_old_layout_first(tmp_path: Path, writer: str, layout: str) -> None:
+    path = write_layout(tmp_path, OLD_LAYOUTS[layout])
+    team = write_team(tmp_path)
+    before = path.read_bytes()
+    team_before = team.read_bytes()
+    with pytest.raises(MigrationRequired):
+        _WRITERS[writer](path, team)
+    assert path.read_bytes() == before
+    assert team.read_bytes() == team_before
+    assert {p.name for p in tmp_path.iterdir()} == {"config.yaml", TEAM_FILE}
 
 
 def test_empty_legacy_sections_and_an_empty_address_are_removed_on_attach(tmp_path: Path) -> None:

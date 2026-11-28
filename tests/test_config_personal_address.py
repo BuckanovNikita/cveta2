@@ -43,6 +43,14 @@ def test_global_address_wins_over_a_personal_one_with_one_warning(
     assert path.read_bytes() == before
 
 
+def test_the_address_warning_is_printed_once_per_file(tmp_path: Path, capture_logs: list[str]) -> None:
+    path = _personal(tmp_path, {"host": "https://sentinel-host.invalid", "username": "a"})
+    team = write_team(tmp_path)
+    CvatConfig.load(path, project_path=team)
+    CvatConfig.load(path, project_path=team)
+    assert len(_address_warnings(capture_logs, path)) == 1
+
+
 @pytest.mark.parametrize(
     "cvat",
     [

@@ -15,6 +15,7 @@ from cveta2.adapters.config.project import (
     config_yaml_bytes,
     optional_global_config,
     optional_project_config,
+    require_current_layout,
     write_personal_file,
     write_shared_project_fields,
 )
@@ -32,6 +33,8 @@ from cveta2.domain.managed.models import ManagedError, MigrationRequired, Projec
 
 CONFIG_DIR = Path.home() / ".config" / "cveta2"
 CONFIG_PATH = CONFIG_DIR / "config.yaml"
+# Personal files whose leftover CVAT address was already reported in this process.
+_ADDRESS_WARNED: set[Path] = set()
 
 
 def _env_flag(name: str, expected: str) -> bool:
@@ -460,7 +463,11 @@ class CvatConfig(BaseModel):
 
     @classmethod
     def from_file(cls, path: Path = CONFIG_PATH) -> Self:
-        """Load config from a YAML file.  Returns empty config if file is missing."""
+        """Load config from a YAML file.  Returns empty config if file is missing.
+
+        An older personal layout raises :class:`MigrationRequired`; the file is not changed.
+        """
+        require_current_layout(path)
         cfg = cls._from_cvat_section(_load_raw_yaml(path))
         cfg._source_path = path  # noqa: SLF001 - this factory owns the model source
         if cfg.password:
@@ -503,7 +510,11 @@ class CvatConfig(BaseModel):
 
     @classmethod
     def load(cls, config_path: Path | None = None, *, project_path: Path | None = None) -> "CvatConfig":
-        """Merge preset, file, and env: preset < file < env."""
+        """Merge preset, file, and env: preset < file < env.
+
+        With a global file selected, its CVAT address wins; a leftover personal
+        address is reported once per personal file in a process.
+        """
         preset_data = _load_preset_data()
         preset_cfg = cls._from_cvat_section(preset_data)
         path = get_config_path(config_path)
@@ -516,7 +527,8 @@ class CvatConfig(BaseModel):
                 env_cfg.organization is not None and env_cfg.organization != identity.organization
             ):
                 raise ManagedError("CVAT identity environment overrides conflict with shared project configuration")
-            if file_cfg.host or file_cfg.organization:
+            if (file_cfg.host or file_cfg.organization) and path not in _ADDRESS_WARNED:
+                _ADDRESS_WARNED.add(path)
                 logger.warning(
                     f"В личном файле {path} задан адрес CVAT (cvat.host, cvat.organization), но выбрана общая "
                     "конфигурация: используется её адрес. Убрать адрес из личного файла: "
