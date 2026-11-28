@@ -76,6 +76,8 @@ from pathlib import Path
 from types import FrameType
 from typing import Any, NoReturn
 
+from tests.integration.session_artifact import Artifact, ArtifactError, runner_artifact
+
 CONTEXT = "docker-desktop"
 KUBECTL = ("kubectl", "--context", CONTEXT)
 PREFIX = "cveta2-it-"
@@ -975,6 +977,7 @@ class Session:
     # failed create can never remove a namespace somebody else owns.
     created: bool = False
     token: str = field(default_factory=lambda: secrets.token_hex(8))
+    runner: Artifact | None = None
 
     # -- environment ------------------------------------------------------
 
@@ -1193,6 +1196,17 @@ class Session:
         """Create, deploy, wait, reach, bootstrap, verify and seed this session."""
         self.create()
         self.deploy()
+        if self.runner:
+            template = (manifest_dir(self.root) / "runner.yaml").read_text(encoding="utf-8")
+            manifest = (
+                template.replace("REVISION", self.runner.revision)
+                .replace("WHEEL_SHA256", self.runner.wheel_sha256)
+                .replace("ARTIFACT_ID", self.runner.key)
+                .replace("RUNNER_IMAGE", self.runner.image)
+            )
+            kubectl_ok(
+                "-n", self.namespace, "apply", "-f", "-", stdin=manifest, what="creating the runner and workspace"
+            )
         self.wait_ready()
         self.start_forwards()
         user = read_secret(self.namespace, "cvat-user")
@@ -1206,6 +1220,20 @@ class Session:
         self._ensure_coco8_images(deadline, timeout)
         log(f"Seeding bucket '{self.namespace}' and project '{os.environ['CVAT_INTEGRATION_PROJECT']}'")
         self._seed_step(deadline, timeout, "tests/integration/seed_cvat.py")
+        if self.runner:
+            script = (self.root / "tests/integration/runner_config.py").read_text(encoding="utf-8")
+            kubectl_ok(
+                "-n",
+                self.namespace,
+                "exec",
+                "-i",
+                "deployment/runner",
+                "--",
+                "python",
+                "-",
+                stdin=script,
+                what="initializing the seeded runner configuration",
+            )
         log(f"Session {self.namespace} is ready:")
         log(f"CVAT:     {host}  (organization {user['organization']})")
         log(f"MinIO:    {os.environ['MINIO_ENDPOINT']}  (for CVAT: {os.environ['MINIO_ENDPOINT_FOR_CVAT']})")
@@ -1371,7 +1399,7 @@ def refuse_kept_session(root: Path) -> None:
     session_file(root).unlink(missing_ok=True)
 
 
-def prepare(root: Path, *, notify: Callable[[str], None]) -> Session:
+def prepare(root: Path, *, notify: Callable[[str], None], runner: Artifact | None = None) -> Session:
     """Check or wait for the cluster, then create, deploy and seed a new session.
 
     Teardown is armed from the first created object: a failed or interrupted
@@ -1388,7 +1416,9 @@ def prepare(root: Path, *, notify: Callable[[str], None]) -> Session:
         wait_for_cluster(lambda: probe(root), notify=notify, timeout=wait_timeout())
     if keep_data():
         refuse_kept_session(root)
-    session = Session(root, new_session_name())
+    if runner is None and keep_data():
+        runner = runner_artifact(root, None, env=child_env())
+    session = Session(root, new_session_name(), runner=runner)
     try:
         session.up()
     except BaseException as setup_error:
@@ -1465,9 +1495,9 @@ def _recorded_or_given(root: Path, given: str | None) -> tuple[str, dict[str, in
     return record
 
 
-def command_up(root: Path) -> int:
+def command_up(root: Path, artifact: str | None) -> int:
     refuse_kept_session(root)
-    session = prepare(root, notify=warn)
+    session = prepare(root, notify=warn, runner=runner_artifact(root, artifact, env=child_env()))
     keep(session)
     return 0
 
@@ -1494,6 +1524,161 @@ def command_env(root: Path, given: str | None) -> int:
     return 0
 
 
+def _runner_namespace(root: Path, given: str | None) -> str:
+    namespace, _ = _recorded_or_given(root, given)
+    if not namespace_exists(namespace):
+        fail(f"session namespace {namespace} no longer exists; start a new session with {MODULE} up.")
+    metadata = _json_output(kubectl("get", "namespace", namespace, "-o", "json"), f"reading namespace {namespace}")
+    labels = metadata["metadata"].get("labels", {})
+    if labels.get(PART_OF[0]) != PART_OF[1] or not labels.get(SESSION_TOKEN_LABEL):
+        fail(f"namespace {namespace} does not carry the integration session labels")
+    return namespace
+
+
+def _runner_pod(namespace: str) -> dict[str, Any]:
+    selector = "app=cveta2-runner"
+    document = _json_output(
+        kubectl("-n", namespace, "get", "pods", "-l", selector, "-o", "json"), "reading runner pods"
+    )
+    for pod in document["items"]:
+        if not pod["metadata"].get("deletionTimestamp") and any(
+            c["type"] == "Ready" and c["status"] == "True" for c in pod.get("status", {}).get("conditions", [])
+        ):
+            return dict(pod["metadata"])
+    fail(
+        f"session {namespace} has no ready runner; check kubectl -n {namespace} get pods -l {selector}.",
+        f"For a session created before runner support, start a new session with {MODULE} up.",
+    )
+
+
+def command_run(root: Path, given: str | None, argv: list[str], receipt: Path | None) -> int:
+    if argv[:1] == ["--"]:
+        argv = argv[1:]
+    if not argv:
+        fail(f"supply an executable and arguments: {MODULE} run -- cveta2 --help")
+    namespace = _runner_namespace(root, given)
+    pod = _runner_pod(namespace)
+    identity = pod["annotations"]
+    run_id = secrets.token_hex(16)
+    target = receipt or root / ".cache/session-results" / namespace / f"{run_id}.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    # kubectl normally appends its own message to stderr when the executable exits nonzero.
+    # Return the application status on a separate channel, keeping all three file descriptors intact.
+    status_file = f"/tmp/cveta2-{run_id}.exit"  # noqa: S108 - unique path inside the isolated pod
+    exec_args = [*KUBECTL, "-n", namespace, "exec"]
+    pod_name = str(pod["name"])
+    command = [
+        *exec_args,
+        "-i",
+        pod_name,
+        "--",
+        "sh",
+        "-c",
+        'status_file=$1; shift; env -- "$@"; printf "%s" "$?" > "$status_file"',
+        "runner",
+        status_file,
+        *argv,
+    ]
+    with target.open("x", encoding="utf-8") as output:
+        status: int | None = None
+        transport_status: int | None = None
+        try:
+            transport_status = subprocess.run(command, env=child_env(), check=False).returncode  # noqa: S603
+            if transport_status != 0:
+                return transport_status
+            value = kubectl_ok(
+                "-n",
+                namespace,
+                "exec",
+                pod_name,
+                "--",
+                "sh",
+                "-c",
+                'cat "$1" && rm -- "$1"',
+                "runner",
+                status_file,
+                what="reading the command exit status",
+            )
+            status = int(value)
+            return status
+        finally:
+            json.dump(
+                {
+                    "namespace": namespace,
+                    "git": identity["cveta2-integration/git-revision"],
+                    "wheel_sha256": identity["cveta2-integration/wheel-sha256"],
+                    "artifact": identity["cveta2-integration/artifact"],
+                    "exit_status": status,
+                    "transport_status": transport_status,
+                },
+                output,
+            )
+            output.write("\n")
+
+
+def _replace_runner(namespace: str, before: dict[str, Any], after: dict[str, Any]) -> None:
+    patch = [
+        {"op": "test", "path": "/spec/template", "value": before},
+        {"op": "replace", "path": "/spec/template", "value": after},
+    ]
+    kubectl_ok(
+        "-n",
+        namespace,
+        "patch",
+        "deployment/runner",
+        "--type=json",
+        "-p",
+        json.dumps(patch),
+        what="switching the runner artifact",
+    )
+
+
+def _await_runner(namespace: str) -> None:
+    result = call(
+        [
+            *KUBECTL,
+            "-n",
+            namespace,
+            "rollout",
+            "status",
+            "deployment/runner",
+            f"--timeout={math.ceil(ready_timeout())}s",
+        ]
+    )
+    if result:
+        fail(f"runner deployment in {namespace} did not become ready; inspect kubectl -n {namespace} describe pods.")
+
+
+def command_refresh(root: Path, given: str | None, artifact_id: str | None) -> int:
+    namespace = _runner_namespace(root, given)
+    _runner_pod(namespace)
+    deployment = _json_output(
+        kubectl("-n", namespace, "get", "deployment/runner", "-o", "json"), "reading the current runner"
+    )
+    before = deployment["spec"]["template"]
+    artifact = runner_artifact(root, artifact_id, env=child_env())
+    after = json.loads(json.dumps(before))
+    after["metadata"]["annotations"].update(
+        {
+            "cveta2-integration/git-revision": artifact.revision,
+            "cveta2-integration/wheel-sha256": artifact.wheel_sha256,
+            "cveta2-integration/artifact": artifact.key,
+        }
+    )
+    after["spec"]["containers"][0]["image"] = artifact.image
+    if after != before:
+        _replace_runner(namespace, before, after)
+        try:
+            _await_runner(namespace)
+        except BaseException:
+            warn("Runner refresh interrupted or failed; restoring the previous deployment.")
+            _replace_runner(namespace, after, before)
+            _await_runner(namespace)
+            raise
+    log(f"Runner ready: git={artifact.revision} wheel_sha256={artifact.wheel_sha256} artifact={artifact.key}")
+    return 0
+
+
 def command_stop(root: Path, given: str | None) -> int:
     if not given and read_session_record(root) is None:
         log("No kept session in this checkout; nothing to stop")
@@ -1513,9 +1698,13 @@ def _dispatch(args: argparse.Namespace, root: Path) -> int:
         log("AVAILABLE: infrastructure preflight passed; no resources created")
         return 0
     if args.command == "up":
-        return command_up(root)
+        return command_up(root, args.artifact)
     if args.command == "env":
         return command_env(root, args.namespace)
+    if args.command == "run":
+        return command_run(root, args.namespace, args.argv, args.receipt)
+    if args.command == "refresh":
+        return command_refresh(root, args.namespace, args.artifact)
     return command_stop(root, args.namespace)
 
 
@@ -1529,7 +1718,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("check", help="read-only bounded availability check (0 available, 3 unavailable, 1 error)")
-    commands.add_parser("up", help="start, seed and keep a session")
+    up = commands.add_parser("up", help="start, seed and keep a session")
+    up.add_argument("--artifact", help="replay an archived runner artifact ID")
+    run = commands.add_parser("run", help="execute a command in the kept session workspace")
+    run.add_argument("--namespace", help="explicit kept session namespace")
+    run.add_argument("--receipt", type=Path, help="write identity and exit status to this new local JSON file")
+    run.add_argument("argv", nargs=argparse.REMAINDER, help="-- executable [arguments ...]")
+    refresh = commands.add_parser("refresh", help="install the current working tree in the kept runner")
+    refresh.add_argument("--namespace", help="explicit kept session namespace")
+    refresh.add_argument("--artifact", help="install an archived runner artifact ID")
     for name, text in (
         ("env", "start port-forwards and print a kept session's variables as shell exports"),
         ("stop", "delete exactly one session namespace and stop its port-forwards"),
@@ -1555,8 +1752,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     except LifecycleError as error:
         report(error)
         return 1
+    except ArtifactError as error:
+        warn(f"ERROR: {error}")
+        return 1
     except OSError as error:
-        warn(f"ERROR: lifecycle operation could not access a required tool or file ({type(error).__name__})")
+        warn(f"ERROR: lifecycle operation could not access a required tool or file ({error})")
         return 1
     except KeyboardInterrupt:
         warn("interrupted")

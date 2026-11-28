@@ -3,7 +3,7 @@
 # before any workload, and its preflight checks that the node can admit
 # `requests.cpu` and `requests.memory` below. Sizes come from measured usage of
 # a full live suite, with headroom; every
-# container in cvat.yaml, minio.yaml and clearml.yaml declares its own
+# container in the service and runner manifests declares its own
 # requests and limits inside these totals.
 apiVersion: v1
 kind: ResourceQuota
@@ -13,12 +13,12 @@ metadata:
     app.kubernetes.io/part-of: cveta2-integration
 spec:
   hard:
-    pods: "16"
-    requests.cpu: "3"
-    requests.memory: 6Gi
-    limits.memory: 16Gi
-    persistentvolumeclaims: "1"
-    requests.storage: 5Gi
+    pods: "17"
+    requests.cpu: "3100m"
+    requests.memory: 6400Mi
+    limits.memory: 17Gi
+    persistentvolumeclaims: "2"
+    requests.storage: 6Gi
     requests.nvidia.com/gpu: "0"
 ---
 apiVersion: v1
