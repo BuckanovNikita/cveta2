@@ -14,4 +14,4 @@ At the snapshot, select a project by numeric ID or name. Configuration commands 
 
 ## Timeout warning
 
-A nonnumeric `CVETA2_DATA_TIMEOUT` leaves the timeout unset. At this revision the warning includes the supplied value. [Pinned parser](https://github.com/BuckanovNikita/cveta2/blob/8bf1e29ad4176e47419c87797b554315798051b3/cveta2/adapters/config/settings.py#L399) · [SIP-342](https://linear.app/sip-ds-team/issue/SIP-342/reconcile-timeout-diagnostics-with-the-input-redaction-adr)
+A nonnumeric `CVETA2_DATA_TIMEOUT` leaves the timeout unset. The warning omits the supplied value. [Pinned parser](https://github.com/BuckanovNikita/cveta2/blob/8bf1e29ad4176e47419c87797b554315798051b3/cveta2/adapters/config/settings.py#L399) · [SIP-342](https://linear.app/sip-ds-team/issue/SIP-342/reconcile-timeout-diagnostics-with-the-input-redaction-adr)
