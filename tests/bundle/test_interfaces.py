@@ -25,7 +25,7 @@ from cveta2.domain.bundle.models import (
 )
 from cveta2.domain.bundle.preparation import Decision, MissingDecisions, PreparedDataset, PrepareOptions
 from cveta2.domain.verification.models import ValidationResult
-from cveta2.interfaces.cli import CliApp
+from cveta2.interfaces.cli import CliApp, main
 from cveta2.interfaces.commands import verification
 from cveta2.interfaces.commands.interactive.bundle import collect_decisions
 
@@ -119,6 +119,16 @@ def test_upload_dataset_force_resplit_reaches_the_api(
     monkeypatch.setattr(verification, "upload_dataset", upload)
     CliApp().run(["upload-dataset", str(tmp_path), *flags])
     upload.assert_called_once_with(tmp_path, force_resplit=expected)
+
+
+def test_upload_dataset_interrupt_logs_a_complete_sentence(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capture_info_logs: list[str]
+) -> None:
+    monkeypatch.setattr(verification, "upload_dataset", Mock(side_effect=KeyboardInterrupt))
+    with pytest.raises(SystemExit) as caught:
+        main(["upload-dataset", str(tmp_path)])
+    assert caught.value.code == 1
+    assert capture_info_logs[-1] == "Публикация отменена."
 
 
 def test_public_prepare_dataset_defaults() -> None:
@@ -253,6 +263,10 @@ def test_verify_same_class_in_empty_and_include_is_error(
         ["--dataset-name", "D"],
         ["--output-uri", "s3://b/.clearml"],
         ["--api-url", "https://a/api"],
+        ["--clearml-project", ""],
+        ["--dataset-name", ""],
+        ["--output-uri", ""],
+        ["--api-url", ""],
         ["--local-root", "/images"],
         ["--s3-root", "s3://b/images"],
         ["--empty-class", "1"],

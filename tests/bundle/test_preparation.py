@@ -527,6 +527,20 @@ def test_blocked_preparation_writes_archive_and_report_only(scenario: Scenario, 
     assert report["blockers"] == list(result.blockers)
 
 
+def test_no_clean_blocker_names_the_pending_repair(scenario: Scenario, tmp_path: Path) -> None:
+    source, options, services, _store, _classes = scenario
+
+    def overflow_first_box(frame: pd.DataFrame) -> pd.DataFrame:
+        frame.loc[0, "bbox_x_br"] = "40"
+        return frame
+
+    _edit_source(source, overflow_first_box)
+    result = prepare_dataset(source, tmp_path / "blocked", options.model_copy(update={"clean": False}), services)
+    assert not result.ready
+    cleanup = [blocker for blocker in result.blockers if blocker.startswith("Нужна очистка:")]
+    assert cleanup == ["Нужна очистка: исправлений 1; запустите verify без --no-clean или исправьте исходные данные."]
+
+
 def test_existing_destination_is_preserved(scenario: Scenario, tmp_path: Path) -> None:
     source, options, services, _store, _classes = scenario
     directory = tmp_path / "prepared"

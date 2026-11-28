@@ -118,18 +118,18 @@ def _summary(result: ValidationResult) -> None:
         logger.info(f"{issue.code}{row}: {issue.message}")
 
 
-# Destinations of the flags that only a full fetch directory takes.
-_PREPARATION_FLAGS = (
-    "clearml_project",
-    "dataset_name",
-    "output_uri",
-    "api_url",
-    "local_root",
-    "s3_root",
-    "empty_class",
-    "include_class",
-    "no_clean",
-)
+# Destinations and parser defaults of the flags that only a full fetch directory takes.
+_PREPARATION_FLAGS: dict[str, object] = {
+    "clearml_project": None,
+    "dataset_name": None,
+    "output_uri": None,
+    "api_url": None,
+    "local_root": [],
+    "s3_root": [],
+    "empty_class": [],
+    "include_class": [],
+    "no_clean": False,
+}
 
 
 def _prepare_options(args: argparse.Namespace) -> PrepareOptions:
@@ -216,7 +216,8 @@ def _validate_csv_arguments(args: argparse.Namespace) -> None:
     # A mistyped directory is not a directory either: name the missing path before judging the flags.
     if not Path(args.input).exists():
         raise Cveta2Error(f"Нет такого файла или каталога: {args.input}")
-    if any(getattr(args, name) for name in _PREPARATION_FLAGS):
+    # A flag counts once given, even with an empty value.
+    if any(getattr(args, name) != default for name, default in _PREPARATION_FLAGS.items()):
         raise Cveta2Error("Настройки подготовки относятся к каталогу полной выгрузки.")
     if args.clean and args.output_dir is None:
         raise Cveta2Error("Для --clean требуется --output-dir.")
@@ -257,7 +258,10 @@ def run_upload_dataset(args: argparse.Namespace) -> None:
     try:
         result = upload_dataset(args.prepared_dir, force_resplit=args.force_resplit)
         logger.info(f"Опубликован датасет {result.dataset_id}, версия {result.version or 'назначена сервером'}.")
-    except (KeyboardInterrupt, UploadCancelled) as error:
+    except KeyboardInterrupt:
+        logger.info("Публикация отменена.")
+        raise SystemExit(1) from None
+    except UploadCancelled as error:
         logger.info(f"Публикация отменена: {error}")
         raise SystemExit(1) from error
     except (Cveta2Error, ValidationError, OSError) as error:

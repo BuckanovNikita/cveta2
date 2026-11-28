@@ -345,7 +345,8 @@ except cveta2.CvatApiError as error:
 | `checked_checks`, `skipped_checks` | Какие проверки выполнены и какие пропущены. |
 | `structural_errors` | `True`, если таблица целиком не подходит (например, нет обязательных столбцов). |
 | `is_valid` | `True`, если нет ни отклонённых строк, ни структурных ошибок. |
-| `requires_cleanup` | `True`, если есть отклонённые строки или исправления (`bbox_clipped`, `class_canonicalized`), которые нужно подтвердить. |
+| `repairs` | Находки, которые предлагают исправление, а не отклоняют строку: `bbox_clipped` и `class_canonicalized`. |
+| `requires_cleanup` | `True`, если есть отклонённые строки или исправления (`repairs`), которые нужно подтвердить. |
 | `warnings` | Находки с `severity="warning"`. |
 | `reasons_for(row_position)` | Все находки для одной исходной строки. |
 
