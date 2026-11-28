@@ -22,8 +22,8 @@ def test_removed_cli_interfaces_are_rejected(arguments: list[str]) -> None:
     assert error.value.code == 2
 
 
-def test_legacy_config_requires_review_without_rewriting(tmp_path: Path) -> None:
-    """Retired publication mappings require reviewed migration, never effects."""
+def test_legacy_config_requires_migration_without_rewriting(tmp_path: Path) -> None:
+    """Retired publication mappings require the migration and are never rewritten by a read."""
     from cveta2.adapters.config.settings import CacheConfig
 
     config = tmp_path / "config.yaml"

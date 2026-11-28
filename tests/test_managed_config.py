@@ -1,4 +1,4 @@
-"""Strict configuration ownership and user-reviewed migration regressions."""
+"""Strict configuration ownership and the refusal of older personal layouts."""
 
 import json
 import multiprocessing
@@ -216,7 +216,7 @@ def test_policy_writes_shared_and_local_cache_saves_stay_personal(
         roots.save(cfg)
 
 
-def test_mixed_legacy_requires_review_and_duplicate_yaml_rejected(
+def test_mixed_legacy_requires_migration_and_duplicate_yaml_rejected(
     tmp_path: Path,
 ) -> None:
     """Legacy policies cannot bypass migration; YAML must be unambiguous."""

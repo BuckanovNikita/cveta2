@@ -546,7 +546,7 @@ class CvatConfig(BaseModel):
         shared = optional_project_config(path)
         if shared is not None and (self.host != shared.cvat.host or self.organization != shared.cvat.organization):
             raise ManagedError("CVAT identity must be changed in shared project configuration")
-        # An empty host is never written: the key alone would mark the file as legacy-attached.
+        # An empty host is never written: readers treat it as absent, so the key would only add noise.
         cvat_data: dict[str, str | float] = {"host": self.host} if shared is None and self.host else {}
         if self.organization and shared is None:
             cvat_data["organization"] = self.organization

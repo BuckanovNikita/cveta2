@@ -202,7 +202,7 @@ list_projects() requires a context manager. Use: with CvatClient(cfg) as client:
 | Метод | Что делает |
 |---|---|
 | `CvatConfig.load(config_path=None, *, project_path=None)` | Собирает настройки из встроенных значений, личной конфигурации и переменных окружения (по возрастанию приоритета) с учётом общей конфигурации. `project_path` задаёт файл общей конфигурации явно (см. [Где cveta2 ищет общую конфигурацию](configuration.md#где-cveta2-ищет-общую-конфигурацию)). |
-| `CvatConfig.from_file(path)` | Только секция `cvat` файла. Нет файла — пустые настройки. |
+| `CvatConfig.from_file(path)` | Только секция `cvat` файла. Нет файла — пустые настройки. Файл старого формата — `MigrationRequired`, файл не меняется. |
 | `CvatConfig.from_env()` | Только переменные окружения. |
 | `cfg.merge(other)` | Новые настройки: непустые значения `other` заменяют значения `cfg`. |
 | `cfg.require_credentials()` | Возвращает `cfg`, если есть логин и пароль, иначе `MissingCredentialsError`. |
