@@ -239,10 +239,13 @@ class CliApp:
     def _run_command(self, args: argparse.Namespace) -> None:
         """Dispatch parsed args to the target command implementation.
 
-        Domain errors (:class:`Cveta2Error`) raised by any command surface
-        here as a clean ``sys.exit`` message, so individual commands never
-        embed exit plumbing.  External SDK failures (S3) are translated to
-        such errors first; the Python API keeps raising them unchanged.
+        Domain errors (:class:`Cveta2Error`), configuration validation errors
+        and operating-system errors (:class:`OSError`, named by class) raised by any command surface
+        here as a clean ``sys.exit`` message with status 1, so individual
+        commands never embed exit plumbing.  A command with an
+        ``operational_failure`` logs them under its caption and exits with its
+        status instead.  External SDK failures (S3) are translated to such
+        errors first; the Python API keeps raising them unchanged.
         """
         handler: Callable[[argparse.Namespace], None] = args.handler
         failure: OperationalFailure | None = args.operational_failure
@@ -255,8 +258,8 @@ class CliApp:
                 raise SystemExit(failure.status) from error
             if isinstance(error, Cveta2Error):
                 sys.exit(str(error))
-            if not isinstance(error, ValidationError):
-                raise
+            if isinstance(error, OSError):
+                sys.exit(f"Ошибка ввода-вывода: {type(error).__name__}: {error}")
             details = "; ".join(
                 f"{'.'.join(str(part) for part in item['loc'])}: {item['msg']}"
                 for item in error.errors(include_input=False, include_url=False)
