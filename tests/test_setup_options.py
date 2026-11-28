@@ -188,32 +188,6 @@ def test_invalid_combinations_are_refused(
     assert files(tmp_path) == before
 
 
-def test_migrate_config_runs_before_any_selection_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("CVETA2_NO_INTERACTIVE")
-    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
-    write_projects_cache(tmp_path / "config.yaml", [{"id": 7, "name": "Main project"}])
-    cfg = write(
-        tmp_path / "config.yaml",
-        {
-            "cvat": {"host": _HOST, "organization": _ORGANIZATION, "username": "alice", "password": "private"},
-            "sync_roots": {"Main project": "s3://bucket/images"},
-        },
-    )
-    before = cfg.read_bytes()
-    asked: list[str] = []
-
-    def decline(message: str, **_kwargs: object) -> bool:
-        asked.append(message)
-        return False
-
-    monkeypatch.setattr(primitives, "confirm", decline)
-
-    run(cfg, "--migrate-config", "--global-config", str(tmp_path / "team.yaml"))
-
-    assert asked == ["Подтвердить показанное разделение конфигурации?"]
-    assert cfg.read_bytes() == before
-
-
 def test_unknown_unset_operand_is_a_usage_error() -> None:
     with pytest.raises(SystemExit) as caught:
         parse_cli_args("setup", "--unset", "nope")

@@ -995,32 +995,6 @@ def _journal_with_stages(cfg: Path, *, drop: str) -> Path:
     return journal
 
 
-@pytest.mark.parametrize("damage", ["truncated", "empty", "wrong-shape", "missing-shared-stage"])
-def test_damaged_migration_journal_is_a_recoverable_typed_error(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str
-) -> None:
-    """A damaged journal names itself and the recovery instead of a raw traceback."""
-    cfg = legacy(tmp_path / "personal.yaml")
-    journal = cfg.with_name(f"{cfg.name}.migration.json")
-    if damage == "truncated":
-        journal.write_bytes(b'{"shared_path": "/x", "stag')
-    elif damage == "empty":
-        journal.write_bytes(b"")
-    elif damage == "wrong-shape":
-        journal.write_text(json.dumps({"shared_path": str(tmp_path / "project-config.yaml")}), encoding="utf-8")
-    else:
-        _journal_with_stages(cfg, drop="staged_shared")
-    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
-    monkeypatch.setattr(primitives, "confirm", lambda *_args, **_kwargs: True)
-
-    with pytest.raises(ManagedError) as caught:
-        setup.run_setup(parse_cli_args("setup", "--config", str(cfg), "--migrate-config"))
-
-    assert str(journal) in str(caught.value)
-    assert "setup --migrate-config" in str(caught.value)
-    assert journal.exists()
-
-
 def test_journal_with_a_missing_personal_stage_is_a_recoverable_typed_error(tmp_path: Path) -> None:
     cfg = legacy(tmp_path / "personal.yaml")
     journal = _journal_with_stages(cfg, drop="staged_personal")

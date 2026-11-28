@@ -1,7 +1,6 @@
 """Implementation of the ``cveta2 setup`` command: option flags, ``--list`` and the wizards."""
 
 import copy
-import json
 import shlex
 import sys
 from dataclasses import dataclass
@@ -18,7 +17,7 @@ from cveta2.composition.configuration import (
     CvatConfig,
     ImageCacheConfig,
     LocalOverrides,
-    activate_migration,
+    PersonalMigration,
     apply_local_overrides,
     attach_existing_project_config,
     cache_dir_for_project,
@@ -29,14 +28,12 @@ from cveta2.composition.configuration import (
     list_configuration,
     load_global_config,
     load_projects_cache,
-    migration_proposal,
     optional_global_config,
     optional_project_config,
     project_config_path,
     project_key_for,
     read_config,
     read_local_overrides,
-    recover_migration,
     require_interactive,
     update_org_projects,
     write_local_overrides,
@@ -133,7 +130,7 @@ def configure_setup(parser: "argparse.ArgumentParser") -> None:
     parser.add_argument(
         "--migrate-config",
         action="store_true",
-        help="Проверить и разделить прежнюю конфигурацию.",
+        help="Перевести личную конфигурацию старого формата в текущий: без вопросов, с копией прежнего файла.",
     )
     parser.add_argument(
         "--global",
@@ -307,27 +304,6 @@ def _check_saved_global_file(args: "argparse.Namespace") -> None:
         )
 
 
-def _run_migration(config_path: Path, project_path: Path | None) -> None:
-    """Review the exact migration proposal before activation."""
-    require_interactive(wizard.SETUP_HINT)
-    if recover_migration(config_path):
-        logger.info("Прерванное подтверждённое разделение конфигурации завершено.")
-        return
-    proposal = migration_proposal(config_path, project_path)
-    logger.info(json.dumps(proposal.preview(), ensure_ascii=False, indent=2))
-    if proposal.unresolved:
-        raise Cveta2Error("Сначала устраните неоднозначные настройки из отчёта миграции.")
-    if primitives.confirm(
-        "Подтвердить показанное разделение конфигурации?",
-        hint=wizard.SETUP_HINT,
-        default=False,
-    ):
-        activate_migration(proposal)
-        logger.info("Разделение конфигурации завершено.")
-    else:
-        logger.info("Разделение отменено; конфигурация не изменена.")
-
-
 def _creation_target(args: "argparse.Namespace", global_path: Path | None) -> Path | None:
     """Return the new global file ``--global --host`` creates, if its path is given and free."""
     if not (args.global_scope and args.host is not None):
@@ -345,6 +321,15 @@ def _create_global_file(args: "argparse.Namespace", config_path: Path, target: P
         raise Cveta2Error(f"Некорректный адрес CVAT для --host: {args.host}") from error
     created = create_global_config(config_path, target, identity)
     logger.info(f"Создана и подключена общая конфигурация {created}")
+
+
+def _report_migration(args: "argparse.Namespace", config_path: Path) -> None:
+    """Report the outcome of the pre-flight migration, which already ran."""
+    result = getattr(args, "personal_migration", None)
+    if isinstance(result, PersonalMigration):
+        logger.info(f"Личная конфигурация {result.path} переведена в текущий формат.")
+    else:
+        logger.info(f"Личная конфигурация {config_path} уже в текущем формате: переводить нечего.")
 
 
 def run_setup(args: "argparse.Namespace") -> None:
@@ -369,7 +354,10 @@ def run_setup(args: "argparse.Namespace") -> None:
         return
     if args.migrate_config:
         _check_migration_alone(args)
-        _run_migration(config_path, global_path)
+        _report_migration(args, config_path)
+        if global_path is not None:
+            selected = attach_existing_project_config(config_path, global_path)
+            logger.info(f"Общая конфигурация подключена: {selected}")
         return
     target = _creation_target(args, global_path)
     attaching = global_path is not None and not args.global_scope
@@ -841,17 +829,10 @@ def _offer_shared_attachment(config_path: Path) -> None:
         selected = attach_existing_project_config(config_path, project_path)
         logger.info(f"Общая конфигурация подключена: {selected}")
     elif project_path is not None:
-        # Legacy host/org must first move through the reviewed migration.
-        proposal = migration_proposal(config_path, project_path)
-        logger.info(json.dumps(proposal.preview(), ensure_ascii=False, indent=2))
-        if proposal.unresolved:
-            raise Cveta2Error("Общая конфигурация отличается; выполните setup --migrate-config после согласования.")
-        if primitives.confirm(
-            "Подтвердить разделение и подключение?",
-            hint=wizard.SETUP_HINT,
-            default=False,
-        ):
-            activate_migration(proposal)
+        logger.warning(
+            f"Файла общей конфигурации {project_path} нет; создайте его: cveta2 setup --global "
+            f"--global-config {shlex.quote(str(project_path))} --host URL [--organization SLUG]"
+        )
 
 
 def _setup_image_cache_dirs(

@@ -117,7 +117,7 @@ def test_unattended_setup_exits_while_input_pipe_is_still_open(tmp_path: Path) -
 
 
 def _legacy_config(tmp_path: Path) -> Path:
-    """Write a personal config that `--migrate-config` can split without open questions."""
+    """Write an old single-file personal config with one per-project entry."""
     write_config_yaml(
         tmp_path / "projects.yaml",
         organizations=[{"slug": "team", "name": "Team", "projects": [{"id": 7, "name": "Main project"}]}],
@@ -129,7 +129,8 @@ def _legacy_config(tmp_path: Path) -> Path:
     )
 
 
-def test_unattended_migration_exits_while_input_pipe_is_still_open(tmp_path: Path) -> None:
+def test_unattended_migration_never_waits_on_an_open_input_pipe(tmp_path: Path) -> None:
+    """The migration asks nothing: it rewrites the old file, then fails on the missing global file."""
     config = _legacy_config(tmp_path)
     original = config.read_bytes()
     read_fd, write_fd = os.pipe()
@@ -154,10 +155,12 @@ def test_unattended_migration_exits_while_input_pipe_is_still_open(tmp_path: Pat
         )
     assert result.returncode == 1
     assert result.stdout == ""
-    assert "cveta2 setup --help" in result.stderr
     assert "Подтвердить" not in result.stderr
-    assert config.read_bytes() == original
+    assert str(tmp_path / "team.yaml") in result.stderr
     assert not (tmp_path / "team.yaml").exists()
+    backups = list(tmp_path.glob("config.yaml.pre-migration-*.bak"))
+    assert [backup.read_bytes() for backup in backups] == [original]
+    assert "sync_roots" not in yaml.safe_load(config.read_text(encoding="utf-8"))
 
 
 def test_setup_with_a_closed_stdin_stream_exits_with_the_hint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -700,3 +703,22 @@ def test_setup_with_closed_stdin_is_a_typed_interactive_error(
 
     assert "CVETA2_NO_INTERACTIVE=true." not in str(caught.value)
     assert not (tmp_path / "config.yaml").exists()
+
+
+def test_personal_wizard_prints_the_creation_command_for_a_missing_global_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_logs: list[str]
+) -> None:
+    config_path = tmp_path / "config.yaml"
+    missing = tmp_path / "team" / "global.yaml"
+    monkeypatch.setattr(setup_cmd, "load_projects_cache", lambda _path: [ProjectInfo(id=1, name="alpha")])
+    patch_password(monkeypatch)
+    # host, organization slug, username, missing global file; then cache root, alpha, tasks root.
+    feed_inputs(monkeypatch, ["", "acme", "user1", str(missing), "", "", ""])
+
+    run_setup(_args(config_path))
+
+    assert not missing.exists()
+    assert not missing.parent.exists()
+    assert "global_config" not in yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    # primitives.path returns the answer expanded and resolved; it creates nothing.
+    assert any("cveta2 setup --global --global-config" in m and str(missing.resolve()) in m for m in capture_logs)
