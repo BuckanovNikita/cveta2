@@ -20,7 +20,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
+from typing import Final, Literal, cast
 
 import yaml
 from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
@@ -47,6 +47,9 @@ _PERSONAL_KEYS = {
 _SHARED_KEYS = {"projects", "datasets", "sync_roots", "ignore", "clearml"}
 _POLICY_KEYS = {"ignored_prefix", "task_cache_s3"}
 
+LegacyLayout = Literal["mixed", "project_config"]
+LEGACY_LAYOUT_MESSAGE: Final = "Personal configuration has an older layout; migrate it: cveta2 setup --migrate-config"
+
 
 class SharedIdentityMismatchError(ManagedError):
     """The personal CVAT host/organization differ from an existing shared file."""
@@ -67,27 +70,38 @@ def _yaml_error_location(error: yaml.YAMLError) -> str:
     return ""
 
 
-def _check_nodes(node: yaml.Node, active: set[int], path: Path) -> None:
-    """Reject duplicate/non-string mapping keys and recursive aliases.
+def _node_problems(node: yaml.Node, active: set[int]) -> Iterator[tuple[Literal["recursive", "keys"], yaml.Mark]]:
+    """Yield each recursive alias and each bad mapping key (duplicate or not a string) with its position.
 
-    Diagnostics name the file and position, never the offending key or value.
+    A recursive node is not entered again, so the walk always ends.
     """
     if id(node) in active:
-        raise ManagedError(f"Recursive YAML configuration is unsupported: {path}{_yaml_location(node.start_mark)}")
+        yield "recursive", node.start_mark
+        return
     active.add(id(node))
     if isinstance(node, yaml.MappingNode):
         keys: set[str] = set()
         for key, value in node.value:
             if not isinstance(key, yaml.ScalarNode) or key.tag != "tag:yaml.org,2002:str" or key.value in keys:
-                raise ManagedError(
-                    f"Configuration mapping keys must be unique strings: {path}{_yaml_location(key.start_mark)}"
-                )
+                yield "keys", key.start_mark
+                continue
             keys.add(key.value)
-            _check_nodes(value, active, path)
+            yield from _node_problems(value, active)
     elif isinstance(node, yaml.SequenceNode):
         for item in node.value:
-            _check_nodes(item, active, path)
+            yield from _node_problems(item, active)
     active.remove(id(node))
+
+
+def _check_nodes(node: yaml.Node, active: set[int], path: Path) -> None:
+    """Reject duplicate/non-string mapping keys and recursive aliases.
+
+    Diagnostics name the file and position, never the offending key or value.
+    """
+    for problem, mark in _node_problems(node, active):
+        if problem == "recursive":
+            raise ManagedError(f"Recursive YAML configuration is unsupported: {path}{_yaml_location(mark)}")
+        raise ManagedError(f"Configuration mapping keys must be unique strings: {path}{_yaml_location(mark)}")
 
 
 def personal_config_path(path: Path | None = None) -> Path:
@@ -135,6 +149,52 @@ def _mixed_policy(raw: dict[str, object]) -> bool:
     )
 
 
+def _keys_are_unique_strings(content: bytes) -> bool:
+    """Tell whether every mapping key is a unique string; a recursive alias is the strict reader's error."""
+    node = yaml.compose(content, Loader=yaml.SafeLoader)
+    return node is None or not any(problem == "keys" for problem, _ in _node_problems(node, set()))
+
+
+def legacy_layout(content: bytes) -> LegacyLayout | None:
+    """Recognize an older personal layout from the file's bytes alone.
+
+    ``"project_config"`` (v0.13 to v0.15) is the ``project_config`` key in a file
+    that is unversioned or ``schema_version: 1``. ``"mixed"`` (v0.1 to v0.12) is an
+    unversioned file with per-project entries or keys the strict reader refuses.
+    A file that is a valid global configuration is never a marker.
+    """
+    try:
+        raw: object = yaml.safe_load(content)
+        if not isinstance(raw, dict):
+            return None
+        raw = cast("dict[str, object]", raw)
+        version = raw.get("schema_version")
+        candidate: LegacyLayout
+        if "project_config" in raw and version in (None, 1):
+            candidate = "project_config"
+        elif version is None and (_mixed_policy(raw) or not _keys_are_unique_strings(content)):
+            candidate = "mixed"
+        else:
+            return None
+    except (yaml.YAMLError, UnicodeError):
+        return None
+    try:
+        ProjectConfig.model_validate(raw)
+    except (ValidationError, TypeError):
+        return candidate
+    return None
+
+
+def require_current_layout(personal: Path) -> None:
+    """Refuse an older personal layout with :class:`MigrationRequired`; never rewrite the file."""
+    try:
+        content = personal.read_bytes()
+    except OSError:
+        return  # the strict reader reports it
+    if legacy_layout(content) is not None:
+        raise MigrationRequired(LEGACY_LAYOUT_MESSAGE)
+
+
 def read_local_overrides(raw: dict[str, object]) -> LocalOverrides:
     """Parse the shape of the personal ``overrides`` section; whether it is allowed is decided later."""
     if "overrides" not in raw:
@@ -159,6 +219,8 @@ def validate_personal(raw: dict[str, object], *, attached: bool = False) -> None
         read_local_overrides(raw)
     cvat = _dict(raw.get("cvat"))
     if raw.get("schema_version") == 1:
+        if "project_config" in raw:
+            raise MigrationRequired(LEGACY_LAYOUT_MESSAGE)
         if unknown := set(raw) - _PERSONAL_KEYS:
             raise ManagedError(
                 "Personal configuration contains unsupported/shared sections: " + ", ".join(sorted(unknown))
@@ -170,7 +232,7 @@ def validate_personal(raw: dict[str, object], *, attached: bool = False) -> None
         if set(cvat) - {"username", "password", "request_timeout"}:
             raise ManagedError("Unknown personal CVAT setting")
     elif _mixed_policy(raw) or (attached and ("host" in cvat or "organization" in cvat)):
-        raise MigrationRequired("Legacy mixed configuration requires verification: cveta2 setup --migrate-config")
+        raise MigrationRequired(LEGACY_LAYOUT_MESSAGE)
 
 
 GLOBAL_CONFIG_ENV = "CVETA2_GLOBAL_CONFIG"
@@ -200,6 +262,7 @@ def project_config_path(personal_path: Path | None = None, project_path: Path | 
     ``global_config``.
     """
     personal = personal_config_path(personal_path)
+    require_current_layout(personal)
     raw = read_config(personal, missing_ok=True)
     saved = _saved_reference(raw, personal)
     selected = project_path or global_config_from_env() or saved

@@ -27,7 +27,7 @@ class ManagedError(Cveta2Error):
 
 
 class MigrationRequired(ManagedError):  # noqa: N818 - actionable migration contract.
-    """Legacy settings need user-reviewed separation before use."""
+    """The personal configuration has an older layout; ``cveta2 setup --migrate-config`` migrates it."""
 
 
 class StrictModel(BaseModel):
