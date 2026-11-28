@@ -170,4 +170,11 @@ CURRENT_LAYOUTS: dict[str, Layout] = {
     ),
     # An unversioned global file with projects: `_mixed_policy` is true, only the `ProjectConfig` guard keeps it.
     "global-as-personal": Layout(TEAM.replace("schema_version: 1\n", "")),
+    # Hand-written global files that do not validate today: only their shape keeps them from migration.
+    "global-as-personal-misspelled-key": Layout(TEAM.replace("schema_version: 1\n", "") + "local_overides: true\n"),
+    "global-as-personal-splits": Layout(
+        TEAM.replace("schema_version: 1\n", "") + "datasets:\n  ds:\n    splits: {train: 0.8}\n"
+    ),
 }
+# The layouts above that are global configurations given as the personal file.
+GLOBAL_AS_PERSONAL: Final = ("global-as-personal", "global-as-personal-misspelled-key", "global-as-personal-splits")

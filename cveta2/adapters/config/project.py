@@ -46,6 +46,17 @@ _POLICY_KEYS = {"ignored_prefix", "task_cache_s3"}
 
 LegacyLayout = Literal["mixed", "project_config"]
 LEGACY_LAYOUT_MESSAGE: Final = "Personal configuration has an older layout; migrate it: cveta2 setup --migrate-config"
+# What only a personal file holds; a file with a project section and none of these is a global configuration.
+_PERSONAL_ONLY_KEYS: Final = frozenset(
+    {"cache", "image_cache", "network", "upload", "sync_roots", "ignore", "clearml", "global_config", "project_config"}
+)
+_PERSONAL_ONLY_CVAT_KEYS: Final = frozenset({"username", "password"})
+# What `yaml.safe_load` raises for bytes it cannot turn into a document (`ValueError` for a date such as 2024-13-45).
+_UNPARSABLE: Final = (yaml.YAMLError, UnicodeError, ValueError, RecursionError)
+
+
+class GlobalConfigAsPersonalError(ManagedError):
+    """A global configuration was given where the personal configuration belongs."""
 
 
 class SharedIdentityMismatchError(ManagedError):
@@ -152,14 +163,23 @@ def _keys_are_unique_strings(content: bytes) -> bool:
     return node is None or not any(problem == "keys" for problem, _ in _node_problems(node, set()))
 
 
-def legacy_layout(content: bytes) -> LegacyLayout | None:
-    """Recognize an older personal layout from the file's bytes alone.
+def _global_shaped(raw: dict[str, object]) -> bool:
+    """Tell whether *raw* has a project section and nothing that only a personal file holds."""
+    if not (raw.get("projects") or raw.get("datasets")):
+        return False
+    return not (set(raw) & _PERSONAL_ONLY_KEYS or set(_dict(raw.get("cvat"))) & _PERSONAL_ONLY_CVAT_KEYS)
 
-    ``"project_config"`` (v0.13 to v0.15) is the ``project_config`` key in a file
-    that is unversioned or ``schema_version: 1``. ``"mixed"`` (v0.1 to v0.12) is an
-    unversioned file with per-project entries or keys the strict reader refuses.
-    A file that is a valid global configuration is never a marker.
-    """
+
+def _validates_as_global(raw: dict[str, object]) -> bool:
+    try:
+        ProjectConfig.model_validate(raw)
+    except (ValidationError, TypeError):
+        return False
+    return True
+
+
+def _classify(content: bytes) -> LegacyLayout | Literal["global"] | None:
+    """Classify a migration candidate as an older layout or, by shape or validation, as a global configuration."""
     try:
         raw: object = yaml.safe_load(content)
         if not isinstance(raw, dict):
@@ -173,22 +193,43 @@ def legacy_layout(content: bytes) -> LegacyLayout | None:
             candidate = "mixed"
         else:
             return None
-    except (yaml.YAMLError, UnicodeError):
+    except _UNPARSABLE:
         return None
-    try:
-        ProjectConfig.model_validate(raw)
-    except (ValidationError, TypeError):
-        return candidate
-    return None
+    return "global" if _global_shaped(raw) or _validates_as_global(raw) else candidate
+
+
+def legacy_layout(content: bytes) -> LegacyLayout | None:
+    """Recognize an older personal layout, as releases v0.1 to v0.15 wrote it, from the file's bytes alone.
+
+    ``"project_config"`` (v0.13 to v0.15) is the ``project_config`` key in a file
+    that is unversioned or ``schema_version: 1``. ``"mixed"`` (v0.1 to v0.12) is an
+    unversioned file with per-project entries or keys the strict reader refuses.
+    A file that validates as a global configuration, or has its shape (``projects``
+    or ``datasets`` and nothing only a personal file holds), is never a marker; nor
+    is a file that does not parse.
+    """
+    layout = _classify(content)
+    return None if layout == "global" else layout
 
 
 def require_current_layout(personal: Path) -> None:
-    """Refuse an older personal layout with :class:`MigrationRequired`; never rewrite the file."""
+    """Refuse an older personal layout with :class:`MigrationRequired`; never rewrite the file.
+
+    A global configuration given as the personal file is refused with
+    :class:`GlobalConfigAsPersonalError` instead: migrating it would be wrong.
+    """
     try:
         content = personal.read_bytes()
     except OSError:
         return  # the strict reader reports it
-    if legacy_layout(content) is not None:
+    layout = _classify(content)
+    if layout == "global":
+        raise GlobalConfigAsPersonalError(
+            f"Configuration {personal} is a global configuration, not a personal one; "
+            f"name the personal configuration with --config or CVETA2_CONFIG "
+            f"and the global one with --global-config or CVETA2_GLOBAL_CONFIG"
+        )
+    if layout is not None:
         raise MigrationRequired(LEGACY_LAYOUT_MESSAGE)
 
 

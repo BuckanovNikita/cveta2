@@ -1,6 +1,7 @@
 """The CLI pre-flight: an old personal file is migrated before every command."""
 
 import json
+import stat
 from pathlib import Path
 from typing import cast
 
@@ -9,7 +10,15 @@ import pytest
 from cveta2.adapters.config.project import read_config
 from cveta2.interfaces.cli import CliApp
 from tests.helpers import csv_row, write_dataset_csv
-from tests.legacy_layouts import CURRENT_LAYOUTS, OLD_LAYOUTS, SENTINELS, TEAM, write_layout, write_team
+from tests.legacy_layouts import (
+    CURRENT_LAYOUTS,
+    GLOBAL_AS_PERSONAL,
+    OLD_LAYOUTS,
+    SENTINELS,
+    TEAM,
+    write_layout,
+    write_team,
+)
 
 
 def _summaries(messages: list[str], path: Path) -> list[str]:
@@ -139,10 +148,36 @@ def test_a_duplicate_key_file_is_migrated_before_the_command(tmp_path: Path, cap
     assert any(str(path.resolve()) in m and "image_cache" in m for m in capture_logs)
 
 
-def test_a_global_file_passed_as_config_is_never_migrated(isolated_config_path: Path, tmp_path: Path) -> None:
-    isolated_config_path.write_text(CURRENT_LAYOUTS["global-as-personal"].personal, encoding="utf-8")
+@pytest.mark.parametrize("name", GLOBAL_AS_PERSONAL)
+def test_a_global_file_passed_as_config_is_never_migrated(
+    isolated_config_path: Path, tmp_path: Path, name: str
+) -> None:
+    isolated_config_path.write_text(CURRENT_LAYOUTS[name].personal, encoding="utf-8")
+    isolated_config_path.chmod(0o664)
     before = isolated_config_path.read_bytes()
-    with pytest.raises(SystemExit):  # today's MigrationRequired from validate_personal (_mixed_policy branch)
+    with pytest.raises(SystemExit) as caught:
         CliApp().run(["setup", "--list"])
+    assert isinstance(caught.value.code, str)
+    assert str(isolated_config_path) in caught.value.code
+    assert "--global-config" in caught.value.code
+    assert "--migrate-config" not in caught.value.code
     assert isolated_config_path.read_bytes() == before
+    assert stat.S_IMODE(isolated_config_path.stat().st_mode) == 0o664
+    assert list(tmp_path.glob("config.yaml.pre-migration-*.bak")) == []
+
+
+@pytest.mark.parametrize(
+    "content",
+    [b"cvat: {username: a}\nsync_roots: {p: x}\nnote: 2024-13-45\n", b"note: " + b"[" * 5000 + b"]" * 5000 + b"\n"],
+    ids=["invalid-date", "deep-nesting"],
+)
+def test_a_personal_file_yaml_cannot_load_leaves_merge_running(
+    isolated_config_path: Path, tmp_path: Path, content: bytes
+) -> None:
+    isolated_config_path.write_bytes(content)
+    old = write_dataset_csv(tmp_path / "old.csv", [csv_row("a.jpg")])
+    new = write_dataset_csv(tmp_path / "new.csv", [csv_row("b.jpg")])
+    CliApp().run(["merge", "--old", str(old), "--new", str(new), "-o", str(tmp_path / "merged.csv")])
+    assert (tmp_path / "merged.csv").exists()
+    assert isolated_config_path.read_bytes() == content
     assert list(tmp_path.glob("config.yaml.pre-migration-*.bak")) == []
