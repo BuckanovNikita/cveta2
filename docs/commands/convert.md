@@ -325,7 +325,7 @@ CSV сохранён: output/predictions.csv (4 изображений, 15 ст�
 
 Не указан вход для выбранного направления.
 
-**`cveta2 convert: error: argument --to-coco: not allowed with argument --to-yolo`**
+Пример сообщения argparse: `cveta2 convert: error: argument --to-coco: not allowed with argument --to-yolo`
 
 Указано два направления. Запускайте команду отдельно для каждого.
 
@@ -357,7 +357,7 @@ CSV сохранён: output/predictions.csv (4 изображений, 15 ст�
 
 В режиме предсказаний в `--input` нет файлов разметки, или неверный путь.
 
-**`Invalid shared project configuration ...`**
+**`Invalid shared project configuration <путь>; fields: <поля>`**
 
 Команда читает конфигурацию, хотя к CVAT не подключается, и общая конфигурация ([global configuration](../../GLOSSARY.md)) не прошла проверку. Ошибка возникает и тогда, когда в общей конфигурации пустой `cvat.host`. Код завершения 1. `--from-yolo` в режиме датасета конфигурацию не читает, и эта ошибка там не возникает. Исправьте конфигурацию (см. [Конфигурация](../configuration.md)).
 

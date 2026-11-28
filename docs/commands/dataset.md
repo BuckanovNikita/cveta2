@@ -141,7 +141,7 @@ dataset publish        -> новая версия в ClearML
 
 ### Ошибки конфигурации
 
-Эти ошибки возможны у любой операции, кроме `Unknown managed dataset`: её не бывает у `list` и `diff`.
+Эти ошибки возможны у любой операции, кроме ошибки неизвестного датасета: у `list` и `diff` нет аргумента с его именем.
 
 | Сообщение | Причина и решение |
 |---|---|
@@ -391,7 +391,7 @@ output/fetch/
 
 ### Частые ошибки
 
-| Сообщение | Причина и решение |
+| Сообщение после `Ошибка операции с набором данных:` | Причина и решение |
 |---|---|
 | `Candidate directory already exists: <каталог>` | Каталог `--output-dir` уже есть. Укажите новый. |
 | `Class API request failed; check its URL, connectivity and timeout` или `Class API returned HTTP <код>; check the public endpoint` | Реестр классов по адресу `api_url` не ответил или ответил ошибкой. Проверьте `api_url` в описании датасета и доступ к этому адресу. Те же сообщения печатают `prepare` и `publish`. |
@@ -573,7 +573,7 @@ Split — ваш: cveta2 никогда не назначает его сам. �
 
 ### Частые ошибки
 
-| Сообщение | Причина и решение |
+| Сообщение после `Ошибка операции с набором данных:` | Причина и решение |
 |---|---|
 | `Preparation directory already exists: <каталог>` | Каталог `--output-dir` уже есть. Укажите новый. |
 | `Preparation must be outside the fetch source directory: <каталог>` | Каталог подготовки внутри каталога выгрузки. Выберите другой. |
@@ -592,9 +592,9 @@ Split — ваш: cveta2 никогда не назначает его сам. �
 | `Shared exclusion policy contains unknown class identities` | В `empty_classes` номер, которого нет в реестре классов. |
 | `Parent <id> is not a managed dataset version; start a managed lineage with dataset prepare --first` | Последняя версия в ClearML сделана не через `dataset publish`: в её `dataset.yaml` нет блока `managed` или самого `dataset.yaml` нет. Подготовьте первую управляемую версию с `--first`. |
 | `Managed lineage already exists at parent <id>; prepare without --first` | Последняя версия уже управляемая, а передан `--first`. Уберите флаг: подготовка продолжит историю от этой версии. |
-| `Invalid dataset metadata <путь>/dataset.yaml: <поле>: ...` или `Cannot parse <путь>/dataset.yaml: ...` | `dataset.yaml` последней версии в ClearML не читается как метаданные датасета или как YAML. Без `--first` подготовка останавливается. Если это версия, сделанная не через `dataset publish`, начните управляемую историю с `--first`. |
+| `Invalid dataset metadata <путь>/dataset.yaml: <поле>: <сообщение Pydantic>` или `Cannot parse <путь>/dataset.yaml: ...` | `dataset.yaml` последней версии в ClearML не читается как метаданные датасета или как YAML. Без `--first` подготовка останавливается. Если это версия, сделанная не через `dataset publish`, начните управляемую историю с `--first`. |
 | `Source parent changed; fetch the managed dataset again` | После `fetch` в ClearML появилась новая версия датасета. Сделайте новый `fetch` и `prepare`. |
-| `Source snapshot lacks class-registry records; fetch and prepare again`, `Source snapshot lacks the CVAT server identity; …`, `Source snapshot lacks CVAT label definitions: <источник>; …` | В `source-snapshot.yaml` нет записей реестра классов, адреса CVAT или меток источника CVAT: выгрузка сделана старой версией cveta2. Сделайте новый `fetch` и `prepare`. |
+| `Source snapshot lacks class-registry records; fetch and prepare again`, `Source snapshot lacks the CVAT server identity; fetch and prepare again`, `Source snapshot lacks CVAT label definitions: <источник>; fetch and prepare again` | В `source-snapshot.yaml` нет записей реестра классов, адреса CVAT или меток источника CVAT: выгрузка сделана старой версией cveta2. Сделайте новый `fetch` и `prepare`. |
 
 ### Из Python
 
@@ -666,7 +666,7 @@ cveta2 dataset diff [--config CONFIG] [--global-config GLOBAL_CONFIG] [--json] o
 
 ### Частые ошибки
 
-| Сообщение | Причина и решение |
+| Сообщение после `Ошибка операции с набором данных:` | Причина и решение |
 |---|---|
 | `Cannot read published managed dataset; check ClearML configuration, credentials and connectivity (<причина>)` | Аргумент не файл и не каталог с `dataset.csv`, а версию с таким ID в ClearML прочитать не удалось: нет такой версии, не настроен ClearML или нет связи. Проверьте путь или ID и настройку ClearML. |
 | `CSV must have unique, nonempty column names.` | В CSV повторяются или пустые имена столбцов. |
@@ -749,12 +749,12 @@ cveta2 dataset verification: <коды ошибок через запятую>
 
 ### Частые ошибки
 
-| Сообщение | Причина и решение |
+| Сообщение после `Ошибка операции с набором данных:` | Причина и решение |
 |---|---|
 | `Expected a nonsymlink preparation directory: <каталог>` | Такого каталога нет, или это не каталог, или символическая ссылка. Проверьте путь. |
 | `Expected a regular nonsymlink file: <путь>` | В каталоге подготовки нет нужного файла (например, удалили один из `dataset.csv`, `dataset.yaml`, `tasks.yaml`), или это символическая ссылка. Подготовьте заново. |
-| `Cannot load managed preparation: <каталог>: <ошибка>` | Файл каталога подготовки не разбирается как JSON или YAML, у поля неверное значение, или в `preparation.json` другой `format_version`. Для неверного поля сообщение называет поле (`<поле>: <ошибка>`), но не его значение. Ошибка в `dataset.csv` или `transformed.csv` печатается без этого начала, например `CSV must have unique, nonempty column names.` Исправьте файл или подготовьте заново. |
-| `Latest ClearML parent changed; fetch and prepare again`, `ClearML parent version changed; prepare again`, `Parent <id> lacks dataset.yaml …`, `Source snapshot lacks …; fetch and prepare again` | Те же проверки родительского датасета и снимка источников, что у `publish`: см. «[Частые ошибки](#частые-ошибки-5)» `publish`. |
+| `Cannot load managed preparation: <каталог>: <ошибка>` | Файл каталога подготовки не разбирается как JSON или YAML, у поля неверное значение, или в `preparation.json` другой `format_version`. Для неверного поля сообщение называет поле и причину, но не его значение. Ошибка в `dataset.csv` или `transformed.csv` печатается без этого начала, например `CSV must have unique, nonempty column names.` Исправьте файл или подготовьте заново. |
+| `Latest ClearML parent changed; fetch and prepare again`, `ClearML parent version changed; prepare again`, `Parent <id> lacks dataset.yaml and is no longer a managed dataset version; fetch and prepare again, with dataset prepare --first to start a managed lineage`, `Source snapshot lacks the CVAT server identity; fetch and prepare again` | Те же проверки родительского датасета и снимка источников, что у `publish`: см. «[Частые ошибки](#частые-ошибки-5)» `publish`. |
 | `Source annotations changed during feedback: <задача>` (в `failed`) | Задачу меняли во время отправки. Сделайте новый `fetch` и `prepare`. |
 | `Previously acknowledged CVAT issue disappeared; prepare again` (в `failed`) | Запись о доставке говорит, что issue этого замечания создан, а в CVAT на этом кадре его нет. Запись общая для подготовок с тем же `source-snapshot.yaml`, поэтому подготовка из той же выгрузки замечание заново не отправит. |
 | `Feedback frame has no unique annotation job` (в `failed`) | Кадр не входит ровно в один job типа annotation. |
@@ -856,7 +856,7 @@ cveta2 dataset publish [--config CONFIG] [--global-config GLOBAL_CONFIG] [--json
 - у датасета с источниками CVAT адрес или организация CVAT в общей конфигурации не те, что записал `fetch`: `CVAT server differs from the one fetched: …; fetch the managed dataset again`. Сделайте новый `fetch` и `prepare`;
 - для `publish`: текущие строки `dataset.csv` не проходят проверки содержимого и split или имена и номера классов расходятся с реестром классов (см. «[Что останавливает публикацию](#что-останавливает-публикацию)»);
 - в ClearML появилась новая версия датасета, у родительского датасета другой номер версии или пропал `dataset.yaml`;
-- в снимке источников нет записей реестра классов, адреса CVAT или меток источника CVAT: `Source snapshot lacks …; fetch and prepare again`;
+- в снимке источников нет записей реестра классов, адреса CVAT или меток источника CVAT. Например, если отсутствует адрес сервера: `Source snapshot lacks the CVAT server identity; fetch and prepare again`;
 - задача CVAT завершена сейчас (по тому же правилу, что у `fetch`: статус `completed`, есть job и все job на stage `acceptance` в state `completed`), а `fetch` не записал её завершённой: она новая или её доделали после `fetch`. Её принятой разметки нет в выгрузке, поэтому команда завершается с `CVAT tasks completed after fetch: <источник>/<задача>, …; fetch the managed dataset again`. Сделайте новый `fetch` и `prepare`.
 
 Остальные отличия только предупреждают. Для каждого команда печатает строку `<отличие>. Датасет собирается из выгруженных данных.` и продолжает с данными из `fetch`:
@@ -895,21 +895,21 @@ cveta2 dataset publish [--config CONFIG] [--global-config GLOBAL_CONFIG] [--json
 
 ### Частые ошибки
 
-| Сообщение | Причина и решение |
+| Сообщение после `Ошибка операции с набором данных:` | Причина и решение |
 |---|---|
 | `Preparation was blocked and has no payload; see report.json and prepare again` | `prepare` был заблокирован и не записал `dataset.csv`, `dataset.yaml` и `tasks.yaml`. Посмотрите `blockers` в `report.json`, исправьте данные и подготовьте заново (без `--no-clean`, если блокирует очистка). |
-| `Prepared dataset.csv does not pass validation: <n> rejected rows, repairs needed: <yes/no>`, ниже по строке на проблему: блокирующие условия, затем `row <номер>: <ошибка>` | Текущие строки `dataset.csv` с текущими изображениями не проходят проверку `clearml-yolo`: строки отклонены, нужны исправления (например, обрезка рамок) или есть блокирующие условия. Называются первые 20 проблем, затем `and <N> more`; номер строки считается от 0, без строки заголовка, как в `verify`. Строка класса, отмеченного `empty: true`, — тоже отклонённая строка. Split, не равный `train`, `val` или `test`, — тоже отклонённая строка. Исправьте `dataset.csv` или изображения либо подготовьте заново. |
+| При проверке подготовленного CSV команда перечисляет число отклонённых строк, необходимость исправлений и причины отказа. | Текущие строки `dataset.csv` с текущими изображениями не проходят проверку `clearml-yolo`: строки отклонены, нужны исправления (например, обрезка рамок) или есть блокирующие условия. Называются первые 20 проблем, затем число остальных; номер строки считается от 0, без строки заголовка, как в `verify`. Строка класса, отмеченного `empty: true`, — тоже отклонённая строка. Split, не равный `train`, `val` или `test`, — тоже отклонённая строка. Исправьте `dataset.csv` или изображения либо подготовьте заново. |
 | `Prepared dataset.csv is not ready for publication: заполните split у <N> изображений в <каталог>/dataset.csv` | У строк этих изображений пустой split — те же слова, что в `pending` после `prepare`. Заполните split в `dataset.csv` подготовки. |
-| `Prepared dataset.csv is not ready for publication: в train нет изображений`, `в val нет изображений`, `в train нет ни одного bbox` | Split заполнен у всех строк, но для обучения не хватает `train`, `val` или bbox в `train`. Перенесите изображения или добавьте строки. |
+| `Prepared dataset.csv is not ready for publication: в train нет изображений` | Split заполнен у всех строк, но для обучения не хватает `train`, `val` или bbox в `train`. Перенесите изображения или добавьте строки. |
 | `Image content has rows in several splits: <имена>; one image may have one split` | Строки одного изображения (по SHA-256 содержимого, под одним именем или под разными) стоят в разных split. `--force-resplit` этого не разрешает: оставьте изображению один split. |
-| `Images published in the parent must keep their split: <изображение> (<было> → <стало>), …; restore the split in dataset.csv or pass --force-resplit` | У изображений, опубликованных в родительском датасете, в `dataset.csv` другой split. У каждого изображения названы опубликованный и текущий split. Называются первые 20 изображений, затем `and <N> more`. Верните опубликованный split или запустите с `--force-resplit`, чтобы заменить назначение. |
+| Изменён split изображений из родительского датасета. | У изображений, опубликованных в родительском датасете, в `dataset.csv` другой split. У каждого изображения названы опубликованный и текущий split. Называются первые 20 изображений, затем число остальных. Верните опубликованный split или запустите с `--force-resplit`, чтобы заменить назначение. |
 | `Active classes have no bbox: <классы>; mark them empty: true in dataset.yaml or add rows with them` | У класса, не отмеченного `empty: true`, нет ни одного bbox. Отметьте его `empty: true` в `dataset.yaml` подготовки (для следующих подготовок — в `empty_classes`) или добавьте строки с ним. |
 | `Expected a nonsymlink preparation directory: <каталог>`, `Expected a regular nonsymlink file: <путь>`, `Cannot load managed preparation: <каталог>: <ошибка>` | Каталога подготовки или нужного файла в нём нет, или файл не разбирается: см. «[Частые ошибки](#частые-ошибки-4)» `report-errors`. |
 | `Transformed images are outside approved roots: [<пути>]` | Путь `image_path` в `dataset.csv` лежит вне корней `images.local_root` из `dataset.yaml`. Исправьте путь или корни. |
-| `Invalid dataset metadata <путь>/dataset.yaml: <поле>: <ошибка>` | `dataset.yaml` родительского датасета не читается как метаданные датасета. Сообщение называет поле, но не его значение. |
+| `Invalid dataset metadata <путь>/dataset.yaml: <поле>: <сообщение Pydantic>` | `dataset.yaml` родительского датасета не читается как метаданные датасета. Сообщение называет поле, но не его значение. |
 | `Latest ClearML parent changed; fetch and prepare again` | После подготовки в ClearML опубликована другая версия; для подготовки с `--first` — тоже любая новая версия, управляемая или нет. Сделайте новый `fetch` и `prepare`. |
 | `ClearML parent version changed; prepare again` | У последней версии в ClearML тот же ID, что при подготовке, но другой номер версии. |
-| `Source snapshot lacks class-registry records; fetch and prepare again`, `Source snapshot lacks the CVAT server identity; …`, `Source snapshot lacks CVAT label definitions: <источник>; …` | В `source-snapshot.yaml` подготовки нет записей реестра классов, адреса CVAT или меток источника CVAT. Сделайте новый `fetch` и `prepare`. |
+| `Source snapshot lacks class-registry records; fetch and prepare again`, `Source snapshot lacks the CVAT server identity; fetch and prepare again`, `Source snapshot lacks CVAT label definitions: <источник>; fetch and prepare again` | В `source-snapshot.yaml` подготовки нет записей реестра классов, адреса CVAT или меток источника CVAT. Сделайте новый `fetch` и `prepare`. |
 | `Parent <id> lacks dataset.yaml and is no longer a managed dataset version; fetch and prepare again, with dataset prepare --first to start a managed lineage` | У родительского датасета пропал `dataset.yaml`, и он больше не управляемый. Сделайте новый `fetch` и `prepare` с `--first`. |
 | `Class names or numbers differ from the class registry: <имена>; prepare again` | Имена или номера классов в `dataset.yaml` подготовки расходятся с реестром классов: класс переименовали, перенумеровали, добавили или убрали. Подготовьте заново. |
 | `Cannot read required S3 CSV source: s3://...` | Метаданные объекта S3 CSV-источника не читаются: объект удалён или нет доступа. |

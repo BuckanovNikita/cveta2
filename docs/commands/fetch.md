@@ -201,23 +201,26 @@ images:
 
 После `/` нет имени проекта.
 
-**`... detail: my-team organization does not exist.`**
+**CVAT не нашёл организацию.** Пример ответа CVAT: `my-team organization does not exist.`
 
 Организации из префикса `ORG/` нет на сервере или у вас нет к ней доступа.
 
-**`Ошибка: путь кэширования изображений для проекта 'Retail shelves' не настроен.`**
+```text
+Ошибка: путь кэширования изображений для проекта 'Retail shelves' не настроен.
+Укажите --images-dir, --no-images или добавьте image_cache.Retail shelves в конфигурацию.
+```
 
 Каталог изображений не задан, а спросить его нельзя: задан `CVETA2_NO_INTERACTIVE=true` или нет терминала. Добавьте `--images-dir` или `--no-images`, или настройте кэш: [setup](setup.md#мастер-личной-настройки).
 
 **`Interactive prompt required but CVETA2_NO_INTERACTIVE=true. Pass --project / -p to specify the project ID or name.`**
 
-В неинтерактивном режиме не указан `-p`. Без терминала начало сообщения — `Interactive prompt required but standard input is not a terminal.` (см. [Неинтерактивный режим](../configuration.md#неинтерактивный-режим)).
+В неинтерактивном режиме не указан `-p`. Без терминала сообщение указывает, что стандартный ввод не является терминалом (см. [Неинтерактивный режим](../configuration.md#неинтерактивный-режим)).
 
 **`Interactive prompt required but standard input is closed. Pass a new directory with --output-dir / -o, or set CVETA2_NO_INTERACTIVE=true to overwrite.`**
 
 Каталог `-o` уже существует, команда спросила в терминале, что делать (или какой путь взять), а ввод закончился до ответа. Передайте другой каталог в `--output-dir` / `-o` или задайте `CVETA2_NO_INTERACTIVE=true`, чтобы перезаписать каталог. Без терминала команда не спрашивает и перезаписывает каталог.
 
-**`CVAT ограничивает частоту запросов (HTTP 429) на задаче 456, повторы исчерпаны. ...`**
+**`CVAT ограничивает частоту запросов (HTTP 429) на задаче 456, повторы исчерпаны. Задача НЕ пропущена, чтобы датасет не потерял её молча — уменьшите network.cvat_workers и повторите запуск. Причина: <причина>`**
 
 Уменьшите `network.cvat_workers` в [конфигурации](../configuration.md#сеть-и-повторы) и повторите.
 

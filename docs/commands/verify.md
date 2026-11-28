@@ -258,6 +258,8 @@ duplicate_row строка 30: Later full-row duplicate.
 
 Флаги подготовки (`--clearml-project`, `--dataset-name`, `--output-uri`, `--api-url`, `--local-root`, `--s3-root`, `--empty-class`, `--include-class`, `--no-clean`) переданы вместе с CSV-файлом. Уберите их или передайте каталог выгрузки, а не файл.
 
+Пример вывода ОС при записи:
+
 ```text
 Ошибка проверки: Cannot write verification output: [Errno 17] File exists: 'output/verify-1'
 ```
@@ -282,9 +284,7 @@ duplicate_row строка 30: Later full-row duplicate.
 
 В CSV нет обязательного столбца, а вы указали `--clean`. Добавьте столбец; `--clean` его не заменит.
 
-```text
-invalid_split строка 0: Expected train, val or test (an empty split is allowed only in cveta2): split.
-```
+Для строки с пустым split проверка выдаёт замечание `invalid_split` и указывает номер строки.
 
 Профиль `clearml-yolo` требует split у каждой строки. `fetch` оставляет `split` пустым: заполните его перед проверкой. См. [split](../dataset-format.md#split).
 
@@ -518,10 +518,15 @@ ClearML не настроен на этом компьютере или недо
 
 ```text
 Ошибка проверки: Preparation directory already exists: ~/out/prepared-1
+```
+
+```text
 Ошибка проверки: Preparation must be outside the source directory.
 ```
 
 Каталог `--output-dir` уже есть или лежит внутри каталога `input`. Укажите новый каталог вне выгрузки или не указывайте `--output-dir`. Эта проверка идёт в самом конце, после запросов к ClearML и API классов.
+
+Запись в `blockers`:
 
 ```text
 Нет ни одного bbox классов bowl: исключите их (--empty-class N или empty_classes в dataset.yaml выгрузки) или выгрузите данные с ними.
@@ -531,9 +536,18 @@ ClearML не настроен на этом компьютере или недо
 
 ```text
 Ошибка проверки: Class API request failed; check its URL, connectivity and timeout
+```
+
+```text
 Ошибка проверки: Class API returned HTTP 404; check the public endpoint
+```
+
+```text
 Ошибка проверки: Class API must return a JSON list of valid class definitions
-Ошибка проверки: Class API must return a JSON list of valid class definitions: record 2: name: Field required
+```
+
+```text
+Ошибка проверки: Class API must return a JSON list of valid class definitions: record 2: name: <сообщение Pydantic>
 ```
 
 Проверьте адрес API классов. API должен отдавать JSON-список объектов с полями `id`, `number`, `name` и `threshold`. Флаги `techClass`, `isPeriodical` и `isCritical` необязательны: отсутствующий флаг читается как `false`, а указанный должен быть JSON-значением `true` или `false`. Если запись не подходит, ошибка называет её номер в списке (с нуля), поле и причину, но не значение.

@@ -78,13 +78,13 @@ cveta2 task [-h] {mark-deleted,drop-label,delete,status} ...
 Interactive prompt required but standard input is not a terminal. Pass --project / -p to specify the project ID or name.
 ```
 
-Нет `--project`, а выбрать проект негде. Добавьте `--project`. При `CVETA2_NO_INTERACTIVE=true` начало сообщения — `Interactive prompt required but CVETA2_NO_INTERACTIVE=true.`
+Нет `--project`, а выбрать проект негде. Добавьте `--project`. При `CVETA2_NO_INTERACTIVE=true` сообщение указывает, что интерактивный ввод отключён.
 
 ```text
 Interactive prompt required but CVETA2_NO_INTERACTIVE=true. Задайте CVAT_USERNAME/CVAT_PASSWORD.
 ```
 
-Логин и пароль CVAT не настроены, а спросить их нельзя. Задайте `CVAT_USERNAME` и `CVAT_PASSWORD` или запустите команду в терминале. Если не задан только пароль, сообщение кончается на `Задайте CVAT_PASSWORD.`
+Логин и пароль CVAT не настроены, а спросить их нельзя. Задайте `CVAT_USERNAME` и `CVAT_PASSWORD` или запустите команду в терминале. Если не задан только пароль, сообщение просит задать `CVAT_PASSWORD`.
 
 ```text
 Имя задачи 'shelves-batch-07' неоднозначно: 'shelves-batch-07' (id=456), 'Shelves-Batch-07' (id=457). Укажите числовой ID задачи.
@@ -146,7 +146,7 @@ cveta2 task mark-deleted [-h] [--project PROJECT] --task TASK [--frame N [N ...]
 Добавьте `--frame` или `--image`.
 
 ```text
-Task not found: '999'. Available tasks: 'shelves-batch-07' (id=456), ...
+Task not found: '999'. Available tasks: 'shelves-batch-07' (id=456)
 ```
 
 Задачи нет в проекте. Возьмите ID или имя из списка. Задачи из списка игнорируемых задач ([ignore list](../../GLOSSARY.md)) здесь тоже видны: подкоманды `task` его не читают.
@@ -220,7 +220,7 @@ cveta2 task drop-label [-h] [--project PROJECT] --task TASK --label LABEL [--yes
 Interactive prompt required but standard input is not a terminal. Запустите команду с флагом --yes.
 ```
 
-Без терминала подтвердить нельзя. Добавьте `--yes`. При `CVETA2_NO_INTERACTIVE=true` начало сообщения — `Interactive prompt required but CVETA2_NO_INTERACTIVE=true.`
+Без терминала подтвердить нельзя. Добавьте `--yes`. При `CVETA2_NO_INTERACTIVE=true` сообщение указывает, что интерактивный ввод отключён.
 
 ### Из Python
 
@@ -278,10 +278,10 @@ cveta2 task delete [-h] [--project PROJECT] --task TASK [--yes]
 Interactive prompt required but standard input is not a terminal. Запустите команду с флагом --yes.
 ```
 
-Без терминала подтвердить нельзя. Добавьте `--yes`. При `CVETA2_NO_INTERACTIVE=true` начало сообщения — `Interactive prompt required but CVETA2_NO_INTERACTIVE=true.`
+Без терминала подтвердить нельзя. Добавьте `--yes`. При `CVETA2_NO_INTERACTIVE=true` сообщение указывает, что интерактивный ввод отключён.
 
 ```text
-Task not found: '456'. Available tasks: ...
+Task not found: '456'. Available tasks: 'shelves-batch-08' (id=457)
 ```
 
 Задачи нет в проекте, например она уже удалена.
@@ -345,6 +345,8 @@ cveta2 task status [-h] [--project PROJECT] --task TASK [--stage {annotation,val
 ```
 
 Добавьте `--stage` или `--state`.
+
+Пример сообщения argparse:
 
 ```text
 cveta2 task status: error: argument --state: invalid choice: 'done' (choose from completed, in-progress, new, rejected)
