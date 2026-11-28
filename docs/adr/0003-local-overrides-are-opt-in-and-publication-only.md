@@ -1,6 +1,6 @@
 # Limit local overrides to publication settings
 
-The global configuration owns the team’s CVAT server, project identities, storage policy, ignore lists and managed dataset definitions. A personal configuration may override a project’s publication settings only when the global file opts in with `local_overrides: true`. Omitting that switch preserves the default for existing and migrated configurations.
+The global configuration owns the team’s CVAT server, project identities, storage policy, ignore lists and managed dataset definitions. A personal configuration may override a project’s publication settings only when the global file opts in with `local_overrides: true`. Omitting that switch preserves the default for existing configurations; migrating a personal configuration never writes a global file.
 
 | Local override of publication settings | Values |
 | --- | --- |

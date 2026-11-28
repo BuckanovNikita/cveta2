@@ -6,7 +6,7 @@ At the snapshot, select a project by numeric ID or name. Configuration commands 
 
 ## Configuration writes
 
-`setup --global` writes team settings. Attaching a global file changes the personal reference. `--unset` removes a setting from its owning file, and `--list` shows its effective value and origin. Legacy migration previews how settings will be divided before activation. [Setup options](https://github.com/BuckanovNikita/cveta2/blob/8bf1e29ad4176e47419c87797b554315798051b3/tests/test_setup_options.py) · [Listing behavior](https://github.com/BuckanovNikita/cveta2/blob/8bf1e29ad4176e47419c87797b554315798051b3/tests/test_setup_list.py)
+`setup --global` writes team settings. Attaching a global file changes the personal reference. `--unset` removes a setting from its owning file, and `--list` shows its effective value and origin. An older personal configuration is migrated one way before the first command: connection and machine settings are kept, per-project entries are dropped without a preview, the original stays in a private backup, and no global file is written. [Setup options](https://github.com/BuckanovNikita/cveta2/blob/8bf1e29ad4176e47419c87797b554315798051b3/tests/test_setup_options.py) · [Listing behavior](https://github.com/BuckanovNikita/cveta2/blob/8bf1e29ad4176e47419c87797b554315798051b3/tests/test_setup_list.py)
 
 ## Diagnostics
 
