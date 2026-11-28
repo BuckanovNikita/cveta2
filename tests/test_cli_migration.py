@@ -1,0 +1,148 @@
+"""The CLI pre-flight: an old personal file is migrated before every command."""
+
+import json
+from pathlib import Path
+from typing import cast
+
+import pytest
+
+from cveta2.adapters.config.project import read_config
+from cveta2.interfaces.cli import CliApp
+from tests.helpers import csv_row, write_dataset_csv
+from tests.legacy_layouts import CURRENT_LAYOUTS, OLD_LAYOUTS, SENTINELS, TEAM, write_layout, write_team
+
+
+def _summaries(messages: list[str], path: Path) -> list[str]:
+    return [m for m in messages if str(path.resolve()) in m and "sync_roots" in m]
+
+
+def test_setup_list_migrates_an_old_file_first_and_prints_one_summary(
+    tmp_path: Path, capture_logs: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = write_layout(tmp_path, OLD_LAYOUTS["v0.1.0"])
+    CliApp().run(["setup", "--list"])
+    assert len(_summaries(capture_logs, path)) == 1
+    assert "upload.image_quality" in _summaries(capture_logs, path)[0]
+    assert "sync_roots" not in read_config(path)
+    assert len(list(tmp_path.glob("config.yaml.pre-migration-*.bak"))) == 1
+    assert "cvat.username" in capsys.readouterr().out
+    CliApp().run(["setup", "--list"])
+    assert len(_summaries(capture_logs, path)) == 1
+    assert not any(sentinel in message for message in capture_logs for sentinel in SENTINELS)
+
+
+def test_an_environment_selected_global_file_attaches_the_migrated_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_logs: list[str]
+) -> None:
+    path = write_layout(tmp_path, OLD_LAYOUTS["v0.1.0"])
+    team = write_team(tmp_path)
+    monkeypatch.setenv("CVETA2_GLOBAL_CONFIG", str(team))
+    CliApp().run(["setup", "--list"])
+    raw = read_config(path)
+    assert raw["global_config"] == str(team.resolve())
+    assert "host" not in cast("dict[str, object]", raw["cvat"])
+    assert "cvat.host" in _summaries(capture_logs, path)[0]
+    assert team.read_text(encoding="utf-8") == TEAM
+
+
+def test_a_blocked_migration_stops_fetch_with_exit_code_1(tmp_path: Path) -> None:
+    path = write_layout(tmp_path, OLD_LAYOUTS["v0.1.0"])
+    path.chmod(0o444)
+    before = path.read_bytes()
+    with pytest.raises(SystemExit) as caught:
+        CliApp().run(["fetch", "-o", str(tmp_path / "out")])
+    assert isinstance(caught.value.code, str)  # sys.exit(message) exits with status 1
+    assert str(path.resolve()) in caught.value.code
+    assert not any(sentinel in caught.value.code for sentinel in SENTINELS)
+    assert path.read_bytes() == before
+    assert not (tmp_path / "out").exists()
+
+
+def test_a_blocked_migration_stops_dataset_prepare_with_exit_code_2(tmp_path: Path, capture_logs: list[str]) -> None:
+    path = write_layout(tmp_path, OLD_LAYOUTS["v0.1.0"])
+    path.chmod(0o444)
+    with pytest.raises(SystemExit) as caught:
+        CliApp().run(
+            [
+                "dataset",
+                "prepare",
+                "ds",
+                str(tmp_path / "t.csv"),
+                "--source",
+                str(tmp_path / "src"),
+                "--output-dir",
+                str(tmp_path / "out"),
+            ]
+        )
+    assert caught.value.code == 2
+    assert any(str(path.resolve()) in message for message in capture_logs)
+
+
+def test_a_blocked_migration_only_warns_in_merge(tmp_path: Path, capture_logs: list[str]) -> None:
+    path = write_layout(tmp_path, OLD_LAYOUTS["v0.1.0"])
+    path.chmod(0o444)
+    old = write_dataset_csv(tmp_path / "old.csv", [csv_row("a.jpg")])
+    new = write_dataset_csv(tmp_path / "new.csv", [csv_row("b.jpg")])
+    CliApp().run(["merge", "--old", str(old), "--new", str(new), "-o", str(tmp_path / "merged.csv")])
+    assert (tmp_path / "merged.csv").exists()
+    warnings = [m for m in capture_logs if str(path.resolve()) in m]
+    assert len(warnings) == 1
+    assert not any(sentinel in warnings[0] for sentinel in SENTINELS)
+
+
+def test_json_stdout_stays_parseable_when_a_migration_runs(
+    tmp_path: Path, capture_logs: list[str], capfd: pytest.CaptureFixture[str]
+) -> None:
+    path = write_layout(tmp_path, OLD_LAYOUTS["v0.1.0"])
+    team = write_team(tmp_path)
+    CliApp().run(["dataset", "list", "--json", "--global-config", str(team)])
+    # `dataset --json` writes to the real descriptor 1, so the descriptor-level capture reads it.
+    assert json.loads(capfd.readouterr().out) == []
+    assert len(_summaries(capture_logs, path)) == 1
+    assert read_config(path)["global_config"] == str(team.resolve())
+
+
+# ADR 0004: a value under every per-project section; `sync_roots`, `ignore`, `cache.projects`,
+# `image_cache` and `clearml` come from "v0.1.0", `projects` and `datasets` are appended here.
+_EVERY_SECTION = OLD_LAYOUTS["v0.1.0"].personal + (
+    "projects:\n  SENTINEL_PROJECT: {id: 1, sync_root: s3://bucket/sentinel-root}\n"
+    "datasets:\n  SENTINEL_PROJECT: {sources: [{name: SENTINEL_PROJECT, type: cvat, project: SENTINEL_PROJECT}]}\n"
+)
+
+
+@pytest.mark.parametrize("blocked", [False, True])
+def test_summary_and_errors_never_echo_values(
+    isolated_config_path: Path,
+    capture_logs: list[str],
+    blocked: bool,  # noqa: FBT001 - pytest parameter
+) -> None:
+    isolated_config_path.write_text(_EVERY_SECTION, encoding="utf-8")
+    if blocked:
+        isolated_config_path.chmod(0o444)
+    texts: list[str] = []
+    try:
+        CliApp().run(["setup", "--list"])
+    except SystemExit as error:
+        texts.append(str(error.code))
+    texts.extend(capture_logs)
+    assert any(str(isolated_config_path.resolve()) in text for text in texts)
+    assert not any(sentinel in text for text in texts for sentinel in SENTINELS)
+
+
+def test_a_duplicate_key_file_is_migrated_before_the_command(tmp_path: Path, capture_logs: list[str]) -> None:
+    path = write_layout(tmp_path, OLD_LAYOUTS["v0.11-int-key-duplicate-cvat"])
+    CliApp().run(["setup", "--list"])
+    assert read_config(path) == {
+        "cvat": {"host": "https://sentinel-host.invalid", "username": "SENTINEL_LOGIN", "password": "SENTINEL_PASSWORD"}
+    }
+    assert len(list(tmp_path.glob("config.yaml.pre-migration-*.bak"))) == 1
+    assert any(str(path.resolve()) in m and "image_cache" in m for m in capture_logs)
+
+
+def test_a_global_file_passed_as_config_is_never_migrated(isolated_config_path: Path, tmp_path: Path) -> None:
+    isolated_config_path.write_text(CURRENT_LAYOUTS["global-as-personal"].personal, encoding="utf-8")
+    before = isolated_config_path.read_bytes()
+    with pytest.raises(SystemExit):  # today's MigrationRequired from validate_personal (_mixed_policy branch)
+        CliApp().run(["setup", "--list"])
+    assert isolated_config_path.read_bytes() == before
+    assert list(tmp_path.glob("config.yaml.pre-migration-*.bak")) == []

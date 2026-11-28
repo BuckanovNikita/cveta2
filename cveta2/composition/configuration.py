@@ -3,7 +3,12 @@
 from pathlib import Path
 
 from cveta2.adapters.config.listing import ListedValue, ValueOrigin, list_configuration
-from cveta2.adapters.config.migration import PersonalMigration, PersonalMigrationBlockedError, migrate_personal_file
+from cveta2.adapters.config.migration import (
+    MigrationObstacle,
+    PersonalMigration,
+    PersonalMigrationBlockedError,
+    migrate_personal_file,
+)
 from cveta2.adapters.config.project import (
     GLOBAL_CONFIG_ENV,
     MigrationProposal,
@@ -92,6 +97,7 @@ __all__ = [
     "ListedValue",
     "LocalOverrides",
     "LocalOverridesDisabledError",
+    "MigrationObstacle",
     "MigrationProposal",
     "NetworkConfig",
     "OrgProjects",
