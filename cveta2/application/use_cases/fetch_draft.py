@@ -75,7 +75,8 @@ def _warn_gaps(draft: DatasetDraft, dataset: pd.DataFrame, project_name: str) ->
         if empty:
             logger.warning(
                 f"Строк dataset.csv с пустым image_path: {empty} — подготовка (cveta2 verify) остановится на них. "
-                "Скачайте изображения: cveta2 s3-sync или fetch без --no-images."
+                "Запустите cveta2 fetch заново без --no-images (уже скачанные изображения возьмутся из кэша) "
+                "или впишите абсолютные пути в image_path."
             )
 
 

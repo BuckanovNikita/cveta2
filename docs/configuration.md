@@ -340,7 +340,7 @@ Interactive prompt required but standard input is not a terminal. <подска�
 
 Исключение — подготовка каталога ([bundle preparation](../GLOSSARY.md)) `verify <каталог>`: без терминала, с `CVETA2_NO_INTERACTIVE=true` или с `--non-interactive` она не печатает `Interactive prompt required`, а называет недостающие решения и завершается с кодом 2 (см. [verify](commands/verify.md#интерактивный-и-неинтерактивный-режим)). Команды `dataset` ничего не спрашивают.
 
-Ещё два исключения действуют только с `CVETA2_NO_INTERACTIVE=true`, а без терминала и без этой переменной команда, как обычно, печатает `Interactive prompt required but standard input is not a terminal.` и завершается с кодом 1:
+Ещё два исключения действуют и с `CVETA2_NO_INTERACTIVE=true`, и без терминала:
 
 - `fetch` перезаписывает существующий каталог `-o` без вопроса;
 - `fetch` и `fetch-task` без настроенного каталога изображений печатают `Ошибка: путь кэширования изображений для проекта '<проект>' не настроен.` и завершаются с кодом 1.

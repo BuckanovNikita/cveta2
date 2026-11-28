@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import sys
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -37,6 +38,7 @@ from cveta2.domain.errors import (
     TaskNotFoundError,
 )
 from cveta2.domain.models import CSV_COLUMNS, TaskInfo
+from cveta2.interfaces.cli import main
 from cveta2.interfaces.commands.fetch import (
     _resolve_images_dir,
     _resolve_task_selector,
@@ -579,6 +581,7 @@ class TestResolveImagesDir:
                 return_value=ImageCacheConfig(),
             ),
             patch(f"{_MODULE}.is_interactive_disabled", return_value=False),
+            patch(f"{_MODULE}.stdin_is_terminal", return_value=True),
             patch(f"{_MODULE}.interactive.path", return_value=None),
         ):
             result = _resolve_images_dir(args, "project-x")
@@ -597,6 +600,7 @@ class TestResolveImagesDir:
                 return_value=ic_cfg,
             ),
             patch(f"{_MODULE}.is_interactive_disabled", return_value=False),
+            patch(f"{_MODULE}.stdin_is_terminal", return_value=True),
             patch(
                 f"{_MODULE}.interactive.path",
                 return_value=Path(entered_path).resolve(),
@@ -824,3 +828,27 @@ class TestRunFetchTaskCliExit:
 
         with _patched_fetch_task_cli(fake), pytest.raises(TaskNotFoundError):
             run_fetch_task(args)
+
+
+class TestRunFetchTaskWithoutTerminal:
+    """No terminal acts like ``CVETA2_NO_INTERACTIVE=true`` for the image cache."""
+
+    def test_missing_image_cache_names_the_setting(
+        self,
+        normal_fake: LoadedFixtures,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        fake = normal_fake
+        monkeypatch.delenv("CVETA2_NO_INTERACTIVE", raising=False)
+        monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
+        argv = ["fetch-task", "-p", str(fake.project.id), "-t", str(fake.tasks[0].id), "-o", str(tmp_path / "out")]
+
+        with _patched_fetch_task_cli(fake), pytest.raises(SystemExit) as caught:
+            main(argv)
+
+        message = str(caught.value.code)
+        assert "путь кэширования изображений" in message
+        assert "не настроен" in message
+        assert "--images-dir" in message
+        assert not (tmp_path / "out").exists()

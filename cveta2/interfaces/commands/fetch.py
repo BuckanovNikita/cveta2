@@ -19,6 +19,7 @@ from cveta2.composition.configuration import (
     ImageCacheConfig,
     is_interactive_disabled,
     resolve_images_cache_dir,
+    stdin_is_terminal,
 )
 from cveta2.composition.workflows import (
     fetch_project,
@@ -44,6 +45,8 @@ if TYPE_CHECKING:
 
 
 from cveta2.interfaces.commands._parsers import add_project_arg
+
+_OUTPUT_DIR_HINT = "Pass a new directory with --output-dir / -o, or set CVETA2_NO_INTERACTIVE=true to overwrite."
 
 
 def _add_common_fetch_args(parser: "argparse.ArgumentParser") -> None:
@@ -256,7 +259,7 @@ def _resolve_output_dir(output_dir: Path) -> Path:
     """Resolve output directory, prompting on overwrite if interactive."""
     if not output_dir.exists():
         return output_dir
-    if is_interactive_disabled():
+    if is_interactive_disabled() or not stdin_is_terminal():
         logger.info(f"Папка {output_dir} уже существует — перезапись (неинтерактивный режим).")
         return output_dir
     answer = interactive.select_one(
@@ -266,14 +269,14 @@ def _resolve_output_dir(output_dir: Path) -> Path:
             interactive.Choice(title="Указать другой путь", value="change"),
             interactive.Choice(title="Отмена", value="cancel"),
         ],
-        hint="Pass --output / -o to specify the output directory.",
+        hint=_OUTPUT_DIR_HINT,
     )
     if answer == "cancel":
         sys.exit("Отменено.")
     if answer == "change":
         new_path = interactive.text(
             "Новый путь: ",
-            hint="Pass --output / -o to specify the output directory.",
+            hint=_OUTPUT_DIR_HINT,
             allow_empty=False,
             empty_message="Путь не указан.",
             history_key="output-dir",
@@ -317,7 +320,7 @@ def _resolve_images_dir(
     if configured is not None:
         return configured
 
-    if is_interactive_disabled():
+    if is_interactive_disabled() or not stdin_is_terminal():
         raise Cveta2Error(
             f"Ошибка: путь кэширования изображений для проекта "
             f"{project_name!r} не настроен.\n"
