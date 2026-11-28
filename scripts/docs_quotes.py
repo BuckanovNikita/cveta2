@@ -1,0 +1,469 @@
+"""Compare diagnostic quotations in command pages with the source tree being documented."""
+
+import ast
+import re
+from dataclasses import dataclass, field
+from itertools import product
+from pathlib import Path
+
+HEADING = re.compile(r"^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$")
+SPAN = re.compile(r"`([^`]+)`|«([^«»]+)»|“([^“”]+)”")
+COMMAND = re.compile(r"^(?:cveta2|uv run|python|export|task)(?:\s|$)")
+PLACEHOLDER = r"(?:<[^<>\n]+>|…|\.\.\.)"
+# An example value can be a path, number, identifier, quoted value or comma-separated list.
+# Prose belongs to a source expression or a separately labelled external response.
+ATOM = rf"(?:{PLACEHOLDER}|\[[^\]\n]*\]|'[^'\n]*'|\"[^\"\n]*\"|[\w~/+@<>=:-]+(?:[.][\w~/+@<>=:-]+)*)"
+VALUE = rf"{ATOM}(?:, {ATOM})*"
+
+
+@dataclass(frozen=True)
+class Quote:
+    """A diagnostic and its first line in the command page."""
+
+    line: int
+    value: str
+    external: str = ""
+    fatal: bool = False
+
+
+def _provider(line: str) -> str:
+    match = re.search(r"пример (?:ответа|сообщения|вывода) (CVAT|argparse|ОС|ClearML|Pydantic)", line, re.IGNORECASE)
+    return match[1] if match else ""
+
+
+def _spans(line: str, number: int, *, message: bool = False) -> list[Quote]:
+    external = _provider(line)
+    quotes = []
+    for match in SPAN.finditer(line):
+        value = next(group for group in match.groups() if group is not None).replace(r"\|", "|").replace("<br>", "\n")
+        if COMMAND.match(value) and ": error:" not in value:
+            continue
+        if not message and (
+            value.startswith(("[", "/", "-p ", "my-team/", "dataset "))
+            or re.fullmatch(r"(?:[a-z_]+: (?:true|false|[0-9]+)|(?:--?[\w-]+)(?: [^ ]+){0,3})", value)
+        ):
+            continue
+        if (" " in value or message) and not re.fullmatch(r"(?:--?[\w-]+(?:[ /]+--?[\w-]+)*|[\w./-]+)", value):
+            quotes.append(Quote(number, value, external))
+    return quotes
+
+
+def _inline_quotes(line: str, number: int, column: int | None, prefix: str, *, fatal: bool) -> list[Quote]:
+    if line.startswith("|"):
+        cells = re.split(r"(?<!\\)\|", line.strip().strip("|"))
+        result = []
+        for i, cell in enumerate(cells):
+            for quote in _spans(cell, number, message=i == column):
+                terminal_error = i == column and fatal and "(в `failed`)" not in cell
+                result.append(
+                    Quote(
+                        number, prefix + quote.value if terminal_error else quote.value, quote.external, terminal_error
+                    )
+                )
+        return result
+    if line.startswith(("Ошибка:", "Ошибка проверки:", "Ошибка публикации:")):
+        return [Quote(number, line)]
+    return _spans(line, number, message=line.startswith("**`"))
+
+
+def _section_depth(heading: re.Match[str], depth: int) -> int:
+    level = len(heading[1])
+    if heading[2].casefold() == "частые ошибки":
+        return level
+    return 0 if level <= depth else depth
+
+
+def quotes(page: Path) -> list[Quote]:
+    """Read nested common-error sections, retaining fenced multiline output as one unit."""
+    depth = 0
+    column = None
+    prefix = ""
+    fatal = False
+    result: list[Quote] = []
+    fence = ""
+    start = 0
+    lines = page.read_text(encoding="utf-8").splitlines()
+    for n, line in enumerate(lines, 1):
+        if fence:
+            if line.strip().startswith(fence):
+                if start:
+                    previous = next((line for line in reversed(lines[: start - 2]) if line.strip()), "")
+                    fatal_fence = page.stem == "verify" and "blockers" not in previous
+                    result.append(Quote(start, "\n".join(lines[start - 1 : n - 1]), _provider(previous), fatal_fence))
+                fence = ""
+            continue
+        if marker := re.match(r"^\s*(`{3,}|~{3,})(\w*)", line):
+            fence = marker[1]
+            start = n + 1 if depth and marker[2] in {"", "text", "console"} else 0
+            continue
+        if heading := HEADING.match(line):
+            depth = _section_depth(heading, depth)
+            column = None
+            continue
+        if not depth:
+            continue
+        if not line.startswith("|"):
+            column = None
+            prefix = ""
+        elif re.search(r"\| Сообщение(?: после `[^`]+`)? \|", line):
+            prefix_match = re.search(r"Сообщение после `([^`]+)`", line)
+            prefix = prefix_match[1] + " " if prefix_match else ""
+            fatal = page.stem == "dataset" or (page.stem == "upload-dataset" and "Что делать" in line)
+
+            column = next((i for i, c in enumerate(line.strip("|").split("|")) if "Сообщение" in c), None)
+            continue
+        result.extend(_inline_quotes(line, n, column, prefix, fatal=fatal))
+    return result
+
+
+def _slot(node: ast.expr) -> str:
+    return "{" + ast.unparse(node) + "}"
+
+
+def _formatted(part: ast.FormattedValue, bindings: dict[str, str]) -> list[str]:
+    if part.conversion == ord("r"):
+        return ["{repr:" + ast.unparse(part.value) + "}"]
+    return _templates(part.value, bindings)
+
+
+def _templates(node: ast.expr, constants: dict[str, str]) -> list[str]:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return [node.value]
+    if isinstance(node, ast.Name) and node.id in constants:
+        return [constants[node.id]]
+    if isinstance(node, ast.IfExp):
+        return _templates(node.body, constants) + _templates(node.orelse, constants)
+    if (
+        isinstance(node, ast.BinOp)
+        and isinstance(node.op, ast.Add)
+        and not any(isinstance(term, ast.Constant) and isinstance(term.value, int) for term in (node.left, node.right))
+    ):
+        return [a + b for a, b in product(_templates(node.left, constants), _templates(node.right, constants))]
+    if isinstance(node, ast.JoinedStr):
+        groups = [
+            _formatted(part, constants) if isinstance(part, ast.FormattedValue) else _templates(part, constants)
+            for part in node.values
+        ]
+        return ["".join(items) for items in product(*groups)]
+    return [_slot(node)]
+
+
+type Bindings = dict[str, str]
+
+
+def _assigned(scope: ast.AST, constants: Bindings) -> Bindings:
+    bindings = dict(constants)
+    for node in ast.walk(scope):
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            values = _templates(node.value, constants)
+            if len(values) == 1 and not values[0].startswith("{"):
+                bindings[node.targets[0].id] = values[0]
+    return bindings
+
+
+def _sink(call: ast.Call) -> bool:
+    name = ast.unparse(call.func)
+    return name.endswith(("Error", "Required", "Cancelled")) or name in {
+        "super().__init__",
+        "sys.exit",
+        "print",
+        "logger.error",
+        "logger.warning",
+        "logger.info",
+        "SystemExit",
+        "MigrationRequired",
+    }
+
+
+def _emitted(node: ast.expr, functions: dict[str, ast.FunctionDef], bindings: Bindings) -> list[str]:
+    if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name) or node.func.id not in functions:
+        return _templates(node, bindings)
+    fn = functions[node.func.id]
+    arguments = dict(
+        zip((arg.arg for arg in fn.args.args), (_templates(arg, bindings)[0] for arg in node.args), strict=False)
+    )
+    for param, default in zip(reversed(fn.args.args), reversed(fn.args.defaults), strict=False):
+        arguments.setdefault(param.arg, _templates(default, bindings)[0])
+    returned = [
+        value
+        for ret in ast.walk(fn)
+        if isinstance(ret, ast.Return) and ret.value is not None
+        for value in _templates(ret.value, {**bindings, **arguments})
+    ]
+    for assignment in ast.walk(fn):
+        if isinstance(assignment, ast.Assign) and isinstance(assignment.value, ast.IfExp):
+            for target in assignment.targets:
+                slot = _slot(target)
+                if any(slot in value for value in returned):
+                    variants = _templates(assignment.value, {**bindings, **arguments})
+                    returned = [value.replace(slot, option) for value in returned for option in variants]
+    return returned
+
+
+@dataclass
+class Catalog:
+    """Complete emitters and the narrower sets of fragments consumed at their substitution points."""
+
+    roots: set[str] = field(default_factory=set)
+    pieces: set[str] = field(default_factory=set)
+    hints: set[str] = field(default_factory=set)
+    contexts: set[str] = field(default_factory=set)
+    decisions: list[str] = field(default_factory=list)
+    captions: set[str] = field(default_factory=set)
+    wrappers: dict[str, str] = field(default_factory=dict)
+
+
+def _inputs(catalog: Catalog, call: ast.Call, bindings: Bindings) -> None:
+    name = ast.unparse(call.func)
+    for kw in call.keywords:
+        if kw.arg == "hint":
+            catalog.hints.update(_templates(kw.value, bindings))
+    if not call.args:
+        return
+    value = _templates(call.args[0], bindings)
+    if name in {"require_interactive", "primitives.require_interactive"}:
+        catalog.hints.update(value)
+    elif name == "_sdk_errors":
+        catalog.contexts.update(value)
+    elif name == "OperationalFailure":
+        catalog.captions.update(value)
+    elif name in {"problems.append", "fixes.append", "missing.append"}:
+        catalog.pieces.update(value)
+    elif name == "blockers.append":
+        catalog.roots.update(value)
+    elif name == "Decision" and call.args[1:]:
+        catalog.decisions.extend(_templates(call.args[1], bindings))
+
+
+def _read_wrapper(catalog: Catalog, fn: ast.FunctionDef, bindings: Bindings) -> None:
+    if fn.name in {"run_verify", "run_upload_dataset"}:
+        command = fn.name.removeprefix("run_").replace("_", "-")
+        for handler in (
+            h
+            for h in ast.walk(fn)
+            if isinstance(h, ast.ExceptHandler) and h.type and "Cveta2Error" in ast.unparse(h.type)
+        ):
+            for log in (
+                n for n in ast.walk(handler) if isinstance(n, ast.Call) and ast.unparse(n.func).startswith("logger.")
+            ):
+                template = _templates(log.args[0], bindings)[0]
+                if template.endswith("{error}"):
+                    catalog.wrappers[command] = template.removesuffix("{error}")
+
+
+def _read_fragment(catalog: Catalog, function: str, node: ast.AST, bindings: Bindings) -> None:
+    if isinstance(node, ast.Return) and node.value is not None:
+        # These callbacks return the displayed validation error or failed transfer.
+        if function in {"_validate_hex_color", "_sync_project"}:
+            catalog.roots.update(_templates(node.value, bindings))
+        if function in {"_split_missing", "_version", "_place", "_journal_recovery_hint"}:
+            catalog.pieces.update(_templates(node.value, bindings))
+    elif isinstance(node, ast.JoinedStr) and function in {
+        "_error_details",
+        "_roots",
+        "_login_problem",
+        "validate_upload_boxes",
+    }:
+        catalog.pieces.update(_templates(node, bindings))
+    elif isinstance(node, ast.AugAssign) and function == "_load_raw_yaml" and ast.unparse(node.target) == "details":
+        catalog.pieces.update("{exception_type}" + v for v in _templates(node.value, bindings))
+
+
+def _read_function(
+    catalog: Catalog, fn: ast.FunctionDef, by_name: dict[str, ast.FunctionDef], constants: Bindings
+) -> None:
+    bindings = _assigned(fn, constants)
+    before = len(catalog.decisions)
+    for node in ast.walk(fn):
+        if isinstance(node, ast.Call):
+            _inputs(catalog, node, bindings)
+            if _sink(node) and node.args:
+                catalog.roots.update(_emitted(node.args[0], by_name, bindings))
+        else:
+            _read_fragment(catalog, fn.name, node, bindings)
+    _read_wrapper(catalog, fn, bindings)
+    prompts = catalog.decisions[before:]
+    if len(prompts) > 1:
+        catalog.roots.add("\n".join(prompts))
+
+
+def _catalog(root: Path) -> Catalog:
+    """Collect formatter inputs from product code at their point of use."""
+    catalog = Catalog()
+    for file in sorted((root / "cveta2").rglob("*.py")):
+        tree = ast.parse(file.read_text(encoding="utf-8"))
+        constants = {
+            target.id: node.value.value
+            for node in tree.body
+            if isinstance(node, ast.Assign)
+            and isinstance(node.value, ast.Constant)
+            and isinstance(node.value.value, str)
+            for target in node.targets
+            if isinstance(target, ast.Name)
+        }
+        catalog.hints.update(v for k, v in constants.items() if k.endswith("_HINT"))
+        functions = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)]
+        by_name = {fn.name: fn for fn in functions}
+        for fn in functions:
+            _read_function(catalog, fn, by_name, constants)
+        for node in tree.body:
+            if (
+                isinstance(node, ast.AnnAssign)
+                and ast.unparse(node.target) == "_GAP_PENDING"
+                and isinstance(node.value, ast.Dict)
+            ):
+                catalog.pieces.update(v for value in node.value.values for v in _templates(value, constants))
+    catalog.roots.update(
+        [
+            t.replace("{failure.caption}", cap)
+            for t in catalog.roots
+            if "{failure.caption}" in t
+            for cap in catalog.captions
+        ]
+    )
+    for template in catalog.roots:
+        if "{failure.caption}" in template and "{reason}" in template and len(catalog.captions) == 1:
+            catalog.wrappers["dataset"] = template.replace("{failure.caption}", next(iter(catalog.captions))).split(
+                "{reason}"
+            )[0]
+    # MissingDecisions joins the prompts in request order.
+    catalog.roots.update(catalog.decisions)
+    return catalog
+
+
+_PART_KINDS = {
+    "hint": "hint",
+    "context": "context",
+    "issue.message": "cause",
+    "error": "cause",
+    "reason": "cause",
+    "e": "cause",
+    "exc": "cause",
+    "_error_details(error)": "field",
+    **dict.fromkeys(
+        (
+            "what",
+            "fix",
+            "'; '.join(pending)",
+            "_split_missing(count, bundle.directory)",
+            "_journal_recovery_hint(journal_path, personal_path)",
+            "prefix",
+            "problem",
+            "why",
+            "p",
+            "details",
+            "shown",
+        ),
+        "inner",
+    ),
+}
+_PART_VALUES = {
+    "exception_type": r"\w+Error",
+    "project_name": rf"(?:{VALUE}|[A-Z][a-z]+ [a-z]+)",
+    "fields": rf"(?:{ATOM}(?:\.{ATOM})*)(?:, {ATOM}(?:\.{ATOM})*)*",
+}
+_VALUE_PATTERNS = (
+    ("repr:", rf"(?:'[^'\n]*'|\[[^\]\n]*\]|-?\d+|{PLACEHOLDER})"),
+    ("_listing(", rf"(?:  {VALUE}(?:\n  {VALUE})*|{PLACEHOLDER})"),
+    ("type(", rf"(?:{PLACEHOLDER}|\w+(?:Error|Exception))"),
+)
+
+
+def _part_pattern(expr: str, index: int) -> str:
+    if kind := _PART_KINDS.get(expr):
+        return rf"(?P<{kind}{index}>[\s\S]+)"
+    if expr == "issues[0]['msg']":
+        return rf"(?:Value\ error, (?:{PLACEHOLDER}|(?P<inner{index}>.+))|{PLACEHOLDER})"
+    for prefix, pattern in _VALUE_PATTERNS:
+        if expr.startswith(prefix):
+            return pattern
+    if "join(" in expr or "choices(" in expr:
+        return rf"(?:{VALUE}|{ATOM}(?: \(id={ATOM}\))?(?:, {ATOM}(?: \(id={ATOM}\))?)*)"
+    return _PART_VALUES.get(expr, rf"(?:{VALUE}|s3://{PLACEHOLDER}|{PLACEHOLDER}(?:/[\w.-]+)+)")
+
+
+def _pattern(template: str) -> re.Pattern[str]:
+    parts = re.split(r"(\{[^{}]+\})", template)
+    return re.compile(
+        "".join(_part_pattern(p[1:-1], i) if p.startswith("{") else re.escape(p) for i, p in enumerate(parts))
+    )
+
+
+def _external_example(value: str, provider: str) -> bool:
+    if provider == "CVAT" and not re.match(r"(?:Ошибка|CVAT:)", value):
+        return True
+    if provider == "argparse" and re.fullmatch(r"cveta2 [a-z -]+: error: argument --[a-z-]+: .+", value):
+        return True
+    return provider == "ОС" and bool(re.fullmatch(r"\[Errno [0-9]+\] .+", value))
+
+
+class Messages:
+    """Match entire emitted messages and recursively check the wording of composed causes."""
+
+    def __init__(self, catalog: Catalog) -> None:
+        """Index complete messages and each family of interpolated text."""
+        self.catalog = catalog
+        self.indices = {
+            kind: self._compile(templates, structured=kind == "field")
+            for kind, templates in {
+                "root": catalog.roots,
+                "cause": catalog.roots,
+                "hint": catalog.hints,
+                "context": catalog.contexts,
+                "inner": catalog.pieces | catalog.roots,
+                "field": {t for t in catalog.pieces if "item['msg']" in t},
+            }.items()
+        }
+
+    @staticmethod
+    def _compile(source: set[str], *, structured: bool) -> tuple[set[str], list[re.Pattern[str]]]:
+        literals = {value for value in source if "{" not in value}
+        patterns = []
+        for template in source - literals:
+            fixed = re.sub(r"\{[^{}]*\}", "", template)
+            # Templates that are only arguments and separators need an explicit caller.
+            if structured or re.search(r"[a-zа-я]{3}", fixed, re.IGNORECASE):
+                patterns.append(_pattern(template))
+        return literals, patterns
+
+    def accepts(self, value: str, *, external: str = "", kind: str = "root") -> bool:
+        """Require every fixed part and recursively match interpolated diagnostics."""
+        if _external_example(value, external):
+            return True
+        if kind not in {"root", "hint", "context"} and re.fullmatch(PLACEHOLDER, value):
+            return True
+        literals, patterns = self.indices[kind]
+        if value in literals:
+            return True
+        for pattern in patterns:
+            match = pattern.fullmatch(value)
+            if match and all(
+                inner is None or self.accepts(inner, external=external, kind=group.rstrip("0123456789"))
+                for group, inner in match.groupdict().items()
+            ):
+                return True
+        return False
+
+
+def check_quotes(root: Path) -> int:
+    messages = Messages(_catalog(root))
+    failures = 0
+    total = 0
+    for page in sorted((root / "docs/commands").glob("*.md")):
+        for quote in quotes(page):
+            total += 1
+            wrapper = messages.catalog.wrappers.get(page.stem, "")
+            missing_prefix = quote.fatal and (not wrapper or not quote.value.startswith(wrapper))
+            incomplete = bool(
+                wrapper and quote.value.startswith(wrapper) and re.fullmatch(PLACEHOLDER, quote.value[len(wrapper) :])
+            )
+            if missing_prefix or incomplete or not messages.accepts(quote.value, external=quote.external):
+                print(f"FAIL {page.relative_to(root)}:{quote.line}: stale diagnostic: {quote.value}")
+                failures += 1
+    if not failures:
+        print(f"ok   {total} diagnostic quotations")
+    return failures
+
+
+if __name__ == "__main__":
+    raise SystemExit(int(bool(check_quotes(Path.cwd()))))

@@ -6,6 +6,7 @@ from pathlib import Path
 
 from cveta2 import CSV_COLUMNS
 from cveta2.interfaces.cli import CliApp
+from scripts.docs_quotes import check_quotes
 
 # Historical evidence and engineering decisions may describe a real test environment.
 LEAK_EXCLUSIONS = ("docs/evidence/", "docs/adr/engineering/")
@@ -162,7 +163,7 @@ def check_leaks(files: list[Path]) -> int:
 def main() -> int:
     files = [ROOT / "README.md", ROOT / "GLOSSARY.md", *sorted((ROOT / "docs").rglob("*.md"))]
     user_files = [file for file in files if not file.relative_to(ROOT).as_posix().startswith(LEAK_EXCLUSIONS)]
-    failures = check_flags() + check_names() + check_links(files) + check_leaks(user_files)
+    failures = check_flags() + check_names() + check_links(files) + check_leaks(user_files) + check_quotes(ROOT)
     return int(bool(failures))
 
 

@@ -32,7 +32,7 @@ tasks:
   docs-check:
     desc: Check user documentation against the current code and repository
     cmds:
-      - "{{.RUN}} uv run --locked python scripts/docs_check.py"
+      - "{{.RUN}} uv run --locked python -m scripts.docs_check"
 
   _ruff:
     internal: true
