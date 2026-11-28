@@ -262,7 +262,7 @@ projects.retail.publication.empty_classes = [12, 13]  (общая)
 
    | Вопрос | Ключ |
    |---|---|
-   | `<ключ>: игнорируемый префикс S3 [...]` | `projects.<ключ>.ignored_prefix` (отбрасываемый префикс) |
+   | `<ключ>: отбрасываемый префикс S3 [...]` | `projects.<ключ>.ignored_prefix` |
    | `<ключ>: S3-путь кэша задач [...]` | `projects.<ключ>.task_cache_s3` |
    | `<ключ>: проект ClearML для публикации [...]` | `projects.<ключ>.publication.clearml.project` |
    | `<ключ>: имя датасета ClearML [...]` | `projects.<ключ>.publication.clearml.dataset` |

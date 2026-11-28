@@ -264,7 +264,9 @@ def _log_label_usage(selected_labels: "list[LabelInfo]", usage: "LabelUsage") ->
 
 def _confirm_destructive_delete(selected_labels: "list[LabelInfo]") -> bool:
     """Confirm deletion that destroys annotations by re-typing the label names."""
-    logger.warning("ВНИМАНИЕ: удаление меток НЕОБРАТИМО уничтожит все аннотации (shapes), использующие эти метки!")
+    logger.warning(
+        "ВНИМАНИЕ: удаление меток НЕОБРАТИМО уничтожит все аннотации (shapes, tags и tracks), использующие эти метки!"
+    )
     names_to_confirm = ", ".join(lbl.name for lbl in selected_labels)
     confirm = interactive.text(
         f"Для подтверждения введите имена меток через запятую ({names_to_confirm}):",

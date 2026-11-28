@@ -51,9 +51,15 @@ def run_whats_new(args: "argparse.Namespace") -> None:
 
     logger.info(f"Задача отсечки (из {dataset_path}): task_id={baseline.cutoff}")
     if not tasks:
-        logger.info(f"Новых завершённых задач в проекте {project_name!r} после task_id={baseline.cutoff} не найдено")
+        logger.info(
+            f"Новых завершённых задач в проекте {project_name!r}, "
+            f"которых нет среди завершённых в {dataset_path} и соседних таблицах, не найдено"
+        )
         return
 
-    logger.info(f"Проект {project_name!r}: {len(tasks)} задач(а) завершено после task_id={baseline.cutoff}:")
+    logger.info(
+        f"Проект {project_name!r}: {len(tasks)} завершённых задач(а), "
+        f"которых нет среди завершённых в {dataset_path} и соседних таблицах:"
+    )
     for task in tasks:
         logger.info(f"id={task.id} {task.name} (updated {task.updated_date})")
