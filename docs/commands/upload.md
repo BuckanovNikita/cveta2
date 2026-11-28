@@ -156,11 +156,15 @@ URL: https://cvat.example.com/tasks/456
 
 После ответов команда печатает полную команду с выбранными значениями, чтобы её можно было повторить без вопросов.
 
-С `CVETA2_NO_INTERACTIVE=true` обязательны `--project`, `--name` и `--labels`. Без любого из них команда завершается с кодом 1 и сообщением вида:
+Если учётные данные CVAT не заданы, сначала, до этих вопросов, команда спрашивает логин и пароль.
+
+Неинтерактивный режим включается с `CVETA2_NO_INTERACTIVE=true`, а также когда стандартный ввод закрыт или не является терминалом (например, при запуске из скрипта или CI). В нём обязательны `--project`, `--name`, `--labels` и учётные данные CVAT (в [конфигурации](../configuration.md) или в `CVAT_USERNAME`/`CVAT_PASSWORD`). Без любого из них команда ничего не спрашивает и завершается с кодом 1 и сообщением вида:
 
 ```text
-Interactive prompt required but CVETA2_NO_INTERACTIVE=true. Pass --name to specify the task name.
+Interactive prompt required but standard input is not a terminal. Pass --name to specify the task name.
 ```
+
+С `CVETA2_NO_INTERACTIVE=true` в сообщении вместо `standard input is not a terminal` стоит `CVETA2_NO_INTERACTIVE=true`.
 
 ## Частые ошибки
 

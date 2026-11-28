@@ -136,7 +136,7 @@ projects:
 
 В терминале команда без `--project` просит выбрать проект, а без `--add`, `--remove` и `--list` открывает меню.
 
-При `CVETA2_NO_INTERACTIVE=true` укажите `--project` и одно из `--add`, `--remove`. `--list` работает без `--project`.
+Любой вопрос требует терминала. При `CVETA2_NO_INTERACTIVE=true` или когда стандартный ввод закрыт или не терминал, команда вместо вопроса завершается с кодом 1. В таком запуске укажите `--project` и одно из `--add`, `--remove`, а учётные данные CVAT задайте заранее (см. [Конфигурация](../configuration.md)). `--list` работает без `--project` и без CVAT.
 
 ## Частые ошибки
 
@@ -168,7 +168,11 @@ Unknown shared projects: ['Retail shelves']
 Interactive prompt required but CVETA2_NO_INTERACTIVE=true. Pass --project / -p to specify the project name.
 ```
 
-Меню нельзя открыть без терминала. Эта подсказка появляется, даже когда `--project` уже указан. Добавьте `--add` или `--remove`.
+```text
+Interactive prompt required but standard input is not a terminal. Pass --project / -p to specify the project name.
+```
+
+Меню нельзя открыть без терминала. Первое сообщение появляется при `CVETA2_NO_INTERACTIVE=true`, второе — когда стандартный ввод не терминал. Эта подсказка появляется, даже когда `--project` уже указан. Добавьте `--add` или `--remove`.
 
 ```text
 cveta2 ignore: error: argument --remove: not allowed with argument --add

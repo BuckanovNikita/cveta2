@@ -60,7 +60,7 @@ cveta2 fetch-task [-h] [--project PROJECT] [--task [TASK ...]] --output-dir OUTP
 
 В отличие от `fetch`, команда:
 
-- не спрашивает про существующую папку `-o` и всегда пишет в неё поверх;
+- не спрашивает про существующий каталог `-o` и всегда пишет в неё поверх;
 - не удаляет из кэша аннотаций записи других задач;
 - не имеет флагов `--raw` и `--skip-validation`.
 
@@ -71,7 +71,7 @@ cveta2 fetch-task [-h] [--project PROJECT] [--task [TASK ...]] --output-dir OUTP
 | `dataset.csv`, `deleted.csv` | всегда |
 | `.tasks/task_<id>.csv` | с `--save-tasks`, для задач с аннотациями |
 
-Другие файлы в папке `-o` не трогаются.
+Другие файлы в каталоге `-o` не трогаются.
 
 Пример вывода:
 
@@ -104,7 +104,7 @@ Deleted CSV saved to output/deleted.csv (0 images, 0 rows)
 - задачи, если `-t` не указан или указан без значений. Показываются задачи проекта, кроме игнорируемых; можно выбрать несколько;
 - каталог изображений, если он не настроен и нет `--images-dir` и `--no-images`. Ответ сохраняется в личную конфигурацию.
 
-С `CVETA2_NO_INTERACTIVE=true` нужны `-t` со значениями, `-p` (или числовой ID в `-t`) и `--images-dir`, `--no-images` или настроенный каталог изображений.
+Вопрос задаётся, только если стандартный ввод — терминал. С `CVETA2_NO_INTERACTIVE=true` или без терминала (ввод закрыт или перенаправлен из файла или канала) команда ничего не спрашивает: вместо вопроса она печатает `Interactive prompt required but ...` с подсказкой, какой флаг указать, и завершается с кодом 1. Поэтому в этом случае нужны `-t` со значениями, `-p` (или числовой ID в `-t`) и `--images-dir`, `--no-images` или настроенный каталог изображений. Правила неинтерактивного режима — в [Конфигурации](../configuration.md#неинтерактивный-режим).
 
 ## Частые ошибки
 
@@ -122,7 +122,7 @@ Deleted CSV saved to output/deleted.csv (0 images, 0 rows)
 
 **`Interactive prompt required but CVETA2_NO_INTERACTIVE=true. Pass task ID(s) or name(s) with --task / -t to specify task(s).`**
 
-В неинтерактивном режиме указан `-p`, но не указан `-t`.
+В неинтерактивном режиме указан `-p`, но не указан `-t`. Без терминала сообщение начинается с `Interactive prompt required but standard input is not a terminal.`, подсказка та же; это относится и к остальным сообщениям `Interactive prompt required`.
 
 **`Interactive prompt required but CVETA2_NO_INTERACTIVE=true. Pass --project / -p to specify the project ID or name.`**
 
@@ -134,7 +134,7 @@ Deleted CSV saved to output/deleted.csv (0 images, 0 rows)
 
 **`Ошибка: путь кэширования изображений для проекта 'Retail shelves' не настроен.`**
 
-Добавьте `--images-dir` или `--no-images`, или настройте кэш: [setup](setup.md#мастер-личной-настройки).
+Сообщение печатается с `CVETA2_NO_INTERACTIVE=true`. Добавьте `--images-dir` или `--no-images`, или настройте кэш: [setup](setup.md#мастер-личной-настройки). Без терминала, но без `CVETA2_NO_INTERACTIVE=true`, команда вместо этого печатает `Interactive prompt required but standard input is not a terminal. Укажите --images-dir, --no-images или добавьте image_cache.<проект> в конфигурацию.`
 
 ## Из Python
 

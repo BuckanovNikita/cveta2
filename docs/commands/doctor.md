@@ -53,7 +53,7 @@ cveta2 doctor [-h] [--cache]
    - Затем команда один раз входит на сервер API ClearML (`<адрес>/auth.login`, как это делает SDK) и ждёт ответа не больше 10 секунд, без повторов. Ключи передаются так же, как в SDK: ключ доступа и секретный ключ — как HTTP Basic, `CLEARML_AUTH_TOKEN` — как Bearer; `~/.netrc` их не заменяет. Проверка сертификата TLS следует настройке SDK: `CLEARML_API_HOST_VERIFY_CERT` или `api.verify_certificate` (`false` отключает проверку, путь к файлу задаёт свои корневые сертификаты). Запрос идёт через библиотеку requests, как у SDK, поэтому без этой настройки сертификаты, прокси и переменные `REQUESTS_CA_BUNDLE` и `CURL_CA_BUNDLE` работают так же, как при загрузке: по умолчанию корневые сертификаты берутся из пакета certifi. Перенаправление на другой адрес не выполняется. Результат — одна строка:
      - `проверено` — сервер принял ключи. Строка называет адреса сервера API и сервера файлов и откуда взяты настройки: путь к файлу или переменные окружения.
      - `ключи отклонены` — сервер ответил HTTP 401 или 403: ключ доступа, секретный ключ или токен неверны или отозваны.
-     - `сервер недоступен` — нет соединения, нет ответа за 10 секунд, ошибка TLS, перенаправление, другой код HTTP или ответ не от сервера API ClearML. Причина называется только классом ошибки, например `ConnectionRefusedError` или `SSLCertVerificationError`, без текста ошибки: он может содержать заголовки запроса.
+     - `сервер недоступен` — нет соединения, нет ответа за 10 секунд, ошибка TLS, перенаправление, другой код HTTP или ответ не от сервера API ClearML. Причина называется только классом ошибки, например `ConnectionRefusedError` или `SSLCertVerificationError`, без текста ошибки: он может содержать заголовки запроса. Если ответа нет за 10 секунд, причина — `нет ответа за 10 с`; если адрес не начинается с `http://` или `https://`, команда говорит об этом и к серверу не обращается.
    - Если ключ доступа, секретный ключ или `CLEARML_AUTH_TOKEN` содержит пробелы, переводы строк или символы не из ASCII, команда пишет `ключи некорректны`, называет такое значение (но не выводит его) и к серверу не обращается.
    - Ключи и токены команда не выводит ни в одном из случаев.
 4. **Права кэша (необязательная).** Пропускается при `CVETA2_DISABLE_CACHE=true` без `--cache`. Проверяет существующие каталоги: `image_cache.<проект>`, `cache.images_root`, `cache.tasks_root`, корни из `cache.projects` и собственный кэш cveta2 (`$XDG_CACHE_HOME/cveta2` или `~/.cache/cveta2`). Вложенный каталог отдельно не проверяется. Каталог истории ввода `prompt_history` пропускается. Файлам нужны права группы `rw`, каталогам — `rwx`.
@@ -80,7 +80,7 @@ doctor: обязательные проверки не пройдены
 
 ```text
 doctor: checking configuration …
-Config file: /home/alice/.config/cveta2/config.yaml
+Config file: ~/.config/cveta2/config.yaml
 image_cache: no projects configured (optional)
 Config: OK
 doctor: AWS — необязательная проверка
@@ -88,10 +88,10 @@ doctor: checking AWS credentials …
 AWS: credentials OK — profile=default, region=us-east-1, access_key=AKIA…MPLE
 doctor: ClearML — необязательная проверка
 doctor: checking ClearML configuration …
-ClearML: проверено — вход на сервер API https://api.clearml.example.com выполнен; сервер файлов https://files.clearml.example.com, источник: файл /home/alice/clearml.conf
+ClearML: проверено — вход на сервер API https://api.clearml.example.com выполнен; сервер файлов https://files.clearml.example.com, источник: файл ~/clearml.conf
 doctor: checking cache group permissions in 1 location(s) …
-cache.images_root (/home/alice/data/images): 1 dir(s) and 0 file(s) not group-accessible. Owners: alice (1 items)
-  drwxr-xr-x  alice  /home/alice/data/images
+cache.images_root (~/data/images): 1 dir(s) and 0 file(s) not group-accessible. Owners: <имя> (1 items)
+  drwxr-xr-x  <имя>  ~/data/images
 1 path(s) you own can be repaired here: run 'cveta2 doctor --cache'
 doctor: необязательная проверка кэша не пройдена
 doctor: обязательные проверки пройдены
@@ -101,7 +101,7 @@ doctor: обязательные проверки пройдены
 
 ```text
 doctor: fixing cache group permissions in 1 location(s) …
-cache.images_root (/home/alice/data/images): granted group access to 1 path(s)
+cache.images_root (~/data/images): granted group access to 1 path(s)
 doctor: обязательные проверки пройдены
 ```
 
@@ -121,10 +121,10 @@ doctor: обязательные проверки пройдены
 | Сообщение | Причина | Что сделать |
 |---|---|---|
 | `config: No credentials: provide CVAT_USERNAME + CVAT_PASSWORD` | Нет логина или пароля ни в личном файле, ни в окружении. | Запустите [`cveta2 setup`](setup.md) или задайте `CVAT_USERNAME` и `CVAT_PASSWORD`. |
-| `doctor: обязательная проверка конфигурации недоступна: Cannot read configuration <путь>: FileNotFoundError` | Общий файл, на который указывает `CVETA2_GLOBAL_CONFIG` или `global_config`, не найден. Проверка кэша в этом случае тоже не выполняется: `doctor: необязательная проверка кэша недоступна: ...`. Код завершения `1`. | Проверьте путь или подключите файл заново: `cveta2 setup --global-config PATH`. |
+| `doctor: обязательная проверка конфигурации недоступна: Cannot read configuration <путь>: FileNotFoundError` | Общий файл, на который указывает `CVETA2_GLOBAL_CONFIG` или `global_config`, не найден. Проверка кэша в этом случае тоже не выполняется: `doctor: необязательная проверка кэша недоступна: ...`. Код завершения `1`. | Проверьте путь или подключите файл заново: `cveta2 setup --global-config <путь>`. |
 | `doctor: обязательная проверка конфигурации недоступна: CVAT identity environment overrides conflict with shared project configuration` | `CVAT_HOST` или `CVAT_ORGANIZATION` не совпадают с общим файлом. | Уберите эти переменные. |
 | `doctor: обязательная проверка конфигурации недоступна: Shared project policy/identity cannot be stored in personal configuration` | В личном файле с `schema_version: 1` есть `cvat.host`, `cvat.organization` или ключи общего файла. | Удалите эти ключи из личного файла. |
-| `doctor: обязательная проверка конфигурации недоступна: В личном файле schema_version: 1, но общая конфигурация не выбрана (ключ global_config); подключите её: cveta2 setup --global-config PATH или задайте CVETA2_GLOBAL_CONFIG` | В личном файле `schema_version: 1`, но общий файл не выбран. | Подключите общий файл: `cveta2 setup --global-config PATH`. |
+| `doctor: обязательная проверка конфигурации недоступна: В личном файле schema_version: 1, но общая конфигурация не выбрана (ключ global_config); подключите её: cveta2 setup --global-config PATH или задайте CVETA2_GLOBAL_CONFIG` | В личном файле `schema_version: 1`, но общий файл не выбран. | Подключите общий файл: `cveta2 setup --global-config <путь>`. |
 | `doctor: обязательная проверка конфигурации недоступна: Ошибка чтения YAML-конфигурации <путь>: ParserError, строка 4, столбец 2.` | Синтаксическая ошибка YAML в личном файле. | Исправьте файл в указанном месте. |
 | `doctor: обязательная проверка конфигурации недоступна: Legacy mixed configuration requires verification: cveta2 setup --migrate-config` | Старый формат с ключами общего файла. | Запустите `cveta2 setup --migrate-config`. |
 | `AWS: no credentials found. Configure via AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY env vars, ~/.aws/credentials, or an IAM role.` | boto3 не нашёл ключи S3. Код завершения не меняется. | Задайте ключи одним из названных способов. |

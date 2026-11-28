@@ -46,8 +46,6 @@ cveta2 task delete -p "Retail shelves" -t 456 --yes
 2. Выполняет своё изменение.
 3. При выходе очищает запись задачи в кэше аннотаций ([annotation cache](../../GLOSSARY.md)): локальную и, если настроена, копию в S3. Если задача найдена, очистка выполняется всегда, даже если изменение упало или вы отказались от подтверждения. Следующая выгрузка прочитает задачу из CVAT заново. Где лежит кэш, описано на странице [Изображения и кэши](../images-and-cache.md).
 
-Без терминала подкоманды работают только с `--project`, а `drop-label` и `delete` ещё и с `--yes`. Если проект выбран в терминале или действие подтверждено вопросом, команда печатает равносильную команду со всеми флагами, чтобы в следующий раз запустить её без вопросов.
-
 ### Коды завершения
 
 Одинаковы для всех подкоманд:
@@ -57,6 +55,32 @@ cveta2 task delete -p "Retail shelves" -t 456 --yes
 | 0 | Успех, в том числе когда менять было нечего. |
 | 1 | Проект или задача не найдены, метка не найдена, не хватает флагов, нужен вопрос, а терминала нет, вы ответили «нет», ошибка CVAT. |
 | 2 | Неверные аргументы командной строки, например недопустимое значение `--state` или нет `--task`. |
+
+### Интерактивный и неинтерактивный режим
+
+В терминале без `--project` команда просит выбрать проект. `drop-label` и `delete` без `--yes` спрашивают подтверждение. `--task` обязателен всегда: задачу команда не предлагает выбрать. Если логин и пароль CVAT не настроены, команда спрашивает и их (см. [Конфигурация](../configuration.md)).
+
+Вопрос возможен, только когда стандартный ввод — терминал и не задано `CVETA2_NO_INTERACTIVE=true`. Иначе (неинтерактивный режим, CI, cron, ввод из pipe) укажите `--project`, а для `drop-label` и `delete` ещё и `--yes`. Без них команда не ждёт ответа: она завершается с кодом 1 и сообщением `Interactive prompt required but ...`.
+
+Если проект выбран в терминале или действие подтверждено вопросом, команда печатает равносильную команду со всеми флагами, чтобы в следующий раз запустить её без вопросов.
+
+### Частые ошибки
+
+```text
+Interactive prompt required but standard input is not a terminal. Pass --project / -p to specify the project name.
+```
+
+Нет `--project`, а выбрать проект негде. Добавьте `--project`. При `CVETA2_NO_INTERACTIVE=true` начало сообщения — `Interactive prompt required but CVETA2_NO_INTERACTIVE=true.`
+
+```text
+Interactive prompt required but CVETA2_NO_INTERACTIVE=true. Задайте CVAT_USERNAME/CVAT_PASSWORD.
+```
+
+Логин и пароль CVAT не настроены, а спросить их нельзя. Задайте `CVAT_USERNAME` и `CVAT_PASSWORD` или запустите команду в терминале.
+
+### Из Python
+
+Все функции принимают `project` и `task` как ID или имя и не задают вопросов. Как и команды, они очищают запись задачи в кэше аннотаций. Параметр `connection` описан на странице [Python API](../python-api.md).
 
 ## mark-deleted
 
@@ -181,10 +205,10 @@ cveta2 task drop-label [-h] [--project PROJECT] --task TASK --label LABEL [--yes
 Метки с таким именем в задаче нет. Проверьте написание и регистр.
 
 ```text
-Interactive prompt required but CVETA2_NO_INTERACTIVE=true. Запустите команду с флагом --yes.
+Interactive prompt required but standard input is not a terminal. Запустите команду с флагом --yes.
 ```
 
-Без терминала подтвердить нельзя. Добавьте `--yes`.
+Без терминала подтвердить нельзя. Добавьте `--yes`. При `CVETA2_NO_INTERACTIVE=true` начало сообщения — `Interactive prompt required but CVETA2_NO_INTERACTIVE=true.`
 
 ### Из Python
 
@@ -239,10 +263,10 @@ cveta2 task delete [-h] [--project PROJECT] --task TASK [--yes]
 ### Частые ошибки
 
 ```text
-Interactive prompt required but CVETA2_NO_INTERACTIVE=true. Запустите команду с флагом --yes.
+Interactive prompt required but standard input is not a terminal. Запустите команду с флагом --yes.
 ```
 
-Без терминала подтвердить нельзя. Добавьте `--yes`.
+Без терминала подтвердить нельзя. Добавьте `--yes`. При `CVETA2_NO_INTERACTIVE=true` начало сообщения — `Interactive prompt required but CVETA2_NO_INTERACTIVE=true.`
 
 ```text
 Task not found: '456'. Available tasks: ...
@@ -330,16 +354,6 @@ import cveta2
 jobs = cveta2.task_set_status("Retail shelves", 456, stage="acceptance", state="completed")
 print(jobs)
 ```
-
-## Интерактивный и неинтерактивный режим
-
-В терминале без `--project` команда просит выбрать проект. `drop-label` и `delete` без `--yes` спрашивают подтверждение. `--task` обязателен всегда: задачу команда не предлагает выбрать.
-
-При `CVETA2_NO_INTERACTIVE=true` укажите `--project`, а для `drop-label` и `delete` ещё и `--yes`.
-
-## Из Python: общее
-
-Все функции принимают `project` и `task` как ID или имя и не задают вопросов. Как и команды, они очищают запись задачи в кэше аннотаций. Параметр `connection` описан на странице [Python API](../python-api.md).
 
 ## См. также
 

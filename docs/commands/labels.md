@@ -58,7 +58,7 @@ cveta2 labels [-h] [--project PROJECT] [--list]
 
 ### Изменение цвета
 
-Вы выбираете метку и вводите цвет в формате `#rrggbb`, например `#ff0000`. В вопросе показан текущий цвет. Пустой ввод отменяет шаг. Другой формат не принимается: команда просит ввести цвет снова. Цвет сохраняется в нижнем регистре. Подтверждение не спрашивается.
+Вы выбираете метку и вводите цвет в формате `#rrggbb`, например `#ff0000`. В вопросе показан текущий цвет. Пустой ввод отменяет шаг. Другой формат не принимается: команда просит ввести цвет снова. Цвет сохраняется в нижнем регистре. Если цвет не изменился, команда печатает `Цвет не изменился`. Подтверждение не спрашивается.
 
 ### Удаление метки
 
@@ -108,15 +108,21 @@ cveta2 labels [-h] [--project PROJECT] [--list]
 
 Без `--project` команда просит выбрать проект. Без `--list` она открывает меню редактирования.
 
-При `CVETA2_NO_INTERACTIVE=true` работает только `--list` вместе с `--project`. Без `--project` команда завершается с кодом 1 и сообщением `Interactive prompt required but CVETA2_NO_INTERACTIVE=true. Pass --project / -p to specify the project ID or name.` Редактировать метки без терминала нельзя: для этого есть функция [`cveta2.update_labels`](#из-python).
+Меню и выбор проекта требуют терминала. Без терминала (стандартный ввод закрыт или не является терминалом) или при `CVETA2_NO_INTERACTIVE=true` работает только `--list` вместе с `--project`. Без `--project` команда завершается с кодом 1 и сообщением:
+
+```text
+Interactive prompt required but standard input is not a terminal. Pass --project / -p to specify the project ID or name.
+```
+
+При `CVETA2_NO_INTERACTIVE=true` вместо `standard input is not a terminal` в сообщении стоит `CVETA2_NO_INTERACTIVE=true`. Редактировать метки без терминала нельзя: для этого есть функция [`cveta2.update_labels`](#из-python).
 
 ## Частые ошибки
 
 ```text
-Interactive prompt required but CVETA2_NO_INTERACTIVE=true. Pass --list to view labels non-interactively.
+Interactive prompt required but standard input is not a terminal. Pass --list to view labels non-interactively.
 ```
 
-Меню нельзя открыть без терминала. Добавьте `--list`, чтобы только посмотреть метки, или измените метки из Python.
+Меню нельзя открыть без терминала (при `CVETA2_NO_INTERACTIVE=true` сообщение называет эту переменную). Добавьте `--list`, чтобы только посмотреть метки, или измените метки из Python.
 
 ```text
 Введите цвет в формате #rrggbb (например, #ff0000)
