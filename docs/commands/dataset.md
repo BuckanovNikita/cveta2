@@ -593,7 +593,7 @@ Split — ваш: cveta2 никогда не назначает его сам. �
 | `Managed lineage already exists at parent <id>; prepare without --first` | Последняя версия уже управляемая, а передан `--first`. Уберите флаг: подготовка продолжит историю от этой версии. |
 | `Invalid dataset metadata <путь>/dataset.yaml: <поле>: ...` или `Cannot parse <путь>/dataset.yaml: ...` | `dataset.yaml` последней версии в ClearML не читается как метаданные датасета или как YAML. Без `--first` подготовка останавливается. Если это версия, сделанная не через `dataset publish`, начните управляемую историю с `--first`. |
 | `Source parent changed; fetch the managed dataset again` | После `fetch` в ClearML появилась новая версия датасета. Сделайте новый `fetch` и `prepare`. |
-| `Source snapshot lacks the CVAT server identity; fetch and prepare again` | В `source-snapshot.yaml` с источниками CVAT нет адреса CVAT: выгрузка сделана старой версией cveta2. Сделайте новый `fetch` и `prepare`. |
+| `Source snapshot lacks class-registry records; fetch and prepare again`, `Source snapshot lacks the CVAT server identity; …`, `Source snapshot lacks CVAT label definitions: <источник>; …` | В `source-snapshot.yaml` нет записей реестра классов, адреса CVAT или меток источника CVAT: выгрузка сделана старой версией cveta2. Сделайте новый `fetch` и `prepare`. |
 
 ### Из Python
 

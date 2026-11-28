@@ -101,6 +101,10 @@ cveta2 merge [-h] --old OLD --new NEW [--deleted DELETED]
 
 Неверный путь в `--old`, `--new`, `--deleted` или `--in-progress`.
 
+**`Ошибка: CSV old.csv содержит нулевой байт`**
+
+Файл повреждён или это не текстовый CSV. Выгрузите его заново.
+
 **`Ошибка: в old.csv отсутствуют обязательные столбцы: bbox_x_br, bbox_x_tl, bbox_y_br, bbox_y_tl, instance_label, instance_shape`**
 
 Файл не похож на выгрузку cveta2. Проверьте, что это `dataset.csv` или его копия.
