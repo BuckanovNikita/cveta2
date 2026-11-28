@@ -4,9 +4,8 @@ import argparse
 import json
 import os
 import sys
-from collections.abc import Iterator
-from contextlib import contextmanager, nullcontext, redirect_stdout
 from pathlib import Path
+from typing import TextIO
 
 from loguru import logger
 from pydantic import ValidationError
@@ -87,11 +86,12 @@ def configure_managed(parser: argparse.ArgumentParser) -> None:
 def run_managed(args: argparse.Namespace) -> None:
     """Report operational failures with exit code 2, distinct from an unready preparation."""
     try:
+        output = _stdout_for_json_only() if args.json else sys.stdout
         # Translate SDK exceptions before assigning the managed operation's exit status.
-        sdk_output = _sdk_output_to_stderr() if args.json else nullcontext()
-        with sdk_output, cli_external_failures():
+        with cli_external_failures():
             result, status = _dispatch(args)
-        sys.stdout.write(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
+        output.write(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
+        output.flush()
     except (Cveta2Error, ValidationError, OSError) as error:
         logger.error(f"Ошибка операции с набором данных: {error}")
         raise SystemExit(2) from error
@@ -99,20 +99,19 @@ def run_managed(args: argparse.Namespace) -> None:
         raise SystemExit(status)
 
 
-@contextmanager
-def _sdk_output_to_stderr() -> Iterator[None]:
-    """Route SDK progress, including handlers bound to fd 1 before dispatch."""
+def _stdout_for_json_only() -> TextIO:
+    """Return the real stdout and leave descriptor 1 on stderr until the process ends.
+
+    SDK worker threads and exit hooks can print after the operation has returned,
+    through handlers bound to descriptor 1 before dispatch. The redirection is
+    never undone, so only the returned stream reaches the caller's stdout.
+    """
     sys.stdout.flush()
-    with os.fdopen(os.dup(1), "wb") as original_stdout:
-        os.dup2(2, 1)
-        try:
-            with redirect_stdout(sys.stderr):
-                yield
-        finally:
-            try:
-                sys.stdout.flush()
-            finally:
-                os.dup2(original_stdout.fileno(), 1)
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+    real_stdout = os.fdopen(os.dup(1), "w", encoding=encoding)
+    os.dup2(2, 1)
+    sys.stdout = sys.stderr
+    return real_stdout
 
 
 def _dispatch(args: argparse.Namespace) -> tuple[object, int]:
