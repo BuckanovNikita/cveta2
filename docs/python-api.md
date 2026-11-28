@@ -106,7 +106,7 @@ with cveta2.CvatClient(cfg) as client:
 | Решения при подготовке датасета (проект ClearML, имя датасета, API классов, корни изображений) | Поля `PrepareOptions` или черновик `dataset.yaml` из `fetch`. Если решения не хватает, `MissingDecisions` со списком недостающих решений. О классах ничего не спрашивается. См. [verify](commands/verify.md#из-python). |
 | Подтверждение удаления (меток, задачи) | Подтверждения нет: `update_labels(delete=...)`, `task_delete` и методы `CvatClient` сразу выполняют действие. |
 
-`InteractiveModeRequiredError` вызывает только CLI. Это происходит, когда команде нужен ответ пользователя, а интерактивный режим выключен (`CVETA2_NO_INTERACTIVE=true`). Функции Python его не вызывают.
+`InteractiveModeRequiredError` вызывает только CLI. Это происходит, когда команде нужен ответ пользователя, а интерактивный режим выключен (`CVETA2_NO_INTERACTIVE=true`) или стандартный ввод закрыт или не является терминалом. Функции Python его не вызывают.
 
 Функции пишут журнал (сообщения INFO и DEBUG, полосы прогресса) в stderr.
 
@@ -225,7 +225,7 @@ list_projects() requires a context manager. Use: with CvatClient(cfg) as client:
 | `TaskDataNotUploadedError` | `CvatApiError` | В задаче CVAT ещё нет загруженных данных (CVAT ответил `400 Data is not uploaded for the task yet`); сообщение называет ID задачи. Выгрузки такую задачу пропускают; исключение возникает в операциях, которым нужны кадры задачи, например при пометке кадров удалёнными. `fetch_task`, в котором данных нет ни в одной задаче, бросает `Cveta2Error`. | `status_code` (400), `diagnostics`. |
 | `MissingCredentialsError` | `Cveta2Error` | Нет логина или пароля CVAT. | Текст с подсказкой, где их задать. |
 | `MissingHostError` | `Cveta2Error` | Адрес CVAT пустой после сбора настроек. Так как встроенные значения задают `http://localhost:8080`, при обычной установке это исключение не возникает. | Текст с подсказкой. |
-| `InteractiveModeRequiredError` | `Cveta2Error` | Только в CLI: нужен ответ пользователя, а интерактивный режим выключен. | Текст с подсказкой, какой флаг или переменную использовать. |
+| `InteractiveModeRequiredError` | `Cveta2Error` | Только в CLI: нужен ответ пользователя, а интерактивный режим выключен или стандартный ввод не является терминалом. | Текст с подсказкой, какой флаг или переменную использовать. |
 | `LabelsMismatchError` | `Cveta2Error` | Метки из CSV не найдены в проекте. | `unknown_labels`, `available_labels`. |
 | `DatasetInputError` | `Cveta2Error`, `ValueError` | CSV нельзя прочитать как таблицу, или каталог отчёта нельзя создать. | Текст сообщения. |
 | `MissingDecisions` | `Cveta2Error` (через внутренний класс `UploadError`) | Подготовке датасета не хватает решений. | `decisions`: кортеж с полями `kind` (`project`, `dataset_name`, `api_url`, `local_roots`), `message`, `choices`. |
