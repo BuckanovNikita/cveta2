@@ -1,7 +1,10 @@
 """Unit tests for merge: split propagation, by-task resolution, and I/O."""
 
 import argparse
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -506,3 +509,57 @@ def test_run_merge_by_task_missing_column_exits(tmp_path: Path) -> None:
 
     with pytest.raises(Cveta2Error):
         run_merge(args)
+
+
+# ---------------------------------------------------------------------------
+# CLI summary line — counts match the rows the result keeps
+# ---------------------------------------------------------------------------
+
+
+def _merge_summary(
+    tmp_path: Path, old: list[dict[str, object]], new: list[dict[str, object]], reopened: str, *flags: str
+) -> str:
+    """Run ``cveta2 merge`` as a child process with *reopened* in ``--in-progress``; return its summary line."""
+    old_path = write_dataset_csv(tmp_path / "old.csv", old)
+    new_path = write_dataset_csv(tmp_path / "new.csv", new)
+    in_progress = tmp_path / "in_progress.csv"
+    in_progress.write_text(f"image_name,task_completed\n{reopened},True\n", encoding="utf-8")
+    env = {**os.environ, "CVETA2_CONFIG": str(tmp_path / "config.yaml")}
+    argv = ["--old", str(old_path), "--new", str(new_path), "--in-progress", str(in_progress)]
+    result = subprocess.run(  # noqa: S603 - exercise the local module with test-owned files.
+        [sys.executable, "-m", "cveta2", "merge", *argv, "-o", str(tmp_path / "merged.csv"), *flags],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+        env=env,
+    )
+    assert result.returncode == 0, result.stderr
+    return next(line for line in result.stderr.splitlines() if "Результат слияния" in line)
+
+
+def test_summary_does_not_count_a_reopened_old_only_image_as_kept(tmp_path: Path) -> None:
+    summary = _merge_summary(
+        tmp_path,
+        [_row("a.jpg", label="old_a"), _row("d.jpg", label="old_d")],
+        [_row("a.jpg", label="new_a"), _row("b.jpg", label="new_b")],
+        "d.jpg",
+    )
+
+    assert set(pd.read_csv(tmp_path / "merged.csv")["image_name"]) == {"a.jpg", "b.jpg"}
+    assert "только в old=0," in summary
+    assert "снова в работе=1," in summary
+
+
+def test_summary_does_not_count_a_reopened_old_winner_under_by_task(tmp_path: Path) -> None:
+    summary = _merge_summary(
+        tmp_path,
+        [_trow("a.jpg", task_id=_ID_NEW, label="old_a")],
+        [_trow("a.jpg", task_id=_ID_OLD, label="new_a"), _trow("b.jpg", task_id=_ID_OLD, label="new_b")],
+        "a.jpg",
+        "--by-task",
+    )
+
+    assert set(pd.read_csv(tmp_path / "merged.csv")["image_name"]) == {"b.jpg"}
+    assert "конфликт→old=0," in summary
+    assert "снова в работе=1," in summary

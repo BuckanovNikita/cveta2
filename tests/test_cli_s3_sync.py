@@ -89,18 +89,23 @@ def test_s3_sync_falls_back_to_cache_images_root(
     assert [c.kwargs["ignored_prefix"] for c in calls] == [None, None, "raw/"]
 
 
+@pytest.mark.parametrize("project_args", [[], ["-p", ""], ["-p", " "]], ids=["missing", "empty", "blank"])
 def test_s3_sync_root_without_project_exits(
     tmp_path: Path,
     test_config: Path,
+    project_args: list[str],
 ) -> None:
     write_test_config(
         test_config,
         image_cache={"project-a": str(tmp_path / "images-a")},
     )
+    client = _s3_sync_client()
 
     app = CliApp()
-    with pytest.raises(SystemExit, match="--root"):
-        app.run(["s3-sync", "--root", "s3://bucket/prefix"])
+    with patch_cli_client(client), pytest.raises(SystemExit, match="--root"):
+        app.run(["s3-sync", *project_args, "--root", "s3://bucket/prefix"])
+
+    client.sync_project_images.assert_not_called()
 
 
 @pytest.mark.parametrize("spec", ["team/Dataset", "1", "dataset", "/Dataset"])

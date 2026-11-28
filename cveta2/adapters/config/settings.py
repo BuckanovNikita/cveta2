@@ -3,6 +3,7 @@
 import importlib.resources
 import os
 import stat
+import sys
 from pathlib import Path
 from typing import ClassVar, NamedTuple, Self, override
 
@@ -46,6 +47,27 @@ def is_interactive_disabled() -> bool:
     return _env_flag("CVETA2_NO_INTERACTIVE", "true")
 
 
+def stdin_is_terminal() -> bool:
+    """Return True when standard input is an open terminal.
+
+    A pipe that never delivers a byte would leave a prompt waiting. Python sets
+    ``sys.stdin`` to ``None`` when the descriptor is closed, and a stream the
+    host closed raises instead of answering.
+    """
+    stream = sys.stdin
+    if stream is None:
+        return False
+    try:
+        return stream.isatty()
+    except ValueError:
+        return False
+
+
+def prompts_available() -> bool:
+    """Return True when a prompt may be shown: not switched off, and a terminal to ask at."""
+    return not is_interactive_disabled() and stdin_is_terminal()
+
+
 def is_cache_disabled() -> bool:
     """Return True when CVETA2_DISABLE_CACHE is set to 'true' (case-insensitive)."""
     return _env_flag("CVETA2_DISABLE_CACHE", "true")
@@ -68,6 +90,8 @@ def require_interactive(hint: str) -> None:
     """
     if is_interactive_disabled():
         raise InteractiveModeRequiredError(f"Interactive prompt required but CVETA2_NO_INTERACTIVE=true. {hint}")
+    if not stdin_is_terminal():
+        raise InteractiveModeRequiredError(f"Interactive prompt required but standard input is not a terminal. {hint}")
 
 
 def get_config_path(config_path: Path | None = None) -> Path:
@@ -400,9 +424,7 @@ def _parse_timeout_env(raw: str | None) -> float | None:
     try:
         return float(raw)
     except ValueError:
-        logger.warning(
-            f"Некорректное значение CVETA2_DATA_TIMEOUT={raw!r} — ожидается число секунд; таймаут не применяется."
-        )
+        logger.warning("Некорректное значение CVETA2_DATA_TIMEOUT — ожидается число секунд; таймаут не применяется.")
         return None
 
 
@@ -850,10 +872,10 @@ def _parse_int_env(name: str, minimum: int = 1) -> int | None:
     try:
         value = int(raw)
     except ValueError:
-        logger.warning(f"Некорректное значение {name}={raw!r} — ожидается целое число; значение игнорируется.")
+        logger.warning(f"Некорректное значение {name} — ожидается целое число; значение игнорируется.")
         return None
     if value < minimum:
-        logger.warning(f"Значение {name}={value} должно быть не меньше {minimum}; игнорируется.")
+        logger.warning(f"Значение {name} должно быть не меньше {minimum}; игнорируется.")
         return None
     return value
 

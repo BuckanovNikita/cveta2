@@ -1,13 +1,12 @@
 """Russian CLI presentation for the CSV check, bundle preparation and bundle publication."""
 
 import argparse
-import sys
 from pathlib import Path
 
 from loguru import logger
 from pydantic import ValidationError
 
-from cveta2.composition.configuration import is_interactive_disabled
+from cveta2.composition.configuration import prompts_available
 from cveta2.domain.bundle.models import ClassChange, UploadCancelled
 from cveta2.domain.bundle.preparation import MissingDecisions, PreparedDataset, PrepareOptions
 from cveta2.domain.errors import Cveta2Error
@@ -94,6 +93,8 @@ def configure_verify(parser: argparse.ArgumentParser) -> None:
         action="store_true",
         help="Не запрашивать недостающие решения.",
     )
+    # What "not given" looks like for each preparation flag, as this parser defines it.
+    parser.set_defaults(preparation_defaults={name: parser.get_default(name) for name in _PREPARATION_FLAGS})
 
 
 def configure_upload_dataset(parser: argparse.ArgumentParser) -> None:
@@ -207,7 +208,7 @@ def _prepare(args: argparse.Namespace) -> None:
             result = prepare_dataset(args.input, output_dir=args.output_dir, options=options)
             break
         except MissingDecisions as error:
-            if args.non_interactive or is_interactive_disabled() or not sys.stdin.isatty():
+            if args.non_interactive or not prompts_available():
                 raise
             options = collect_decisions(options, error.decisions)
     _report_preparation(result)
@@ -217,7 +218,8 @@ def _validate_csv_arguments(args: argparse.Namespace) -> None:
     # A mistyped directory is not a directory either: name the missing path before judging the flags.
     if not Path(args.input).exists():
         raise Cveta2Error(f"Нет такого файла или каталога: {args.input}")
-    if any(getattr(args, name) for name in _PREPARATION_FLAGS):
+    # A flag counts once given, even with an empty value.
+    if any(getattr(args, name) != default for name, default in args.preparation_defaults.items()):
         raise Cveta2Error("Настройки подготовки относятся к каталогу полной выгрузки.")
     if args.clean and args.output_dir is None:
         raise Cveta2Error("Для --clean требуется --output-dir.")
@@ -258,7 +260,10 @@ def run_upload_dataset(args: argparse.Namespace) -> None:
     try:
         result = upload_dataset(args.prepared_dir, force_resplit=args.force_resplit)
         logger.info(f"Опубликован датасет {result.dataset_id}, версия {result.version or 'назначена сервером'}.")
-    except (KeyboardInterrupt, UploadCancelled) as error:
+    except KeyboardInterrupt:
+        logger.info("Публикация отменена.")
+        raise SystemExit(1) from None
+    except UploadCancelled as error:
         logger.info(f"Публикация отменена: {error}")
         raise SystemExit(1) from error
     except (Cveta2Error, ValidationError, OSError) as error:

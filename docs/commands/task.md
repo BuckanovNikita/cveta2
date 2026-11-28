@@ -1,6 +1,6 @@
 # cveta2 task
 
-Меняет одну задачу (task) в CVAT: помечает кадры (frame) удалёнными, удаляет аннотации одной метки (label), удаляет задачу или меняет stage и state всех её job. Нужна для правок задачи без интерфейса CVAT.
+Меняет одну задачу (task) в CVAT: помечает кадры ([frame](../../GLOSSARY.md)) удалёнными, удаляет аннотации одной метки (label), удаляет задачу или меняет stage и state всех её [job](../../GLOSSARY.md). Нужна для правок задачи без интерфейса CVAT.
 
 > **Внимание.** `task drop-label` и `task delete` нельзя отменить: удалённые аннотации и удалённую задачу cveta2 вернуть не может. `task mark-deleted` cveta2 тоже не умеет отменить.
 
@@ -18,7 +18,7 @@ cveta2 task mark-deleted -p "Retail shelves" -t 456 --frame 0 --image shelf_0025
 cveta2 task drop-label -p "Retail shelves" -t 456 --label orange --yes
 ```
 
-Отметить задачу завершённой (все job: stage `acceptance`, state `completed`):
+Отметить задачу завершённой ([completed task](../../GLOSSARY.md); все job: stage `acceptance`, state `completed`):
 
 ```bash
 cveta2 task status -p "Retail shelves" -t 456 --stage acceptance --state completed
@@ -30,7 +30,11 @@ cveta2 task status -p "Retail shelves" -t 456 --stage acceptance --state complet
 cveta2 task delete -p "Retail shelves" -t 456 --yes
 ```
 
-## Общее для всех подкоманд
+## Синтаксис и аргументы
+
+```text
+cveta2 task [-h] {mark-deleted,drop-label,delete,status} ...
+```
 
 Все четыре подкоманды принимают `--project` (`-p`) и обязательный `--task` (`-t`):
 
@@ -40,13 +44,15 @@ cveta2 task delete -p "Retail shelves" -t 456 --yes
 | `--task`, `-t` | обязателен | ID или имя задачи. Число ищется сначала как ID, затем как имя. Имя сравнивается без учёта регистра. Если имя носят несколько задач, нужен ID. |
 | `-h`, `--help` | | Показать справку. |
 
+## Как это работает
+
 Каждая подкоманда работает так:
 
 1. Подключается к CVAT, находит проект и задачу.
 2. Выполняет своё изменение.
 3. При выходе очищает запись задачи в кэше аннотаций ([annotation cache](../../GLOSSARY.md)): локальную и, если настроена, копию в S3. Если задача найдена, очистка выполняется всегда, даже если изменение упало или вы отказались от подтверждения. Следующая выгрузка прочитает задачу из CVAT заново. Где лежит кэш, описано на странице [Изображения и кэши](../images-and-cache.md).
 
-Без терминала подкоманды работают только с `--project`, а `drop-label` и `delete` ещё и с `--yes`. Если проект выбран в терминале или действие подтверждено вопросом, команда печатает равносильную команду со всеми флагами, чтобы в следующий раз запустить её без вопросов.
+## Результат
 
 ### Коды завершения
 
@@ -57,6 +63,34 @@ cveta2 task delete -p "Retail shelves" -t 456 --yes
 | 0 | Успех, в том числе когда менять было нечего. |
 | 1 | Проект или задача не найдены, метка не найдена, не хватает флагов, нужен вопрос, а терминала нет, вы ответили «нет», ошибка CVAT. |
 | 2 | Неверные аргументы командной строки, например недопустимое значение `--state` или нет `--task`. |
+
+## Интерактивный и неинтерактивный режим
+
+В терминале без `--project` команда просит выбрать проект. `drop-label` и `delete` без `--yes` спрашивают подтверждение. `--task` обязателен всегда: задачу команда не предлагает выбрать. Если логин и пароль CVAT не настроены, команда спрашивает и их (см. [Конфигурация](../configuration.md)).
+
+Вопрос возможен, только когда стандартный ввод — терминал и не задано `CVETA2_NO_INTERACTIVE=true`. Иначе ([неинтерактивный режим](../configuration.md#неинтерактивный-режим), CI, cron, ввод из pipe) укажите `--project`, а для `drop-label` и `delete` ещё и `--yes`. Без них команда не ждёт ответа: она завершается с кодом 1 и сообщением `Interactive prompt required but ...`.
+
+Если проект выбран в терминале или действие подтверждено вопросом, команда печатает равносильную команду со всеми флагами, чтобы в следующий раз запустить её без вопросов.
+
+## Частые ошибки
+
+```text
+Interactive prompt required but standard input is not a terminal. Pass --project / -p to specify the project ID or name.
+```
+
+Нет `--project`, а выбрать проект негде. Добавьте `--project`. При `CVETA2_NO_INTERACTIVE=true` начало сообщения — `Interactive prompt required but CVETA2_NO_INTERACTIVE=true.`
+
+```text
+Interactive prompt required but CVETA2_NO_INTERACTIVE=true. Задайте CVAT_USERNAME/CVAT_PASSWORD.
+```
+
+Логин и пароль CVAT не настроены, а спросить их нельзя. Задайте `CVAT_USERNAME` и `CVAT_PASSWORD` или запустите команду в терминале. Если не задан только пароль, сообщение кончается на `Задайте CVAT_PASSWORD.`
+
+```text
+Имя задачи 'shelves-batch-07' неоднозначно: 'shelves-batch-07' (id=456), 'Shelves-Batch-07' (id=457). Укажите числовой ID задачи.
+```
+
+Имя из `--task` носят несколько задач проекта (без учёта регистра). Передайте в `--task` ID нужной задачи из сообщения.
 
 ## mark-deleted
 
@@ -73,7 +107,7 @@ cveta2 task mark-deleted [-h] [--project PROJECT] --task TASK [--frame N [N ...]
 | `--project`, `-p` | выбор в терминале | Проект, см. выше. |
 | `--task`, `-t` | обязателен | Задача, см. выше. |
 | `--frame N [N ...]` | | Номера кадров в задаче, с 0. |
-| `--image NAME [NAME ...]` | | Имена изображений в задаче. |
+| `--image NAME [NAME ...]` | | Имена изображений в задаче. Можно без каталога: `shelf_0025.jpg` находит и `2026-01/shelf_0025.jpg`. |
 
 Нужен хотя бы один из `--frame` и `--image`. Их можно указать вместе.
 
@@ -85,11 +119,13 @@ cveta2 task mark-deleted [-h] [--project PROJECT] --task TASK [--frame N [N ...]
 4. Аннотации удалённых кадров в CVAT не удаляются.
 5. Запись задачи в кэше аннотаций очищается.
 
-После этого [`fetch-task`](fetch-task.md) пишет каждый удалённый кадр в `deleted.csv` строкой с `instance_shape` = `deleted`. Как выгрузка учитывает удаления, описано на странице [Формат датасета](../dataset-format.md).
+После этого [`fetch-task`](fetch-task.md) пишет каждый удалённый кадр в `deleted.csv` строкой с `instance_shape` = `deleted`. Фигуры ([shape](../../GLOSSARY.md)) этого кадра при этом остаются в `dataset.csv` выгрузки задач ([task fetch](../../GLOSSARY.md)). Как выгрузка учитывает удаления, описано на странице [Формат датасета](../dataset-format.md).
 
 Подтверждение не спрашивается. Отменить отметку cveta2 не умеет.
 
 ### Результат
+
+Например, `--frame 0 9 --image shelf_0025.jpg missing.jpg` в задаче из 3 кадров печатает:
 
 ```text
 Задача 456: изображения ['missing.jpg'] не найдены в задаче — пропускаем
@@ -121,7 +157,7 @@ Task not found: '999'. Available tasks: 'shelves-batch-07' (id=456), ...
 cveta2.task_mark_deleted(project, task, *, frames=None, images=None, connection=None) -> int
 ```
 
-Возвращает число кадров, которые стали удалёнными. Без `frames` и `images` поднимает `cveta2.Cveta2Error`. Не найденные проект и задача поднимают `cveta2.ProjectNotFoundError` и `cveta2.TaskNotFoundError`.
+Возвращает число кадров, которые стали удалёнными. Без `frames` и `images` поднимает `cveta2.Cveta2Error`. Проект, не найденный по имени, поднимает `cveta2.ProjectNotFoundError`, не найденная задача — `cveta2.TaskNotFoundError`.
 
 ```python
 import cveta2
@@ -132,7 +168,7 @@ print(marked)
 
 ## drop-label
 
-Удаляет из одной задачи все фигуры (shapes) с указанной меткой. Сама метка остаётся в проекте.
+Удаляет из одной задачи все фигуры с указанной меткой. Сама метка остаётся в проекте.
 
 > **Внимание.** Удаление аннотаций необратимо. cveta2 не может их восстановить. Чтобы сохранить копию, сначала выгрузите задачу через [`fetch-task`](fetch-task.md).
 
@@ -157,7 +193,7 @@ cveta2 task drop-label [-h] [--project PROJECT] --task TASK --label LABEL [--yes
 4. Команда удаляет найденные фигуры в CVAT.
 5. Запись задачи в кэше аннотаций очищается.
 
-Удаляются только фигуры (shapes). Теги и треки с этой меткой не удаляются.
+Удаляются только фигуры. Теги и треки с этой меткой не удаляются.
 
 ### Результат
 
@@ -181,10 +217,10 @@ cveta2 task drop-label [-h] [--project PROJECT] --task TASK --label LABEL [--yes
 Метки с таким именем в задаче нет. Проверьте написание и регистр.
 
 ```text
-Interactive prompt required but CVETA2_NO_INTERACTIVE=true. Запустите команду с флагом --yes.
+Interactive prompt required but standard input is not a terminal. Запустите команду с флагом --yes.
 ```
 
-Без терминала подтвердить нельзя. Добавьте `--yes`.
+Без терминала подтвердить нельзя. Добавьте `--yes`. При `CVETA2_NO_INTERACTIVE=true` начало сообщения — `Interactive prompt required but CVETA2_NO_INTERACTIVE=true.`
 
 ### Из Python
 
@@ -234,15 +270,15 @@ cveta2 task delete [-h] [--project PROJECT] --task TASK [--yes]
 Задача 'shelves-batch-07' (id=456) удалена.
 ```
 
-После этого выгрузка задачи завершится ошибкой `Task not found`.
+После этого [`fetch-task`](fetch-task.md) с `--project` и этой задачей в `--task` завершится ошибкой `Task not found`.
 
 ### Частые ошибки
 
 ```text
-Interactive prompt required but CVETA2_NO_INTERACTIVE=true. Запустите команду с флагом --yes.
+Interactive prompt required but standard input is not a terminal. Запустите команду с флагом --yes.
 ```
 
-Без терминала подтвердить нельзя. Добавьте `--yes`.
+Без терминала подтвердить нельзя. Добавьте `--yes`. При `CVETA2_NO_INTERACTIVE=true` начало сообщения — `Interactive prompt required but CVETA2_NO_INTERACTIVE=true.`
 
 ```text
 Task not found: '456'. Available tasks: ...
@@ -266,7 +302,7 @@ cveta2.task_delete("Retail shelves", 456)
 
 ## status
 
-Ставит одинаковые stage и (или) state всем job задачи. Статус задачи CVAT выводит из статусов её job. Так задачу можно сделать завершённой ([completed task](../../GLOSSARY.md)) или вернуть в работу.
+Ставит одинаковые stage и (или) state всем job задачи. Статус задачи CVAT выводит из статусов её job. Так задачу можно сделать завершённой или вернуть в работу.
 
 ### Синтаксис и аргументы
 
@@ -291,7 +327,7 @@ cveta2 task status [-h] [--project PROJECT] --task TASK [--stage {annotation,val
 
 Подтверждение не спрашивается. Изменение можно вернуть: запустите команду снова со старыми значениями. Старые значения команда не запоминает.
 
-Задача считается завершённой, только когда у каждого job stage `acceptance` и state `completed`. Только завершённые задачи попадают в `dataset.csv` (см. [Формат датасета](../dataset-format.md)).
+Задача считается завершённой, только когда у каждого job stage `acceptance` и state `completed`. В `dataset.csv` полной выгрузки ([full fetch](../../GLOSSARY.md)) попадают только завершённые задачи (см. [Формат датасета](../dataset-format.md)).
 
 ### Результат
 
@@ -300,7 +336,7 @@ cveta2 task status [-h] [--project PROJECT] --task TASK [--stage {annotation,val
 Задача 'shelves-batch-07' (id=456): обновлено jobs: 1 (stage=acceptance, state=completed)
 ```
 
-Вместо не указанного поля печатается `-`.
+Вместо не указанного поля печатается `-`. State печатается так, как его пишет CVAT: `--state in-progress` даёт `state=in progress`.
 
 ### Частые ошибки
 
@@ -331,13 +367,7 @@ jobs = cveta2.task_set_status("Retail shelves", 456, stage="acceptance", state="
 print(jobs)
 ```
 
-## Интерактивный и неинтерактивный режим
-
-В терминале без `--project` команда просит выбрать проект. `drop-label` и `delete` без `--yes` спрашивают подтверждение. `--task` обязателен всегда: задачу команда не предлагает выбрать.
-
-При `CVETA2_NO_INTERACTIVE=true` укажите `--project`, а для `drop-label` и `delete` ещё и `--yes`.
-
-## Из Python: общее
+## Из Python
 
 Все функции принимают `project` и `task` как ID или имя и не задают вопросов. Как и команды, они очищают запись задачи в кэше аннотаций. Параметр `connection` описан на странице [Python API](../python-api.md).
 

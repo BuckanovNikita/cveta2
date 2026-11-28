@@ -11,6 +11,9 @@ from cveta2.domain.errors import Cveta2Error
 
 type Profile = Literal["cveta2", "clearml-yolo"]
 
+# Issue codes that propose a repair instead of rejecting the row.
+REPAIR_CODES = frozenset({"bbox_clipped", "class_canonicalized"})
+
 
 class ValidationOptions(BaseModel):
     """Validation policy; unknown options are errors rather than silent typos."""
@@ -85,11 +88,14 @@ class ValidationResult:
         return not self.structural_errors and not self.broken_row_positions
 
     @property
+    def repairs(self) -> tuple[Issue, ...]:
+        """Issues that propose a repair: a clipped box or a canonical class name."""
+        return tuple(issue for issue in self.issues if issue.code in REPAIR_CODES)
+
+    @property
     def requires_cleanup(self) -> bool:
         """Whether rejected records or proposed repairs require explicit acceptance."""
-        return bool(self.broken_row_positions) or any(
-            issue.code in {"bbox_clipped", "class_canonicalized"} for issue in self.issues
-        )
+        return bool(self.broken_row_positions) or bool(self.repairs)
 
     @property
     def warnings(self) -> tuple[Issue, ...]:

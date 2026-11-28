@@ -168,6 +168,9 @@ def test_empty_image_path_rows_are_counted(tmp_path: Path, capture_logs: list[st
     assert "image_path" in warning
     assert re.search(r"\b2\b", warning)
     assert "cveta2 verify" in warning
+    assert "cveta2 fetch" in warning
+    assert "без --no-images" in warning
+    assert "s3-sync" not in warning
 
 
 def test_missing_image_path_column_is_not_a_failure(tmp_path: Path, capture_logs: list[str]) -> None:

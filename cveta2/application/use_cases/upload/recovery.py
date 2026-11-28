@@ -259,6 +259,11 @@ def _fresh_manifest(
     existing = deps.manifests.load(request.project_id, fingerprint, host=client.host)
     if existing is not None and (existing.task_id is not None or existing.creation_pending):
         manifest_path = deps.manifests.path(request.project_id, fingerprint, host=client.host)
+        if existing.task_id is None:
+            raise Cveta2Error(
+                "Результат создания задачи неизвестен; проверьте CVAT вручную. Новая задача не создаётся. "
+                f"Если задача не создана, удалите состояние загрузки {manifest_path} и повторите команду."
+            )
         raise Cveta2Error(
             f"Найдена незавершённая загрузка этого набора "
             f"(задача {existing.task_id}); повторное создание запрещено. "

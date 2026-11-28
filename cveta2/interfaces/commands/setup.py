@@ -178,7 +178,7 @@ def _add_option_flags(parser: "argparse.ArgumentParser") -> None:
         "--local-overrides", choices=("on", "off"), help="Разрешить локальные переопределения (с --global)."
     )
     options.add_argument("--sync-root", help="S3-корень изображений проекта (с --global).")
-    options.add_argument("--ignored-prefix", help="Игнорируемый префикс путей проекта (с --global).")
+    options.add_argument("--ignored-prefix", help="Отбрасываемый префикс путей проекта (с --global).")
     options.add_argument("--task-cache-s3", help="S3-кэш аннотаций проекта (с --global).")
     options.add_argument("--clearml-project", help="Проект ClearML для публикации.")
     options.add_argument("--dataset-name", help="Имя датасета ClearML.")

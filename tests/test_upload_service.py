@@ -1189,7 +1189,11 @@ class TestCreateRejection:
         with pytest.raises(Cveta2Error) as caught:
             upload_cvat_dataset(client, make_request(image_names=["a.jpg"], resume=resume))
 
-        assert str(manifest_file) in str(caught.value)
+        message = str(caught.value)
+        assert str(manifest_file) in message
+        assert "None" not in message
+        assert "Результат создания задачи неизвестен; проверьте CVAT вручную." in message
+        assert f"Если задача не создана, удалите состояние загрузки {manifest_file} и повторите команду." in message
         assert _writes_of(client).created_tasks == []
         assert list_manifests(PROJECT_ID, host=client.host)[0].creation_pending
 

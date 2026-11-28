@@ -13,7 +13,7 @@ cveta2 ignore -p "Retail shelves" --add 456 -d "разметка передел�
 Вернуть задачи в выгрузку (по ID или по имени):
 
 ```bash
-cveta2 ignore -p "Retail shelves" --remove 456 shelves-batch-07
+cveta2 ignore -p "Retail shelves" --remove 456 shelves-batch-08
 ```
 
 Показать игнорируемые задачи всех проектов (CVAT не нужен):
@@ -77,7 +77,7 @@ projects:
 
 ### `--list`
 
-Команда читает конфигурацию и печатает записи всех проектов. CVAT и `--project` не нужны.
+Команда читает конфигурацию и печатает записи всех проектов. Проект в выводе назван своим ключом в разделе `projects` общей конфигурации, а не именем в CVAT. CVAT и `--project` не нужны.
 
 ### Меню
 
@@ -97,7 +97,7 @@ projects:
 
 ## Результат
 
-Файлов, кроме общей конфигурации, команда не пишет. Примеры вывода:
+Команда записывает список в общую конфигурацию по правилам записи общего файла, вместе с файлом блокировки рядом с ним (см. [Конфигурация](../configuration.md)). Причину, введённую в меню, команда ещё запоминает в истории ответов (см. [Изображения и кэш](../images-and-cache.md)). Примеры вывода:
 
 ```text
 Задача 'shelves-batch-07' (id=456) добавлена в ignore-список проекта 'Retail shelves'
@@ -109,7 +109,7 @@ projects:
 Вывод `--list`:
 
 ```text
-Проект 'Retail shelves' (2 задач):
+Проект 'shelves' (2 задач):
   - 'shelves-batch-07' (id=456) — разметка переделывается
   - 'shelves-batch-08' (id=457) [silent]
 Всего игнорируемых задач: 2
@@ -129,14 +129,14 @@ projects:
 | Код | Когда |
 |---|---|
 | 0 | Успех. Повторное добавление и удаление задачи, которой нет в списке, тоже дают 0 (с предупреждением). |
-| 1 | Задача или проект не найдены, проекта нет в общей конфигурации, нет общей конфигурации, нужно меню, а терминала нет. |
+| 1 | Задача или проект не найдены, имя задачи неоднозначно, проекта нет в общей конфигурации, нет общей конфигурации, нужен вопрос (меню, выбор проекта, учётные данные), а терминала нет. |
 | 2 | Неверные аргументы, например `--add` вместе с `--remove`. |
 
 ## Интерактивный и неинтерактивный режим
 
 В терминале команда без `--project` просит выбрать проект, а без `--add`, `--remove` и `--list` открывает меню.
 
-При `CVETA2_NO_INTERACTIVE=true` укажите `--project` и одно из `--add`, `--remove`. `--list` работает без `--project`.
+Любой вопрос требует терминала. При `CVETA2_NO_INTERACTIVE=true` или когда стандартный ввод закрыт или не терминал, команда вместо вопроса завершается с кодом 1. В таком запуске укажите `--project` и одно из `--add`, `--remove`, а учётные данные CVAT задайте заранее (см. [Конфигурация](../configuration.md)). `--list` работает без `--project` и без CVAT.
 
 ## Частые ошибки
 
@@ -156,19 +156,41 @@ Task not found: '999'. Available tasks: 'shelves-batch-07' (id=456), ...
 Unknown shared projects: ['Retail shelves']
 ```
 
-Проекта нет в разделе `projects` общей конфигурации. Список не сохранён. Перед этой ошибкой команда всё равно печатает `... добавлена в ignore-список ...` — не верьте этой строке. Попросите того, кто ведёт общую конфигурацию, добавить описание проекта.
+Проекта нет в разделе `projects` общей конфигурации. Список не сохранён. Попросите того, кто ведёт общую конфигурацию, добавить описание проекта.
 
 ```text
 В личном файле schema_version: 1, но общая конфигурация не выбрана (ключ global_config); подключите её: cveta2 setup --global-config PATH или задайте CVETA2_GLOBAL_CONFIG
 ```
 
-В личной конфигурации не подключён общий файл. Подключите его через [`cveta2 setup --global-config`](setup.md).
+В личной конфигурации ([personal configuration](../../GLOSSARY.md)) стоит `schema_version: 1`, а общая конфигурация не подключена. Команда останавливается до подключения к CVAT, с `--list` тоже. Подключите общий файл через [`cveta2 setup --global-config`](setup.md).
+
+```text
+Project policy requires shared configuration; attach it with setup --global-config
+```
+
+Общая конфигурация не подключена, а в личной конфигурации нет `schema_version: 1`. Список не сохранён. Подключите общий файл через [`cveta2 setup --global-config`](setup.md).
+
+```text
+Configure a separate project key for CVAT ID <id> before saving its settings.
+```
+
+В общей конфигурации ключ с именем проекта описывает проект с другим `id`, а описания с ID этого проекта нет. Ничего не изменено. Попросите того, кто ведёт общую конфигурацию, добавить описание проекта с этим ID.
 
 ```text
 Interactive prompt required but CVETA2_NO_INTERACTIVE=true. Pass --project / -p to specify the project name.
 ```
 
-Меню нельзя открыть без терминала. Эта подсказка появляется, даже когда `--project` уже указан. Добавьте `--add` или `--remove`.
+```text
+Interactive prompt required but standard input is not a terminal. Pass --project / -p to specify the project name.
+```
+
+Не указан `--project`, а спросить проект нельзя. Первое сообщение появляется при `CVETA2_NO_INTERACTIVE=true`, второе — когда стандартный ввод не терминал. Укажите `--project`.
+
+```text
+Interactive prompt required but standard input is not a terminal. Pass --add or --remove with task ID(s) or name(s), or --list, to manage the ignore list non-interactively.
+```
+
+`--project` указан, но нет ни `--add`, ни `--remove`, ни `--list`, а меню нельзя открыть без терминала. С `CVETA2_NO_INTERACTIVE=true` сообщение начинается с `Interactive prompt required but CVETA2_NO_INTERACTIVE=true.` Добавьте `--add`, `--remove` или `--list`.
 
 ```text
 cveta2 ignore: error: argument --remove: not allowed with argument --add
@@ -184,7 +206,7 @@ cveta2.ignore(project, *, add=None, remove=None, description="", silent=False, c
 
 Функция делает то же, что `--add` и `--remove`, и возвращает записи проекта после изменения. Без `add` и `remove` она только возвращает текущие записи. У записи есть поля `id`, `name`, `description`, `silent`. Функция всегда подключается к CVAT, чтобы найти проект.
 
-Задача, которая не найдена, поднимает `cveta2.TaskNotFoundError`, проект — `cveta2.ProjectNotFoundError`. Оба — подклассы `cveta2.Cveta2Error`.
+Задача, которая не найдена, поднимает `cveta2.TaskNotFoundError`, проект, не найденный по имени, — `cveta2.ProjectNotFoundError`. Оба — подклассы `cveta2.Cveta2Error`.
 
 ```python
 import cveta2

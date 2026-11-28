@@ -511,6 +511,29 @@ def test_cli_labels_noninteractive_without_list_errors(
         CliApp().run(["labels", "--project", "1"])
 
 
+@pytest.mark.usefixtures("test_config")
+def test_cli_labels_delete_warning_names_every_annotation_kind(
+    monkeypatch: pytest.MonkeyPatch, capture_logs: list[str]
+) -> None:
+    """The usage count covers shapes, tags and tracks, so the warning must say so."""
+    monkeypatch.delenv("CVETA2_NO_INTERACTIVE", raising=False)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    mock_client = _cli_client(labels=list(_LABELS))
+    mock_client.label_usage.return_value = LabelUsage(counts={1: 3})
+    actions = iter(["delete", "exit"])
+    monkeypatch.setattr(
+        "cveta2.interfaces.commands.labels.interactive.select_one",
+        lambda *_a, **_kw: next(actions),
+    )
+
+    with patch_cli_client(mock_client), _patch_prompts(select_labels=[1], text="cat"):
+        CliApp().run(["labels", "--project", "1"])
+
+    mock_client.update_project_labels.assert_called_once_with(1, delete=[1])
+    warning = next(message for message in capture_logs if "НЕОБРАТИМО" in message)
+    assert "все аннотации (shapes, tags и tracks)" in warning
+
+
 # ---------------------------------------------------------------------------
 # Interactive add
 # ---------------------------------------------------------------------------
