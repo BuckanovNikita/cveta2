@@ -68,8 +68,8 @@
    missing = df.loc[df["split"].isna(), "image_name"].drop_duplicates()
    images = missing.sample(frac=1.0, random_state=42).tolist()
 
-   n_train = int(len(images) * 0.8)
-   n_val = int(len(images) * 0.1)
+   n_train = max(1, int(len(images) * 0.8))
+   n_val = max(1, int(len(images) * 0.1))
    split_of = {}
    for i, name in enumerate(images):
        if i < n_train:
@@ -88,7 +88,7 @@
    python assign_split.py output/dataset.csv output/dataset-split.csv
    ```
 
-   Скрипт печатает число изображений в каждом split. pandas ставится вместе с cveta2. Правила столбца — [split](dataset-format.md#split).
+   Скрипт печатает число изображений в каждом split. Если новых изображений хотя бы два, и `train`, и `val` получат хотя бы по одному. Для первой публикации нужны как минимум два изображения и хотя бы один bbox в `train`. pandas ставится вместе с cveta2. Правила столбца — [split](dataset-format.md#split).
 
 7. Конвертируйте в YOLO:
 
