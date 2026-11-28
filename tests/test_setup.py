@@ -17,10 +17,8 @@ import yaml
 
 from cveta2.adapters.config.project import (
     SharedConfigConflictError,
-    activate_migration,
     load_global_config,
     load_project_config,
-    migration_proposal,
     write_shared_project_fields,
 )
 from cveta2.adapters.config.settings import CacheConfig, CvatConfig, ImageCacheConfig
@@ -304,21 +302,23 @@ def two_projects(monkeypatch: pytest.MonkeyPatch) -> list[ProjectInfo]:
 
 
 def write_cache_config(config_path: Path, image_cache: dict[str, str]) -> None:
+    """Write a current personal file attached to ``project-config.yaml`` with alpha (1) and beta (2)."""
+    global_file = write_config_yaml(
+        config_path.with_name("project-config.yaml"),
+        schema_version=1,
+        cvat={"host": "http://localhost:8080", "organization": None},
+        projects={"alpha": {"id": 1}, "beta": {"id": 2}},
+    )
     write_config_yaml(
         config_path,
-        cvat={"host": "http://localhost:8080"},
+        schema_version=1,
+        global_config=str(global_file.resolve()),
         image_cache=image_cache,
     )
     write_config_yaml(
         config_path.parent / "projects.yaml",
-        organizations=[
-            {
-                "slug": "",
-                "projects": [{"id": 1, "name": "alpha"}, {"id": 2, "name": "beta"}],
-            }
-        ],
+        organizations=[{"slug": "", "projects": [{"id": 1, "name": "alpha"}, {"id": 2, "name": "beta"}]}],
     )
-    activate_migration(migration_proposal(config_path))
 
 
 def run_wizard(monkeypatch: pytest.MonkeyPatch, config_path: Path, answers: list[str], *extra: str) -> list[str]:
