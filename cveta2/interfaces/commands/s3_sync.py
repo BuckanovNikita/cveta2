@@ -65,10 +65,10 @@ def _sync_target(
 
 def run_s3_sync(args: "argparse.Namespace") -> None:
     """Run the ``s3-sync`` command."""
-    if args.root and not args.project:
+    project_filter = args.project.strip() if args.project else None
+    if args.root and not project_filter:
         raise Cveta2Error("Ошибка: --root требует явного указания проекта через --project.")
 
-    project_filter = args.project.strip() if args.project else None
     failures = _sync_one(project_filter, args.root) if project_filter else _sync_all(args.root)
     if failures:
         raise Cveta2Error("\n".join(failures))
