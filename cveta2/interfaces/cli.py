@@ -254,22 +254,27 @@ class CliApp:
                 handler(args)
         except (Cveta2Error, ValidationError, OSError) as error:
             if failure is not None:
-                logger.error(f"{failure.caption}: {error}")
+                reason = _invalid_fields(error) if isinstance(error, ValidationError) else str(error)
+                logger.error(f"{failure.caption}: {reason}")
                 raise SystemExit(failure.status) from error
             if isinstance(error, Cveta2Error):
                 sys.exit(str(error))
             if isinstance(error, OSError):
                 sys.exit(f"Ошибка ввода-вывода: {type(error).__name__}: {error}")
-            details = "; ".join(
-                f"{'.'.join(str(part) for part in item['loc'])}: {item['msg']}"
-                for item in error.errors(include_input=False, include_url=False)
-            )
-            sys.exit(f"Некорректная конфигурация: {details}. Проверьте YAML и переменные окружения.")
+            sys.exit(f"Некорректная конфигурация: {_invalid_fields(error)}. Проверьте YAML и переменные окружения.")
 
     def run(self, argv: list[str] | None = None) -> None:
         """Run the CLI with the given arguments."""
         args = self._parser.parse_args(argv)
         self._run_command(args)
+
+
+def _invalid_fields(error: ValidationError) -> str:
+    """Name each refused field and its rule, never the value that was supplied."""
+    return "; ".join(
+        f"{'.'.join(str(part) for part in item['loc'])}: {item['msg']}"
+        for item in error.errors(include_input=False, include_url=False)
+    )
 
 
 def main(argv: list[str] | None = None) -> None:

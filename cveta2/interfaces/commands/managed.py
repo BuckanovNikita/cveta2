@@ -99,12 +99,28 @@ def _stdout_for_json_only() -> TextIO:
     through handlers bound to descriptor 1 before dispatch. The redirection is
     never undone, so only the returned stream reaches the caller's stdout.
     """
+    if _redirection.stream is not None and sys.stdout is sys.stderr:
+        # An earlier call in this process already moved descriptor 1; duplicating it again would yield stderr.
+        return _redirection.stream
     sys.stdout.flush()
     encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
     real_stdout = os.fdopen(os.dup(1), "w", encoding=encoding)
     os.dup2(2, 1)
     sys.stdout = sys.stderr
+    if _redirection.stream is not None:
+        # The host put its own stdout back since the last call; that duplicate is of no use any more.
+        _redirection.stream.close()
+    _redirection.stream = real_stdout
     return real_stdout
+
+
+class _Redirection:
+    """The caller's stdout, kept once descriptor 1 points at stderr."""
+
+    stream: TextIO | None = None
+
+
+_redirection = _Redirection()
 
 
 def _dispatch(args: argparse.Namespace) -> tuple[object, int]:

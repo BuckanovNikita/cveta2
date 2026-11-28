@@ -14,6 +14,7 @@ from botocore.exceptions import (
     ProfileNotFound,
     UnauthorizedSSOTokenError,
 )
+from pydantic import BaseModel
 
 from cveta2.adapters.s3.managed_sources import S3CsvSources
 from cveta2.domain.managed.models import ManagedError
@@ -81,6 +82,33 @@ def test_operational_errors_exit_two(
     assert captured.out == ""
     assert "SDK progress" in captured.err
     assert any(str(error) in line for line in capture_logs)
+
+
+def test_a_validation_failure_names_the_field_without_its_value(
+    monkeypatch: pytest.MonkeyPatch, capture_logs: list[str]
+) -> None:
+    class _Settings(BaseModel):
+        retries: int
+
+    def fail(*_args: object, **_kwargs: object) -> object:
+        return _Settings.model_validate({"retries": "s3cr3t-token"})
+
+    monkeypatch.setattr(managed_datasets, "list_datasets", fail)
+    with pytest.raises(SystemExit) as exited:
+        main(["dataset", "list"])
+    assert exited.value.code == 2
+    assert any("retries" in line for line in capture_logs)
+    assert not any("s3cr3t-token" in line for line in capture_logs)
+
+
+def test_json_reaches_stdout_on_every_call_in_one_process(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(managed_datasets, "list_datasets", lambda *_args, **_kwargs: [{"name": "combined"}])
+    main(["dataset", "list", "--json"])
+    main(["dataset", "list", "--json"])
+    documents = capfd.readouterr().out
+    assert documents.count('"combined"') == 2
 
 
 def test_unready_preparation_still_exits_one(
