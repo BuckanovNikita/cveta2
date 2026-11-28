@@ -566,7 +566,7 @@ class TestResolveImagesDir:
                 f"{_MODULE}.ImageCacheConfig.load",
                 return_value=ImageCacheConfig(),
             ),
-            patch(f"{_MODULE}.is_interactive_disabled", return_value=True),
+            patch(f"{_MODULE}.prompts_available", return_value=False),
             pytest.raises(Cveta2Error),
         ):
             _resolve_images_dir(args, "project-x")
@@ -580,8 +580,7 @@ class TestResolveImagesDir:
                 f"{_MODULE}.ImageCacheConfig.load",
                 return_value=ImageCacheConfig(),
             ),
-            patch(f"{_MODULE}.is_interactive_disabled", return_value=False),
-            patch(f"{_MODULE}.stdin_is_terminal", return_value=True),
+            patch(f"{_MODULE}.prompts_available", return_value=True),
             patch(f"{_MODULE}.interactive.path", return_value=None),
         ):
             result = _resolve_images_dir(args, "project-x")
@@ -599,8 +598,7 @@ class TestResolveImagesDir:
                 f"{_MODULE}.ImageCacheConfig.load",
                 return_value=ic_cfg,
             ),
-            patch(f"{_MODULE}.is_interactive_disabled", return_value=False),
-            patch(f"{_MODULE}.stdin_is_terminal", return_value=True),
+            patch(f"{_MODULE}.prompts_available", return_value=True),
             patch(
                 f"{_MODULE}.interactive.path",
                 return_value=Path(entered_path).resolve(),

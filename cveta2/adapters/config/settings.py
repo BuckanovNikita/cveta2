@@ -50,11 +50,22 @@ def is_interactive_disabled() -> bool:
 def stdin_is_terminal() -> bool:
     """Return True when standard input is an open terminal.
 
-    A pipe that never delivers a byte would leave a prompt waiting, and Python
-    sets ``sys.stdin`` to ``None`` when the descriptor is closed.
+    A pipe that never delivers a byte would leave a prompt waiting. Python sets
+    ``sys.stdin`` to ``None`` when the descriptor is closed, and a stream the
+    host closed raises instead of answering.
     """
     stream = sys.stdin
-    return stream is not None and stream.isatty()
+    if stream is None:
+        return False
+    try:
+        return stream.isatty()
+    except ValueError:
+        return False
+
+
+def prompts_available() -> bool:
+    """Return True when a prompt may be shown: not switched off, and a terminal to ask at."""
+    return not is_interactive_disabled() and stdin_is_terminal()
 
 
 def is_cache_disabled() -> bool:

@@ -6,7 +6,7 @@ from pathlib import Path
 from loguru import logger
 from pydantic import ValidationError
 
-from cveta2.composition.configuration import is_interactive_disabled, stdin_is_terminal
+from cveta2.composition.configuration import prompts_available
 from cveta2.domain.bundle.models import ClassChange, UploadCancelled
 from cveta2.domain.bundle.preparation import MissingDecisions, PreparedDataset, PrepareOptions
 from cveta2.domain.errors import Cveta2Error
@@ -93,6 +93,8 @@ def configure_verify(parser: argparse.ArgumentParser) -> None:
         action="store_true",
         help="Не запрашивать недостающие решения.",
     )
+    # What "not given" looks like for each preparation flag, as this parser defines it.
+    parser.set_defaults(preparation_defaults={name: parser.get_default(name) for name in _PREPARATION_FLAGS})
 
 
 def configure_upload_dataset(parser: argparse.ArgumentParser) -> None:
@@ -118,18 +120,18 @@ def _summary(result: ValidationResult) -> None:
         logger.info(f"{issue.code}{row}: {issue.message}")
 
 
-# Destinations and parser defaults of the flags that only a full fetch directory takes.
-_PREPARATION_FLAGS: dict[str, object] = {
-    "clearml_project": None,
-    "dataset_name": None,
-    "output_uri": None,
-    "api_url": None,
-    "local_root": [],
-    "s3_root": [],
-    "empty_class": [],
-    "include_class": [],
-    "no_clean": False,
-}
+# Destinations of the flags that only a full fetch directory takes.
+_PREPARATION_FLAGS = (
+    "clearml_project",
+    "dataset_name",
+    "output_uri",
+    "api_url",
+    "local_root",
+    "s3_root",
+    "empty_class",
+    "include_class",
+    "no_clean",
+)
 
 
 def _prepare_options(args: argparse.Namespace) -> PrepareOptions:
@@ -206,7 +208,7 @@ def _prepare(args: argparse.Namespace) -> None:
             result = prepare_dataset(args.input, output_dir=args.output_dir, options=options)
             break
         except MissingDecisions as error:
-            if args.non_interactive or is_interactive_disabled() or not stdin_is_terminal():
+            if args.non_interactive or not prompts_available():
                 raise
             options = collect_decisions(options, error.decisions)
     _report_preparation(result)
@@ -217,7 +219,7 @@ def _validate_csv_arguments(args: argparse.Namespace) -> None:
     if not Path(args.input).exists():
         raise Cveta2Error(f"Нет такого файла или каталога: {args.input}")
     # A flag counts once given, even with an empty value.
-    if any(getattr(args, name) != default for name, default in _PREPARATION_FLAGS.items()):
+    if any(getattr(args, name) != default for name, default in args.preparation_defaults.items()):
         raise Cveta2Error("Настройки подготовки относятся к каталогу полной выгрузки.")
     if args.clean and args.output_dir is None:
         raise Cveta2Error("Для --clean требуется --output-dir.")

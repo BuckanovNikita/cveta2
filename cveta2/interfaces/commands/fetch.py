@@ -17,9 +17,8 @@ from cveta2.application.use_cases.resolve import (
 )
 from cveta2.composition.configuration import (
     ImageCacheConfig,
-    is_interactive_disabled,
+    prompts_available,
     resolve_images_cache_dir,
-    stdin_is_terminal,
 )
 from cveta2.composition.workflows import (
     fetch_project,
@@ -259,7 +258,7 @@ def _resolve_output_dir(output_dir: Path) -> Path:
     """Resolve output directory, prompting on overwrite if interactive."""
     if not output_dir.exists():
         return output_dir
-    if is_interactive_disabled() or not stdin_is_terminal():
+    if not prompts_available():
         logger.info(f"Папка {output_dir} уже существует — перезапись (неинтерактивный режим).")
         return output_dir
     answer = interactive.select_one(
@@ -320,7 +319,7 @@ def _resolve_images_dir(
     if configured is not None:
         return configured
 
-    if is_interactive_disabled() or not stdin_is_terminal():
+    if not prompts_available():
         raise Cveta2Error(
             f"Ошибка: путь кэширования изображений для проекта "
             f"{project_name!r} не настроен.\n"

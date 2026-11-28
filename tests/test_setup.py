@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import os
 import resource
 import signal
@@ -159,6 +160,20 @@ def test_unattended_migration_exits_while_input_pipe_is_still_open(tmp_path: Pat
     assert "Подтвердить" not in result.stderr
     assert config.read_bytes() == original
     assert not (tmp_path / "team.yaml").exists()
+
+
+def test_setup_with_a_closed_stdin_stream_exits_with_the_hint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A host that closed ``sys.stdin`` gets the same refusal, not a ValueError from the closed stream."""
+    config = write_config_yaml(tmp_path / "config.yaml", cvat={"username": "before"})
+    closed = io.StringIO()
+    closed.close()
+    monkeypatch.setattr(sys, "stdin", closed)
+    monkeypatch.delenv("CVETA2_NO_INTERACTIVE", raising=False)
+
+    with pytest.raises(SystemExit) as exited:
+        main(["setup", "--config", str(config)])
+
+    assert "cveta2 setup --help" in str(exited.value.code)
 
 
 def test_setup_with_closed_standard_input_exits_with_the_hint(tmp_path: Path) -> None:
