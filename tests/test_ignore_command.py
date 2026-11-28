@@ -8,13 +8,17 @@ layer does not emit.
 
 from __future__ import annotations
 
+import sys
+from contextlib import contextmanager
 from typing import TYPE_CHECKING
 from unittest.mock import patch
 
 import pytest
 
+from cveta2.adapters.config.project import SharedConfigConflictError
 from cveta2.adapters.config.settings import IgnoreConfig
-from cveta2.domain.errors import TaskNotFoundError
+from cveta2.domain.errors import InteractiveModeRequiredError, TaskNotFoundError
+from cveta2.domain.managed.models import MigrationRequired
 from cveta2.interfaces.commands.ignore import run_ignore
 from tests.fixtures.fake_cvat_api import FakeCvatApi
 from tests.helpers import (
@@ -24,14 +28,29 @@ from tests.helpers import (
     parse_cli_args,
     patch_cli_client,
     write_split_config_yaml,
+    write_test_config,
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
     from cveta2.adapters.config.settings import CvatConfig
     from cveta2.composition.client import CvatClient
     from tests.fixtures.fake_cvat_project import LoadedFixtures
+
+
+_ASK_SELECT = "cveta2.interfaces.commands.interactive._questionary.ask_select"
+_ASK_CHECKBOX = "cveta2.interfaces.commands.interactive._questionary.ask_checkbox"
+_ASK_TEXT = "cveta2.interfaces.commands.interactive._questionary.ask_text"
+_ASK_CONFIRM = "cveta2.interfaces.commands.interactive._questionary.ask_confirm"
+
+
+@pytest.fixture
+def terminal_user(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Simulate a person at a terminal: prompts are allowed and stdin is a tty."""
+    monkeypatch.delenv("CVETA2_NO_INTERACTIVE", raising=False)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
 
 
 @pytest.fixture
@@ -43,6 +62,31 @@ def fake(coco8_fixtures: LoadedFixtures) -> LoadedFixtures:
 def shared_ignore_config(test_config: Path, fake: LoadedFixtures) -> None:
     """Policy-command tests attach an explicit shared project definition."""
     write_split_config_yaml(test_config, project_ids={fake.project.name: fake.project.id})
+
+
+@contextmanager
+def _another_writer_saving(personal: Path) -> Iterator[None]:
+    """Hold the shared configuration's lock, as a concurrent cveta2 save does.
+
+    The command's own save then fails with :class:`SharedConfigConflictError`.
+    """
+    import fcntl  # POSIX only; the tests using it are skipped on Windows
+
+    shared = personal.with_name(f"{personal.stem}-projects.yaml")
+    with shared.with_name(f".{shared.name}.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+
+
+_posix_lock = pytest.mark.skipif(sys.platform == "win32", reason="holds the lock with fcntl")
+
+
+def _store(fake: LoadedFixtures) -> None:
+    """Put the fake project's first task on its ignore list."""
+    task = fake.tasks[0]
+    cfg = IgnoreConfig.load()
+    cfg.add_task(fake.project.name, task.id, task.name)
+    cfg.save()
 
 
 def _run(fake: LoadedFixtures, *argv: str) -> None:
@@ -102,6 +146,28 @@ class TestAdd:
 
         assert IgnoreConfig.load().get_ignored_entries(fake.project.name) == []
 
+    def test_a_saved_addition_is_reported(self, fake: LoadedFixtures, capture_info_logs: list[str]) -> None:
+        """Guard: deferring the success line until after the save must not drop it."""
+        _run(fake, "--add", str(fake.tasks[0].id))
+
+        assert sum("добавлена в ignore-список" in line for line in capture_info_logs) == 1
+
+    def test_a_failed_save_reports_no_addition(
+        self, fake: LoadedFixtures, test_config: Path, capture_info_logs: list[str]
+    ) -> None:
+        """A personal config without shared configuration cannot hold ignore lists.
+
+        The save fails after the task is resolved; the user must not first be
+        told that the task was added.
+        """
+        write_test_config(test_config)
+
+        with pytest.raises(MigrationRequired):
+            _run(fake, "--add", str(fake.tasks[0].id))
+
+        assert not any("добавлена" in line for line in capture_info_logs)
+        assert IgnoreConfig.load().get_ignored_entries(fake.project.name) == []
+
 
 class TestRemove:
     def test_remove_drops_only_the_named_entry(self, fake: LoadedFixtures) -> None:
@@ -129,6 +195,154 @@ class TestRemove:
         """``'²'.isdigit()`` is true but ``int('²')`` raises ``ValueError``."""
         with pytest.raises(TaskNotFoundError):
             _run(fake, "--remove", "²")
+
+    def test_naming_one_task_by_id_and_by_name_removes_it_once(
+        self,
+        fake: LoadedFixtures,
+        capture_info_logs: list[str],
+    ) -> None:
+        task = fake.tasks[0]
+        _store(fake)
+
+        _run(fake, "--remove", str(task.id), task.name)
+
+        assert not any("не найдена" in line for line in capture_info_logs)
+        assert sum("удалена из ignore-списка" in line for line in capture_info_logs) == 1
+        assert IgnoreConfig.load().get_ignored_tasks(fake.project.name) == []
+
+    @_posix_lock
+    def test_a_failed_save_reports_no_removal(
+        self, fake: LoadedFixtures, test_config: Path, capture_info_logs: list[str]
+    ) -> None:
+        _store(fake)
+
+        with _another_writer_saving(test_config), pytest.raises(SharedConfigConflictError):
+            _run(fake, "--remove", str(fake.tasks[0].id))
+
+        assert not any("удалена" in line for line in capture_info_logs)
+        assert IgnoreConfig.load().get_ignored_tasks(fake.project.name) == [fake.tasks[0].id]
+
+
+@pytest.mark.usefixtures("terminal_user")
+class TestInteractive:
+    def test_the_menu_hint_names_the_non_interactive_flags(
+        self, fake: LoadedFixtures, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The project is already given with -p; the hint must not ask for it."""
+        monkeypatch.setenv("CVETA2_NO_INTERACTIVE", "true")
+
+        with pytest.raises(InteractiveModeRequiredError) as excinfo:
+            _run(fake)
+
+        assert "--add" in str(excinfo.value)
+        assert "--project / -p" not in str(excinfo.value)
+
+    def test_the_task_picker_hint_names_add(self, fake: LoadedFixtures) -> None:
+        with (
+            patch(_ASK_SELECT, return_value="add"),
+            patch(_ASK_CHECKBOX, side_effect=EOFError),
+            pytest.raises(InteractiveModeRequiredError) as excinfo,
+        ):
+            _run(fake)
+
+        assert "--add" in str(excinfo.value)
+        assert "--task" not in str(excinfo.value)
+
+    def test_the_description_prompt_hint_names_add(self, fake: LoadedFixtures) -> None:
+        with (
+            patch(_ASK_SELECT, return_value="add"),
+            patch(_ASK_CHECKBOX, return_value=[fake.tasks[0].id]),
+            patch(_ASK_TEXT, side_effect=EOFError),
+            pytest.raises(InteractiveModeRequiredError) as excinfo,
+        ):
+            _run(fake)
+
+        assert "--add" in str(excinfo.value)
+        assert "--task" not in str(excinfo.value)
+
+    def test_the_silent_prompt_hint_names_add(self, fake: LoadedFixtures) -> None:
+        with (
+            patch(_ASK_SELECT, return_value="add"),
+            patch(_ASK_CHECKBOX, return_value=[fake.tasks[0].id]),
+            patch(_ASK_TEXT, return_value=""),
+            patch(_ASK_CONFIRM, side_effect=EOFError),
+            pytest.raises(InteractiveModeRequiredError) as excinfo,
+        ):
+            _run(fake)
+
+        assert "--add" in str(excinfo.value)
+        assert "--task" not in str(excinfo.value)
+
+    def test_the_remove_prompt_hint_names_remove(self, fake: LoadedFixtures) -> None:
+        _store(fake)
+
+        with (
+            patch(_ASK_SELECT, return_value="remove"),
+            patch(_ASK_CHECKBOX, side_effect=EOFError),
+            pytest.raises(InteractiveModeRequiredError) as excinfo,
+        ):
+            _run(fake)
+
+        assert "--remove" in str(excinfo.value)
+        assert "--task" not in str(excinfo.value)
+
+    def test_a_saved_interactive_addition_is_reported(self, fake: LoadedFixtures, capture_info_logs: list[str]) -> None:
+        """Guard: deferring the success line until after the save must not drop it."""
+        with (
+            patch(_ASK_SELECT, side_effect=["add", "exit"]),
+            patch(_ASK_CHECKBOX, return_value=[fake.tasks[0].id]),
+            patch(_ASK_TEXT, return_value=""),
+            patch(_ASK_CONFIRM, return_value=False),
+        ):
+            _run(fake)
+
+        assert sum("добавлена" in line for line in capture_info_logs) == 1
+        assert IgnoreConfig.load().get_ignored_tasks(fake.project.name) == [fake.tasks[0].id]
+
+    def test_a_failed_save_reports_no_interactive_addition(
+        self, fake: LoadedFixtures, test_config: Path, capture_info_logs: list[str]
+    ) -> None:
+        write_test_config(test_config)
+
+        with (
+            patch(_ASK_SELECT, side_effect=["add", "exit"]),
+            patch(_ASK_CHECKBOX, return_value=[fake.tasks[0].id]),
+            patch(_ASK_TEXT, return_value=""),
+            patch(_ASK_CONFIRM, return_value=False),
+            pytest.raises(MigrationRequired),
+        ):
+            _run(fake)
+
+        assert not any("добавлена" in line for line in capture_info_logs)
+
+    @_posix_lock
+    def test_a_failed_save_reports_no_interactive_removal(
+        self, fake: LoadedFixtures, test_config: Path, capture_info_logs: list[str]
+    ) -> None:
+        _store(fake)
+
+        with (
+            patch(_ASK_SELECT, side_effect=["remove", "exit"]),
+            patch(_ASK_CHECKBOX, return_value=[fake.tasks[0].id]),
+            _another_writer_saving(test_config),
+            pytest.raises(SharedConfigConflictError),
+        ):
+            _run(fake)
+
+        assert not any("удалена" in line for line in capture_info_logs)
+
+    def test_a_saved_interactive_removal_is_reported(self, fake: LoadedFixtures, capture_info_logs: list[str]) -> None:
+        """Guard: deferring the success line until after the save must not drop it."""
+        _store(fake)
+
+        with (
+            patch(_ASK_SELECT, side_effect=["remove", "exit"]),
+            patch(_ASK_CHECKBOX, return_value=[fake.tasks[0].id]),
+        ):
+            _run(fake)
+
+        assert sum("удалена" in line for line in capture_info_logs) == 1
+        assert IgnoreConfig.load().get_ignored_tasks(fake.project.name) == []
 
 
 class TestList:

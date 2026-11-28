@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 _ACTION_ADD = "add"
 _ACTION_REMOVE = "remove"
 _ACTION_EXIT = "exit"
+_ADD_HINT = "Pass task ID(s) or name(s) with --add (and --description / --silent) to add non-interactively."
 
 
 def configure_ignore(parser: "argparse.ArgumentParser") -> None:
@@ -111,12 +112,10 @@ def run_ignore(args: "argparse.Namespace") -> None:
             description = (args.description or "").strip()
             silent = args.silent
             resolved = _resolve_selectors(client, project_id, args.add)
+            added_tasks: list[TaskInfo] = []
             for task in resolved:
-                added = ignore_cfg.add_task(key, task.id, task.name, description, silent=silent)
-                if added:
-                    logger.info(
-                        f"Задача {task.name!r} (id={task.id}) добавлена в ignore-список проекта {project_name!r}"
-                    )
+                if ignore_cfg.add_task(key, task.id, task.name, description, silent=silent):
+                    added_tasks.append(task)
                 else:
                     logger.warning(
                         f"Задача {task.name!r} (id={task.id}) уже в ignore-списке "
@@ -124,31 +123,46 @@ def run_ignore(args: "argparse.Namespace") -> None:
                         f"(используйте --remove, затем --add)"
                     )
             ignore_cfg.save()
+            for task in added_tasks:
+                logger.info(f"Задача {task.name!r} (id={task.id}) добавлена в ignore-список проекта {project_name!r}")
             return
 
         if args.remove:
-            stored = {entry.id: entry for entry in ignore_cfg.get_ignored_entries(key)}
-            stored_ids = {int(selector) for selector in args.remove if selector.isdecimal()} & stored.keys()
-            removal_entries: list[IgnoredTask | TaskInfo] = [stored[task_id] for task_id in sorted(stored_ids)]
-            remaining = [
-                selector for selector in args.remove if not selector.isdecimal() or int(selector) not in stored_ids
-            ]
-            if remaining:
-                removal_entries.extend(_resolve_selectors(client, project_id, remaining))
-            for entry in removal_entries:
-                removed = ignore_cfg.remove_task(key, entry.id)
-                if removed:
-                    logger.info(
-                        f"Задача {entry.name!r} (id={entry.id}) удалена из ignore-списка проекта {project_name!r}"
-                    )
+            removed_entries: list[IgnoredTask | TaskInfo] = []
+            for entry in _removal_entries(client, project_id, ignore_cfg, key, args.remove):
+                if ignore_cfg.remove_task(key, entry.id):
+                    removed_entries.append(entry)
                 else:
                     logger.warning(
                         f"Задача {entry.name!r} (id={entry.id}) не найдена в ignore-списке проекта {project_name!r}"
                     )
             ignore_cfg.save()
+            for entry in removed_entries:
+                logger.info(f"Задача {entry.name!r} (id={entry.id}) удалена из ignore-списка проекта {project_name!r}")
             return
 
         _interactive_loop(client, project_id, project_name, ignore_cfg, key)
+
+
+def _removal_entries(
+    client: CvatClient,
+    project_id: int,
+    ignore_cfg: IgnoreConfig,
+    key: str,
+    selectors: list[str],
+) -> "list[IgnoredTask | TaskInfo]":
+    """Match ``--remove`` selectors, each task once.
+
+    A stored ID needs no CVAT lookup, so a deleted task can still be removed;
+    the other selectors are resolved against the project's tasks.
+    """
+    stored = {entry.id: entry for entry in ignore_cfg.get_ignored_entries(key)}
+    stored_ids = {int(selector) for selector in selectors if selector.isdecimal()} & stored.keys()
+    entries: list[IgnoredTask | TaskInfo] = [stored[task_id] for task_id in sorted(stored_ids)]
+    remaining = [selector for selector in selectors if not selector.isdecimal() or int(selector) not in stored_ids]
+    if remaining:
+        entries.extend(task for task in _resolve_selectors(client, project_id, remaining) if task.id not in stored_ids)
+    return entries
 
 
 def _resolve_project(
@@ -204,8 +218,11 @@ def _interactive_loop(
     ignore_cfg: IgnoreConfig,
     key: str,
 ) -> None:
-    """Run the interactive TUI loop for managing the ignore list."""
-    changed = False
+    """Run the interactive TUI loop for managing the ignore list.
+
+    Success lines of every change are logged only after the final save.
+    """
+    done: list[str] = []
 
     while True:
         _print_ignored_list(ignore_cfg, key)
@@ -231,7 +248,10 @@ def _interactive_loop(
         action = interactive.select_one(
             "Что сделать?",
             choices,
-            hint="Pass --project / -p to specify the project name.",
+            hint=(
+                "Pass --add or --remove with task ID(s) or name(s), or --list, "
+                "to manage the ignore list non-interactively."
+            ),
             on_cancel="none",
         )
 
@@ -239,17 +259,15 @@ def _interactive_loop(
             break
 
         if action == _ACTION_ADD:
-            added = _interactive_add(client, project_id, project_name, ignore_cfg)
-            if added:
-                changed = True
+            done.extend(_interactive_add(client, project_id, project_name, ignore_cfg))
 
         elif action == _ACTION_REMOVE:
-            removed = _interactive_remove(ignore_cfg, key)
-            if removed:
-                changed = True
+            done.extend(_interactive_remove(ignore_cfg, key))
 
-    if changed:
+    if done:
         ignore_cfg.save()
+        for line in done:
+            logger.info(line)
 
 
 def _interactive_add(
@@ -257,12 +275,13 @@ def _interactive_add(
     project_id: int,
     project_name: str,
     ignore_cfg: IgnoreConfig,
-) -> bool:
+) -> list[str]:
     """Show TUI checkbox of project tasks to add to the ignore list.
 
-    Unlike ``select_tasks``, a cancel or empty selection here returns
-    False instead of terminating the program, so the interactive loop can
-    continue.
+    Returns one success line per added task, for the caller to log after
+    the save. Unlike ``select_tasks``, a cancel or empty selection here
+    returns an empty list instead of terminating the program, so the
+    interactive loop can continue.
     """
     key = ignore_cfg.project_key(project_name, project_id)
     ignored_ids = set(ignore_cfg.get_ignored_tasks(key))
@@ -271,16 +290,20 @@ def _interactive_add(
         tasks = [t for t in tasks if t.id not in ignored_ids]
     if not tasks:
         logger.info("Нет доступных задач для добавления.")
-        return False
+        return []
 
-    selected = interactive.pick_tasks(tasks, message="Выберите задачи для добавления в ignore-список:")
+    selected = interactive.pick_tasks(
+        tasks,
+        message="Выберите задачи для добавления в ignore-список:",
+        hint=_ADD_HINT,
+    )
     if not selected:
-        return False
+        return []
 
     description = (
         interactive.text(
             "Описание / причина (Enter — пропустить):",
-            hint="Pass task ID(s) with --task to add non-interactively.",
+            hint=_ADD_HINT,
             on_cancel="none",
             history_key="ignore-reason",
         )
@@ -288,12 +311,11 @@ def _interactive_add(
     )
     silent = interactive.confirm(
         "Не показывать предупреждение при fetch (silent)?",
-        hint="Pass task ID(s) with --task to add non-interactively.",
+        hint=_ADD_HINT,
     )
 
     for task in selected:
         ignore_cfg.add_task(key, task.id, task.name, description, silent=silent)
-        logger.info(f"Задача {task.name!r} (id={task.id}) добавлена")
     echo_cli_command(
         "ignore",
         {
@@ -303,18 +325,22 @@ def _interactive_add(
             "--silent": silent,
         },
     )
-    return True
+    return [f"Задача {task.name!r} (id={task.id}) добавлена" for task in selected]
 
 
 def _interactive_remove(
     ignore_cfg: IgnoreConfig,
     project_name: str,
-) -> bool:
-    """Show a checkbox list of ignored tasks to remove. Returns True if any removed."""
+) -> list[str]:
+    """Show a checkbox list of ignored tasks to remove.
+
+    Returns one success line per removed task, for the caller to log after
+    the save.
+    """
     entries = ignore_cfg.get_ignored_entries(project_name)
     if not entries:
         logger.info("Ignore-список пуст — нечего удалять.")
-        return False
+        return []
 
     choices = [
         interactive.Choice(
@@ -326,17 +352,18 @@ def _interactive_remove(
     answer = interactive.select_many(
         "Выберите задачи для удаления из ignore-списка:",
         choices,
-        hint="Pass task ID(s) with --task to remove non-interactively.",
+        hint="Pass task ID(s) or name(s) with --remove to remove non-interactively.",
         on_cancel="none",
         allow_empty=True,
     )
 
     if not answer:
-        return False
+        return []
 
+    removed: list[str] = []
     for value in answer:
         task_id = cast("int", value)
         ignore_cfg.remove_task(project_name, task_id)
-        logger.info(f"Задача id={task_id} удалена")
+        removed.append(f"Задача id={task_id} удалена")
 
-    return True
+    return removed

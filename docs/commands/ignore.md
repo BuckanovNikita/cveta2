@@ -156,7 +156,7 @@ Task not found: '999'. Available tasks: 'shelves-batch-07' (id=456), ...
 Unknown shared projects: ['Retail shelves']
 ```
 
-Проекта нет в разделе `projects` общей конфигурации. Список не сохранён. Перед этой ошибкой команда всё равно печатает `... добавлена в ignore-список ...` — не верьте этой строке. Попросите того, кто ведёт общую конфигурацию, добавить описание проекта.
+Проекта нет в разделе `projects` общей конфигурации. Список не сохранён. Попросите того, кто ведёт общую конфигурацию, добавить описание проекта.
 
 ```text
 В личном файле schema_version: 1, но общая конфигурация не выбрана (ключ global_config); подключите её: cveta2 setup --global-config PATH или задайте CVETA2_GLOBAL_CONFIG
@@ -168,7 +168,7 @@ Unknown shared projects: ['Retail shelves']
 Project policy requires shared configuration; attach it with setup --global-config
 ```
 
-Общая конфигурация не подключена, а в личной конфигурации нет `schema_version: 1`. Список не сохранён. Перед этой ошибкой команда всё равно печатает `... добавлена в ignore-список ...`. Подключите общий файл через [`cveta2 setup --global-config`](setup.md).
+Общая конфигурация не подключена, а в личной конфигурации нет `schema_version: 1`. Список не сохранён. Подключите общий файл через [`cveta2 setup --global-config`](setup.md).
 
 ```text
 Configure a separate project key for CVAT ID <id> before saving its settings.
@@ -184,7 +184,13 @@ Interactive prompt required but CVETA2_NO_INTERACTIVE=true. Pass --project / -p 
 Interactive prompt required but standard input is not a terminal. Pass --project / -p to specify the project name.
 ```
 
-Меню нельзя открыть без терминала. Первое сообщение появляется при `CVETA2_NO_INTERACTIVE=true`, второе — когда стандартный ввод не терминал. Эта подсказка появляется, даже когда `--project` уже указан. Добавьте `--add` или `--remove`.
+Не указан `--project`, а спросить проект нельзя. Первое сообщение появляется при `CVETA2_NO_INTERACTIVE=true`, второе — когда стандартный ввод не терминал. Укажите `--project`.
+
+```text
+Interactive prompt required but standard input is not a terminal. Pass --add or --remove with task ID(s) or name(s), or --list, to manage the ignore list non-interactively.
+```
+
+`--project` указан, но нет ни `--add`, ни `--remove`, ни `--list`, а меню нельзя открыть без терминала. С `CVETA2_NO_INTERACTIVE=true` сообщение начинается с `Interactive prompt required but CVETA2_NO_INTERACTIVE=true.` Добавьте `--add`, `--remove` или `--list`.
 
 ```text
 cveta2 ignore: error: argument --remove: not allowed with argument --add
