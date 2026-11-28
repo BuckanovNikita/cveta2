@@ -394,6 +394,7 @@ output/fetch/
 | Сообщение | Причина и решение |
 |---|---|
 | `Candidate directory already exists: <каталог>` | Каталог `--output-dir` уже есть. Укажите новый. |
+| `Class API request failed; check its URL, connectivity and timeout` или `Class API returned HTTP <код>; check the public endpoint` | Реестр классов по адресу `api_url` не ответил или ответил ошибкой. Проверьте `api_url` в описании датасета и доступ к этому адресу. Те же сообщения печатают `prepare` и `publish`. |
 | `Cannot read required S3 CSV source: s3://...` | Объект `s3-csv` не читается: нет файла, нет доступа или не настроены учётные данные S3. |
 | `S3 annotation CSV lacks required columns: [...]` | В CSV источника `s3-csv` нет обязательных столбцов. |
 | `Source CSV contains reserved provenance columns: [...]` | В CSV источника `s3-csv` уже есть столбцы происхождения (`source_id` и другие из таблицы выше). Уберите их из файла. |

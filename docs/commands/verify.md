@@ -530,6 +530,7 @@ ClearML не настроен на этом компьютере или недо
 Это блокирующее условие. Исключите класс или выгрузите данные, где он есть, и подготовьте заново.
 
 ```text
+Ошибка проверки: Class API request failed; check its URL, connectivity and timeout
 Ошибка проверки: Class API returned HTTP 404; check the public endpoint
 Ошибка проверки: Class API must return a JSON list of valid class definitions
 Ошибка проверки: Class API must return a JSON list of valid class definitions: record 2: name: Field required
