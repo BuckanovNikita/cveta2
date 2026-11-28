@@ -47,6 +47,7 @@ from cveta2.domain.managed.models import (
     ProjectDefinition,
 )
 from cveta2.domain.models import ProjectInfo
+from cveta2.interfaces.cli import main
 from cveta2.interfaces.commands import setup
 from cveta2.interfaces.commands.interactive import primitives, wizard
 from tests.helpers import parse_cli_args, write_config_yaml, write_split_config_yaml
@@ -269,6 +270,7 @@ def test_migration_cancel_and_stale_preview(tmp_path: Path, monkeypatch: pytest.
     """Cancel is no-op; approval cannot activate a proposal of changed bytes."""
     cfg = legacy(tmp_path / "personal.yaml")
     original = cfg.read_bytes()
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(primitives, "confirm", lambda *_args, **_kwargs: False)
     setup.run_setup(parse_cli_args("setup", "--config", str(cfg), "--migrate-config"))
     assert cfg.read_bytes() == original
@@ -997,6 +999,7 @@ def test_damaged_migration_journal_is_a_recoverable_typed_error(
         journal.write_text(json.dumps({"shared_path": str(tmp_path / "project-config.yaml")}), encoding="utf-8")
     else:
         _journal_with_stages(cfg, drop="staged_shared")
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(primitives, "confirm", lambda *_args, **_kwargs: True)
 
     with pytest.raises(ManagedError) as caught:
@@ -1470,3 +1473,83 @@ def test_migration_preview_of_a_versioned_file_shows_the_raw_global_file(tmp_pat
     proposal = migration_proposal(cfg)
 
     assert proposal.shared == load_global_config(cfg).model_dump()
+
+
+def _duplicate_destination(path: Path) -> Path:
+    """Write a file whose project publication and dataset share one ClearML pair."""
+    pair = {"project": "CV/main", "dataset": "annotations"}
+    return write(
+        path,
+        {
+            "schema_version": 1,
+            "cvat": {"host": "https://cvat.example", "organization": "team"},
+            "projects": {"main": {"id": 7, "publication": {"clearml": pair, "api_url": "https://classes.example/api"}}},
+            "datasets": {
+                "combined": {
+                    "sources": [{"name": "main", "type": "cvat", "project": "main"}],
+                    "clearml": pair,
+                    "api_url": "https://classes.example/api",
+                }
+            },
+        },
+    )
+
+
+def test_dataset_command_names_the_whole_file_rule_that_failed(tmp_path: Path, capture_logs: list[str]) -> None:
+    team = _duplicate_destination(tmp_path / "team.yaml")
+
+    with pytest.raises(SystemExit) as exited:
+        main(["dataset", "list", "--global-config", str(team)])
+
+    assert exited.value.code == 2
+    message = next(line for line in capture_logs if "Invalid shared project configuration" in line)
+    assert "ClearML destination pairs must be unique" in message
+    assert "fields:" not in message
+
+
+def test_dataset_command_still_lists_the_invalid_fields(tmp_path: Path, capture_logs: list[str]) -> None:
+    team = shared(tmp_path / "team.yaml")
+    document = yaml.safe_load(team.read_text(encoding="utf-8"))
+    document["projects"]["main"]["id"] = "seven"
+    write(team, document)
+
+    with pytest.raises(SystemExit) as exited:
+        main(["dataset", "list", "--global-config", str(team)])
+
+    assert exited.value.code == 2
+    message = next(line for line in capture_logs if "Invalid shared project configuration" in line)
+    assert message.endswith("; fields: projects.main.id")
+    assert "seven" not in message
+
+
+def test_attaching_a_shared_file_names_the_whole_file_rule_that_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    team = _duplicate_destination(tmp_path / "team.yaml")
+    cfg = write(tmp_path / "personal.yaml", {"network": {"s3_workers": 2}})
+    before = cfg.read_bytes()
+    monkeypatch.setenv("CVETA2_NO_INTERACTIVE", "true")
+
+    with pytest.raises(SystemExit) as exited:
+        main(["setup", "--config", str(cfg), "--global-config", str(team)])
+
+    # A string exit status is printed to stderr and exits with code 1.
+    message = exited.value.code
+    assert isinstance(message, str)
+    assert message.startswith(f"Invalid shared project configuration {team.resolve()}: ")
+    assert "ClearML destination pairs must be unique" in message
+    assert cfg.read_bytes() == before
+
+
+def test_attaching_a_shared_file_lists_the_invalid_fields(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    team = shared(tmp_path / "team.yaml")
+    document = yaml.safe_load(team.read_text(encoding="utf-8"))
+    document["projects"]["main"]["id"] = "seven"
+    write(team, document)
+    cfg = write(tmp_path / "personal.yaml", {"network": {"s3_workers": 2}})
+    monkeypatch.setenv("CVETA2_NO_INTERACTIVE", "true")
+
+    with pytest.raises(SystemExit) as exited:
+        main(["setup", "--config", str(cfg), "--global-config", str(team)])
+
+    assert exited.value.code == f"Invalid shared project configuration {team.resolve()}; fields: projects.main.id"

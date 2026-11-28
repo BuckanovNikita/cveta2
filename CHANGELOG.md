@@ -2,6 +2,154 @@
 
 <!-- version list -->
 
+## v0.18.0 (2026-11-28)
+
+### Bug Fixes
+
+- **cli**: Correct five messages that described something else (SIP-366)
+  ([`c9c0736`](https://github.com/BuckanovNikita/cveta2/commit/c9c0736341b1ef729c7a5e73187f5818f832914b))
+
+- **cli**: End an operating-system error with a message, not a traceback (SIP-366)
+  ([`03cae2f`](https://github.com/BuckanovNikita/cveta2/commit/03cae2f478295b29eaad06d6b16111f2b4789e33))
+
+- **cli**: Keep JSON parseable and unattended diagnostics safe
+  ([`98854d5`](https://github.com/BuckanovNikita/cveta2/commit/98854d5ef6f0e0f78dad63658fa8d74f319990f3))
+
+- **cli**: Refuse every prompt when standard input is not a terminal (SIP-370)
+  ([`bdb9d98`](https://github.com/BuckanovNikita/cveta2/commit/bdb9d984be1b2cf6c413d2743a819ce004ce2e7e))
+
+- **cli**: Refuse prompts on a closed stdin stream and share one predicate (SIP-370)
+  ([`4ee6531`](https://github.com/BuckanovNikita/cveta2/commit/4ee65313f3f6e137d65aa2dd6a518c12d6ee4e31))
+
+- **cli**: Refuse the project picker before any CVAT call (SIP-366)
+  ([`c47d0f6`](https://github.com/BuckanovNikita/cveta2/commit/c47d0f68ce76776f9a9a57ec7afea5f0632ad9d7))
+
+- **config**: Give the reason when a whole-file rule of the global file fails (SIP-366)
+  ([`79eb402`](https://github.com/BuckanovNikita/cveta2/commit/79eb4026a4696d52fca4f0226c686efa771b4f05))
+
+- **config**: Keep environment values out of the worker and retry warnings (SIP-342)
+  ([`947c55e`](https://github.com/BuckanovNikita/cveta2/commit/947c55eabbf46ad7d1b906127e662015bbd0640a))
+
+- **cvat**: Keep request IDs readable when CVAT sends a cookie flag (SIP-366)
+  ([`c04dd0f`](https://github.com/BuckanovNikita/cveta2/commit/c04dd0f048cbe94a1bb674457e7d0ffddfce3671))
+
+- **dataset**: Hide refused values and keep JSON on stdout across calls (SIP-371)
+  ([`a408b9e`](https://github.com/BuckanovNikita/cveta2/commit/a408b9e8c81545ddb95bb272cfe80573b9eb0fee))
+
+- **dataset**: Keep stdout for the JSON document until the process ends (SIP-371)
+  ([`4ce1c0e`](https://github.com/BuckanovNikita/cveta2/commit/4ce1c0e2eb97a973db28421938e08e76290b0e29))
+
+- **fetch**: Treat a missing terminal like CVETA2_NO_INTERACTIVE (SIP-370)
+  ([`8859181`](https://github.com/BuckanovNikita/cveta2/commit/885918131f4ea42fb6c5f585bd06030dbcbef518))
+
+- **ignore**: Name the real flags in hints and report a change only once saved (SIP-366)
+  ([`ec1cf47`](https://github.com/BuckanovNikita/cveta2/commit/ec1cf476b1a6eb383b0647537df6cd168998cd31))
+
+- **merge**: Leave reopened images out of the old-side counts (SIP-366)
+  ([`92741cf`](https://github.com/BuckanovNikita/cveta2/commit/92741cf692aca7a7f91db6088243fe5b024957e2))
+
+- **s3-sync**: Refuse --root when --project holds only spaces (SIP-366)
+  ([`327d06c`](https://github.com/BuckanovNikita/cveta2/commit/327d06cf56dccefb4977b9b99917b36fc785f69e))
+
+- **verify**: Complete three messages of verify and upload-dataset (SIP-366)
+  ([`cc80e49`](https://github.com/BuckanovNikita/cveta2/commit/cc80e49cf4badd7c6b63b3f152757280d4ec6f5c))
+
+### Continuous Integration
+
+- **release**: Push release commits with a deploy key
+  ([`813816e`](https://github.com/BuckanovNikita/cveta2/commit/813816e7fd67e8f233a4ccd60f50b3c9320eff49))
+
+### Documentation
+
+- Add the managed dataset full-flow page (SIP-366)
+  ([`d100ade`](https://github.com/BuckanovNikita/cveta2/commit/d100ade30b43196ccbe80bae89db4c8eeb337058))
+
+- Align the scenarios, the index and the README with the audited pages (SIP-366)
+  ([`d9c6c48`](https://github.com/BuckanovNikita/cveta2/commit/d9c6c4886a4b06207348a906057cb863406dfcdc))
+
+- Correct statements that differ from the code (SIP-366)
+  ([`9cfd147`](https://github.com/BuckanovNikita/cveta2/commit/9cfd147fb250d89f674c389013b668d34e995d6d))
+
+- Correct the configuration, dataset format and cache pages (SIP-366)
+  ([`2df4a65`](https://github.com/BuckanovNikita/cveta2/commit/2df4a65a87e2151bff1163589850f03fbfcab298))
+
+- Correct the scenarios, the index and the README (SIP-366)
+  ([`46b9ed3`](https://github.com/BuckanovNikita/cveta2/commit/46b9ed32d9bfe4908f62d1118b7a0de4778ca4e9))
+
+- Correct two sentences found in the final review (SIP-366)
+  ([`44efd2b`](https://github.com/BuckanovNikita/cveta2/commit/44efd2bc8450e47f98e983aa39f46d4320e8f525))
+
+- Correct two statements on the managed dataset flow page (SIP-366)
+  ([`62ad5d9`](https://github.com/BuckanovNikita/cveta2/commit/62ad5d98598732e52ae418aa53a53952f9fa1f02))
+
+- Drop a blocker row the base branch already has (SIP-366)
+  ([`402d61b`](https://github.com/BuckanovNikita/cveta2/commit/402d61b4f59cfe9ddc1c5889da061691c332b981))
+
+- Expand product and engineering architecture guidance
+  ([`1d513e3`](https://github.com/BuckanovNikita/cveta2/commit/1d513e3a1bff5293b2828ca266f8f729d65bca10))
+
+- Prove the configuration, dataset format and cache pages line by line (SIP-366)
+  ([`5e6a2b6`](https://github.com/BuckanovNikita/cveta2/commit/5e6a2b60b45f270850cf87930276a08ccf8d108e))
+
+- Prove the managed dataset flow page line by line (SIP-366)
+  ([`c2ac116`](https://github.com/BuckanovNikita/cveta2/commit/c2ac116102d7bdd711aea8ee9ccc3b7040eea22a))
+
+- Replace engineering index with ADR links
+  ([`9a2ad34`](https://github.com/BuckanovNikita/cveta2/commit/9a2ad3448b9c9e99542063b78857ad6a43a37aa5))
+
+- Say which cache entries upload deletes (SIP-366)
+  ([`fe3356c`](https://github.com/BuckanovNikita/cveta2/commit/fe3356c84dd2ac6ea149b2dc5929022ab2cd00c8))
+
+- **adr**: Correct sentences in ADRs 0006, 0008 and 0012 (SIP-366)
+  ([`8a9f7a9`](https://github.com/BuckanovNikita/cveta2/commit/8a9f7a9b5c805fcf34f37e52842a7dc5f0d75b08))
+
+- **adr**: Correct sentences the current code contradicts (SIP-366)
+  ([`43cabe5`](https://github.com/BuckanovNikita/cveta2/commit/43cabe59497c5a6b9dfee8479e9dcc65edad059b))
+
+- **api**: Clarify S3 failure handling for sync, fetch and upload
+  ([`cb49585`](https://github.com/BuckanovNikita/cveta2/commit/cb49585ffceff24ce604783995ab4d21facdedc5))
+
+- **api**: Correct the Python API page (SIP-366)
+  ([`0b507c7`](https://github.com/BuckanovNikita/cveta2/commit/0b507c71fb85444ca9d03126db7cd0ecadd23446))
+
+- **api**: Prove the Python API page line by line (SIP-366)
+  ([`26f58e4`](https://github.com/BuckanovNikita/cveta2/commit/26f58e44424887a38bc4c1478b93bba6dfd6576a))
+
+- **commands**: Add three errors the pages did not list (SIP-366)
+  ([`019817e`](https://github.com/BuckanovNikita/cveta2/commit/019817e546a00999f853848aaab6aeaf8d1a63d2))
+
+- **commands**: Correct the command pages against the code (SIP-366)
+  ([`0cdb27f`](https://github.com/BuckanovNikita/cveta2/commit/0cdb27f19fd36ee2eebbb9e5d222fe97781c117d))
+
+- **commands**: List the class API failure of dataset fetch and verify (SIP-366)
+  ([`d8952b0`](https://github.com/BuckanovNikita/cveta2/commit/d8952b0c2793f39747b33e7742a89f6105ac9e15))
+
+- **commands**: Prove the command pages and bring three to the template (SIP-366)
+  ([`a2fc680`](https://github.com/BuckanovNikita/cveta2/commit/a2fc680c979ded3a4ddb46faf15cc45a291f8bce))
+
+- **dataset**: Trace managed publication and verify public contracts
+  ([`a0f3045`](https://github.com/BuckanovNikita/cveta2/commit/a0f3045f7b278159874283143ce2c07cd45e0596))
+
+- **evidence**: Record the verification pass and its live session (SIP-366)
+  ([`8a0121a`](https://github.com/BuckanovNikita/cveta2/commit/8a0121a86ad6640a7602d56d22c1686fbcccff84))
+
+- **glossary**: Drop a source link and settle the split wording (SIP-366)
+  ([`02afd45`](https://github.com/BuckanovNikita/cveta2/commit/02afd45b2efc1e41026df4cacb863fa1bdcd3263))
+
+- **glossary**: Tighten definitions and add the terms the pages use (SIP-366)
+  ([`0414315`](https://github.com/BuckanovNikita/cveta2/commit/041431508e19648c2525f5bb81d76fb4c7186554))
+
+### Features
+
+- **packaging**: Ship typed wheels and expose the installed CLI version
+  ([`21f2f49`](https://github.com/BuckanovNikita/cveta2/commit/21f2f495d6d9c29ddb219105c9696f7359a23bf7))
+
+### Refactoring
+
+- **cli**: Let the command registry assign the failure exit status (SIP-371)
+  ([`962dec7`](https://github.com/BuckanovNikita/cveta2/commit/962dec710ab85526f74d7b9368d0c02f909d9159))
+
+
 ## v0.17.0 (2026-11-28)
 
 ### Bug Fixes

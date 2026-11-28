@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -189,6 +190,7 @@ def test_invalid_combinations_are_refused(
 
 def test_migrate_config_runs_before_any_selection_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("CVETA2_NO_INTERACTIVE")
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     write_projects_cache(tmp_path / "config.yaml", [{"id": 7, "name": "Main project"}])
     cfg = write(
         tmp_path / "config.yaml",
@@ -325,6 +327,7 @@ def test_password_flag_refuses_without_terminal(tmp_path: Path) -> None:
 
 def test_password_flag_prompts_hidden(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("CVETA2_NO_INTERACTIVE")
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     cfg, _ = attached(tmp_path)
     prompts: list[str] = []
 

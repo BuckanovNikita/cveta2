@@ -41,9 +41,9 @@ def configure_doctor(parser: "argparse.ArgumentParser") -> None:
         "--cache",
         action="store_true",
         help=(
-            "Fix cache permissions: grant the group rwx on every cache path "
-            "owned by the current user, and list the users who must run this "
-            "themselves for the rest."
+            "Fix cache permissions: grant the group rw on files and rwx on "
+            "directories for every cache path owned by the current user, and "
+            "list the users who must run this themselves for the rest."
         ),
     )
 

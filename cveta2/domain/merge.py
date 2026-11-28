@@ -132,10 +132,10 @@ def _merge_datasets(
 
     logger.info(
         f"Результат слияния: "
-        f"только в old={len(old_images - new_images - deleted)}, "
+        f"только в old={len(old_images - new_images - dropped_old)}, "
         f"только в new={len(new_images - old_images - deleted)}, "
         f"конфликт→new={len(keep_from_new - deleted)}, "
-        f"конфликт→old={len(keep_from_old - deleted)}, "
+        f"конфликт→old={len(keep_from_old - dropped_old)}, "
         f"удалено={len((old_images | new_images) & deleted)}, "
         f"снова в работе={len(old_images & (dropped_old - deleted))}, "
         f"итого строк={len(merged)}"

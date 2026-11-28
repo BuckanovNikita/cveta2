@@ -352,3 +352,35 @@ def test_run_whats_new_empty_task_id_column_exits(tmp_path: Path) -> None:
         pytest.raises(Cveta2Error, match="пуст"),
     ):
         run_whats_new(args)
+
+
+@pytest.mark.parametrize(
+    ("cvat_tasks", "expected_ids"),
+    [
+        pytest.param([40, 57, 58], [40, 58], id="unknown-tasks-on-both-sides-of-the-cutoff"),
+        pytest.param([57], [], id="nothing-new"),
+    ],
+)
+def test_run_whats_new_states_the_real_selection_rule(
+    tmp_path: Path, capture_info_logs: list[str], cvat_tasks: list[int], expected_ids: list[int]
+) -> None:
+    """The list holds completed tasks absent from the dataset, not tasks after the cutoff."""
+    csv_path = write_dataset_csv(tmp_path / "dataset.csv", [_row(57)])
+
+    def make_client(cfg: CvatConfig, **_kw: object) -> CvatClient:
+        return CvatClient(cfg, api=FakeCvatApi.from_tasks([make_task(task_id) for task_id in cvat_tasks]))
+
+    args = parse_cli_args("whats-new", "-p", "1", "-d", str(csv_path))
+    with patch_cli_client(factory=make_client, config=CFG):
+        run_whats_new(args)
+
+    assert f"Задача отсечки (из {csv_path}): task_id=57" in capture_info_logs
+    assert not any("после task_id" in message for message in capture_info_logs)
+    listed = [message for message in capture_info_logs if message.startswith("id=")]
+    assert [message.split()[0] for message in listed] == [f"id={task_id}" for task_id in expected_ids]
+    summary = next(message for message in capture_info_logs if "нет среди завершённых в" in message)
+    assert str(csv_path) in summary
+    if expected_ids:
+        assert f"{len(expected_ids)} завершённых задач(а)" in summary
+    else:
+        assert "не найдено" in summary

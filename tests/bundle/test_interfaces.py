@@ -25,7 +25,7 @@ from cveta2.domain.bundle.models import (
 )
 from cveta2.domain.bundle.preparation import Decision, MissingDecisions, PreparedDataset, PrepareOptions
 from cveta2.domain.verification.models import ValidationResult
-from cveta2.interfaces.cli import CliApp
+from cveta2.interfaces.cli import CliApp, main
 from cveta2.interfaces.commands import verification
 from cveta2.interfaces.commands.interactive.bundle import collect_decisions
 
@@ -94,6 +94,23 @@ def test_environment_disables_bundle_prompts_on_a_terminal(monkeypatch: pytest.M
     prompt.assert_not_called()
 
 
+def test_closed_standard_input_reports_missing_decisions_without_prompting(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv("CVETA2_NO_INTERACTIVE", raising=False)
+    monkeypatch.setattr(sys, "stdin", None)
+    missing = MissingDecisions((Decision("dataset_name", "Choose a dataset name"),))
+    monkeypatch.setattr(verification, "prepare_dataset", Mock(side_effect=missing))
+    prompt = Mock(side_effect=AssertionError("Interactive prompt was reached"))
+    monkeypatch.setattr(verification, "collect_decisions", prompt)
+    source = tmp_path / "source"
+    source.mkdir()
+    with pytest.raises(SystemExit) as caught:
+        CliApp().run(["verify", str(source), "--clearml-project", "datasets"])
+    assert caught.value.code == 2
+    prompt.assert_not_called()
+
+
 @pytest.mark.parametrize(("flags", "expected"), [([], False), (["--force-resplit"], True)])
 def test_upload_dataset_force_resplit_reaches_the_api(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, flags: list[str], *, expected: bool
@@ -102,6 +119,16 @@ def test_upload_dataset_force_resplit_reaches_the_api(
     monkeypatch.setattr(verification, "upload_dataset", upload)
     CliApp().run(["upload-dataset", str(tmp_path), *flags])
     upload.assert_called_once_with(tmp_path, force_resplit=expected)
+
+
+def test_upload_dataset_interrupt_logs_a_complete_sentence(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capture_info_logs: list[str]
+) -> None:
+    monkeypatch.setattr(verification, "upload_dataset", Mock(side_effect=KeyboardInterrupt))
+    with pytest.raises(SystemExit) as caught:
+        main(["upload-dataset", str(tmp_path)])
+    assert caught.value.code == 1
+    assert capture_info_logs[-1] == "Публикация отменена."
 
 
 def test_public_prepare_dataset_defaults() -> None:
@@ -236,6 +263,10 @@ def test_verify_same_class_in_empty_and_include_is_error(
         ["--dataset-name", "D"],
         ["--output-uri", "s3://b/.clearml"],
         ["--api-url", "https://a/api"],
+        ["--clearml-project", ""],
+        ["--dataset-name", ""],
+        ["--output-uri", ""],
+        ["--api-url", ""],
         ["--local-root", "/images"],
         ["--s3-root", "s3://b/images"],
         ["--empty-class", "1"],

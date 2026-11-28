@@ -703,6 +703,37 @@ _JOB_WITH_NULL_UPDATED_DATE = {
 }
 
 
+def test_a_cookie_flag_does_not_blank_the_request_id() -> None:
+    """CVAT sends ``sessionfresh=1``; as a "secret" it removed every 1 from the ID the user is told to look up."""
+    request_id = "1dafa591-eed1-4fce-88e8-1ae19b1fd2a8"
+
+    def route(_method: str, _path: str) -> Reply:
+        status, response_headers, body = _json_reply(500, {"detail": "Worker 11 failed."})
+        response_headers["X-Request-Id"] = request_id
+        return status, response_headers, body
+
+    with (
+        _server(route) as (host, _calls),
+        Client(host, check_server_version=False) as client,
+    ):
+        SdkCvatApiAdapter(client)
+
+        @cvat_read
+        def fetch() -> None:
+            client.api_client.rest_client.GET(
+                host + "/api/tasks/7",
+                headers={"Cookie": "sessionid=session-private-value; sessionfresh=1"},
+            )
+
+        with pytest.raises(CvatApiError) as caught:
+            fetch()
+        diagnostic = caught.value.diagnostics
+        assert diagnostic is not None
+        assert ("X-Request-Id", request_id) in diagnostic.request_ids
+        assert "Worker 11 failed." in diagnostic.response_summary
+        assert "session-private-value" not in str(caught.value)
+
+
 def test_undeserializable_payload_becomes_cvat_api_error() -> None:
     """A payload the SDK cannot parse must not cross the port as an SDK error."""
     page = {"count": 1, "next": None, "previous": None, "results": [_JOB_WITH_NULL_UPDATED_DATE]}

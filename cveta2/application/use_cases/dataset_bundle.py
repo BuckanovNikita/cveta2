@@ -214,9 +214,13 @@ def _blockers(
         blockers.append(task_error)
     result = validation.result
     if result.requires_cleanup and not options.clean:
+        counts = []
+        if rejected := len(result.broken):
+            counts.append(f"отклонено {rejected} строк")
+        if repairs := len(result.repairs):
+            counts.append(f"исправлений {repairs}")
         blockers.append(
-            f"Нужна очистка: отклонено {len(result.broken)} строк; "
-            "запустите verify без --no-clean или исправьте исходные данные."
+            f"Нужна очистка: {', '.join(counts)}; запустите verify без --no-clean или исправьте исходные данные."
         )
     if names := missing_active_classes(result.clean, metadata):
         blockers.append(

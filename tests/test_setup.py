@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import os
 import resource
 import signal
@@ -26,6 +27,7 @@ from cveta2.adapters.config.settings import CacheConfig, CvatConfig, ImageCacheC
 from cveta2.domain.errors import Cveta2Error, InteractiveModeRequiredError, ProjectNotFoundError
 from cveta2.domain.managed.overrides import LocalOverridesDisabledError
 from cveta2.domain.models import ProjectInfo
+from cveta2.interfaces.cli import main
 from cveta2.interfaces.commands import setup as setup_cmd
 from cveta2.interfaces.commands.interactive import _questionary, primitives, wizard
 from cveta2.interfaces.commands.setup import run_setup
@@ -44,6 +46,9 @@ def _args(config_path: Path, *extra: str) -> argparse.Namespace:
 
 # Yes/No tokens the wizard treats as an affirmative confirm answer.
 _CONFIRM_YES = {"y", "yes", "да"}
+
+# The ignored-prefix prompt names its --unset key whatever the Russian label says.
+_IGNORED_PREFIX_PROMPT = "--unset ignored-prefix"
 
 
 @pytest.fixture(autouse=True)
@@ -110,6 +115,81 @@ def test_unattended_setup_exits_while_input_pipe_is_still_open(tmp_path: Path) -
     assert result.stdout == ""
     assert "cveta2 setup --help" in result.stderr
     assert "Хост CVAT" not in result.stderr
+    assert config.read_bytes() == original
+
+
+def _legacy_config(tmp_path: Path) -> Path:
+    """Write a personal config that `--migrate-config` can split without open questions."""
+    write_config_yaml(
+        tmp_path / "projects.yaml",
+        organizations=[{"slug": "team", "name": "Team", "projects": [{"id": 7, "name": "Main project"}]}],
+    )
+    return write_config_yaml(
+        tmp_path / "config.yaml",
+        cvat={"host": "https://cvat.example", "organization": "team", "username": "alice", "password": "private"},
+        sync_roots={"Main project": "s3://bucket/images"},
+    )
+
+
+def test_unattended_migration_exits_while_input_pipe_is_still_open(tmp_path: Path) -> None:
+    config = _legacy_config(tmp_path)
+    original = config.read_bytes()
+    read_fd, write_fd = os.pipe()
+    with os.fdopen(read_fd) as reader, os.fdopen(write_fd, "w"):
+        result = subprocess.run(  # noqa: S603 - exercise the local module with a test-owned config.
+            [
+                sys.executable,
+                "-m",
+                "cveta2",
+                "setup",
+                "--config",
+                str(config),
+                "--migrate-config",
+                "--global-config",
+                str(tmp_path / "team.yaml"),
+            ],
+            stdin=reader,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert "cveta2 setup --help" in result.stderr
+    assert "Подтвердить" not in result.stderr
+    assert config.read_bytes() == original
+    assert not (tmp_path / "team.yaml").exists()
+
+
+def test_setup_with_a_closed_stdin_stream_exits_with_the_hint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A host that closed ``sys.stdin`` gets the same refusal, not a ValueError from the closed stream."""
+    config = write_config_yaml(tmp_path / "config.yaml", cvat={"username": "before"})
+    closed = io.StringIO()
+    closed.close()
+    monkeypatch.setattr(sys, "stdin", closed)
+    monkeypatch.delenv("CVETA2_NO_INTERACTIVE", raising=False)
+
+    with pytest.raises(SystemExit) as exited:
+        main(["setup", "--config", str(config)])
+
+    assert "cveta2 setup --help" in str(exited.value.code)
+
+
+def test_setup_with_closed_standard_input_exits_with_the_hint(tmp_path: Path) -> None:
+    config = write_config_yaml(tmp_path / "config.yaml", cvat={"username": "before"})
+    original = config.read_bytes()
+    result = subprocess.run(  # noqa: S603 - exercise the local module with a test-owned config.
+        ["/bin/sh", "-c", 'exec "$@" <&-', "sh", sys.executable, "-m", "cveta2", "setup", "--config", str(config)],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert "cveta2 setup --help" in result.stderr
+    assert "Traceback" not in result.stderr
     assert config.read_bytes() == original
 
 
@@ -333,7 +413,7 @@ def test_setup_wizard_asks_credentials_then_cache(tmp_path: Path, monkeypatch: p
         return next(index for index, prompt in enumerate(prompts) if fragment in prompt)
 
     assert first("Имя пользователя") < first("Корневая директория кэша") < first("Локальный кэш аннотаций задач")
-    assert not any("игнорируемый префикс" in prompt for prompt in prompts)
+    assert not any(_IGNORED_PREFIX_PROMPT in prompt for prompt in prompts)
     assert CvatConfig.from_file(config_path).username == "user1"
 
 
@@ -420,6 +500,28 @@ def test_global_wizard_without_changes_leaves_the_file_alone(tmp_path: Path, mon
     run_wizard(monkeypatch, cfg, [*_KEEP_ALL, *_KEEP_ALL], "--global")
 
     assert global_file.read_bytes() == before
+
+
+def test_global_wizard_names_the_ignored_prefix_with_the_glossary_term(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The global wizard asks for the prefix the local wizard must not ask for."""
+    cfg = tmp_path / "config.yaml"
+    write_cache_config(cfg, {})
+
+    prompts = run_wizard(monkeypatch, cfg, [*_KEEP_ALL, *_KEEP_ALL], "--global")
+
+    asked = [prompt for prompt in prompts if _IGNORED_PREFIX_PROMPT in prompt]
+    assert [prompt.split(":")[0].strip() for prompt in asked] == ["alpha", "beta"]
+    assert all("отбрасываемый префикс S3" in prompt for prompt in asked)
+
+
+def test_setup_help_names_the_ignored_prefix_with_the_glossary_term(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        main(["setup", "--help"])
+
+    help_text = " ".join(capsys.readouterr().out.split())
+    assert "--ignored-prefix IGNORED_PREFIX Отбрасываемый префикс путей проекта (с --global)." in help_text
 
 
 def test_global_wizard_partial_publication_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

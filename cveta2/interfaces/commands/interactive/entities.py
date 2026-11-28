@@ -17,6 +17,7 @@ from cveta2.composition.configuration import (
     PERSONAL_WORKSPACE_TITLE,
     OrgProjects,
     load_orgs_cache,
+    require_interactive,
     save_orgs_cache,
 )
 from cveta2.interfaces.commands.interactive import primitives
@@ -83,6 +84,7 @@ def select_project(client: "CvatClient") -> tuple[int, str]:
     session organization to that page's org.  Returns
     ``(project_id, project_name)``.
     """
+    require_interactive(_PROJECT_HINT)
     default_slug = client.organization or PERSONAL_WORKSPACE_SLUG
     pages = load_orgs_cache()
     if not pages:
@@ -174,7 +176,7 @@ def select_tasks(
     return [tasks_by_id[tid] for tid in selected_ids if tid in tasks_by_id]
 
 
-def pick_tasks(tasks: "list[TaskInfo]", *, message: str) -> "list[TaskInfo]":
+def pick_tasks(tasks: "list[TaskInfo]", *, message: str, hint: str = _TASK_HINT) -> "list[TaskInfo]":
     """Multi-task checkbox that returns ``[]`` on cancel (for CRUD loops).
 
     Unlike :func:`select_tasks`, a cancel or empty selection returns an empty
@@ -183,7 +185,7 @@ def pick_tasks(tasks: "list[TaskInfo]", *, message: str) -> "list[TaskInfo]":
     answer = primitives.select_many(
         message,
         build_task_choices(tasks),
-        hint=_TASK_HINT,
+        hint=hint,
         on_cancel="none",
         allow_empty=True,
     )

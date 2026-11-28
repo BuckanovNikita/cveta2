@@ -8,4 +8,4 @@ Configuration, command-line flags, source snapshots and dataset metadata can all
 
 ## Observed exception at the snapshot
 
-An invalid nonnumeric timeout supplied through `CVETA2_DATA_TIMEOUT` can still appear in a warning. [Timeout diagnostic discrepancy](https://linear.app/sip-ds-team/issue/SIP-342/reconcile-timeout-diagnostics-with-the-input-redaction-adr)
+None remains. Warnings for an invalid `CVETA2_DATA_TIMEOUT`, `CVETA2_S3_WORKERS`, `CVETA2_CVAT_WORKERS` or `CVETA2_RETRY_ATTEMPTS` name only the variable and omit the supplied value. [Timeout diagnostic discrepancy](https://linear.app/sip-ds-team/issue/SIP-342/reconcile-timeout-diagnostics-with-the-input-redaction-adr)

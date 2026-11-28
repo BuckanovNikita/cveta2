@@ -4,15 +4,9 @@ import argparse
 import json
 import os
 import sys
-from collections.abc import Iterator
-from contextlib import contextmanager, nullcontext, redirect_stdout
 from pathlib import Path
+from typing import TextIO
 
-from loguru import logger
-from pydantic import ValidationError
-
-from cveta2.composition.runtime import cli_external_failures
-from cveta2.domain.errors import Cveta2Error
 from cveta2.interfaces import managed_datasets
 from cveta2.interfaces.commands._helpers import global_config_from_args
 from cveta2.interfaces.commands._parsers import add_global_config_arg
@@ -85,34 +79,48 @@ def configure_managed(parser: argparse.ArgumentParser) -> None:
 
 
 def run_managed(args: argparse.Namespace) -> None:
-    """Report operational failures with exit code 2, distinct from an unready preparation."""
-    try:
-        # Translate SDK exceptions before assigning the managed operation's exit status.
-        sdk_output = _sdk_output_to_stderr() if args.json else nullcontext()
-        with sdk_output, cli_external_failures():
-            result, status = _dispatch(args)
-        sys.stdout.write(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
-    except (Cveta2Error, ValidationError, OSError) as error:
-        logger.error(f"Ошибка операции с набором данных: {error}")
-        raise SystemExit(2) from error
+    """Print the result as JSON; exit 1 for an unready preparation, 2 for a failed feedback delivery.
+
+    An operational failure leaves stdout empty: the CLI boundary reports it with the
+    status the command registry assigns to this group.
+    """
+    output = _stdout_for_json_only() if args.json else sys.stdout
+    result, status = _dispatch(args)
+    output.write(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
+    output.flush()
     if status:
         raise SystemExit(status)
 
 
-@contextmanager
-def _sdk_output_to_stderr() -> Iterator[None]:
-    """Route SDK progress, including handlers bound to fd 1 before dispatch."""
+def _stdout_for_json_only() -> TextIO:
+    """Return the real stdout and leave descriptor 1 on stderr until the process ends.
+
+    SDK worker threads and exit hooks can print after the operation has returned,
+    through handlers bound to descriptor 1 before dispatch. The redirection is
+    never undone, so only the returned stream reaches the caller's stdout.
+    """
+    if _redirection.stream is not None and sys.stdout is sys.stderr:
+        # An earlier call in this process already moved descriptor 1; duplicating it again would yield stderr.
+        return _redirection.stream
     sys.stdout.flush()
-    with os.fdopen(os.dup(1), "wb") as original_stdout:
-        os.dup2(2, 1)
-        try:
-            with redirect_stdout(sys.stderr):
-                yield
-        finally:
-            try:
-                sys.stdout.flush()
-            finally:
-                os.dup2(original_stdout.fileno(), 1)
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+    real_stdout = os.fdopen(os.dup(1), "w", encoding=encoding)
+    os.dup2(2, 1)
+    sys.stdout = sys.stderr
+    if _redirection.stream is not None:
+        # The host put its own stdout back since the last call; that duplicate is of no use any more.
+        _redirection.stream.close()
+    _redirection.stream = real_stdout
+    return real_stdout
+
+
+class _Redirection:
+    """The caller's stdout, kept once descriptor 1 points at stderr."""
+
+    stream: TextIO | None = None
+
+
+_redirection = _Redirection()
 
 
 def _dispatch(args: argparse.Namespace) -> tuple[object, int]:

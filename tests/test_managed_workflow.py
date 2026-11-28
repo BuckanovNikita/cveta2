@@ -446,7 +446,7 @@ def _prepare(
 
 
 def test_setup_attach_and_cli_list_never_modify_shared_config(
-    workflow: Workflow, capsys: pytest.CaptureFixture[str]
+    workflow: Workflow, capfd: pytest.CaptureFixture[str]
 ) -> None:
     original = workflow.shared.read_bytes()
     main(
@@ -459,7 +459,7 @@ def test_setup_attach_and_cli_list_never_modify_shared_config(
         ]
     )
     main(["dataset", "list", "--config", str(workflow.personal), "--json"])
-    definitions = json.loads(capsys.readouterr().out)
+    definitions = json.loads(capfd.readouterr().out)
     assert definitions[0]["name"] == "combined"
     assert len(definitions[0]["sources"]) == 3
     assert workflow.shared.read_bytes() == original

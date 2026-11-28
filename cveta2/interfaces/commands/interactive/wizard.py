@@ -123,7 +123,7 @@ def prompt_ignored_prefix(project_name: str, default: str | None) -> str | None:
     """Ask for a project's ignored S3 prefix; empty input keeps *default*."""
     answer = _prompt_team_value(
         project_name,
-        "игнорируемый префикс S3",
+        "отбрасываемый префикс S3",
         default or "не задан",
         unset="ignored-prefix",
         history_key="ignored-prefix",

@@ -168,6 +168,9 @@ def _response_summary(data: object, content_type: str, secrets: tuple[str, ...] 
     return _safe_text(text, secrets=secrets)
 
 
+_COOKIE_SECRET_MIN_LENGTH = 8
+
+
 def _request_secrets(url: str, request: Mapping[str, object]) -> tuple[str, ...]:
     """Redact known request credentials even when an error echoes them unlabeled."""
     parts = urlsplit(url)
@@ -205,13 +208,17 @@ def _header_secrets(headers: object) -> list[str]:
             values.append(value)
             # Component fallback also handles malformed cookies rejected by
             # SimpleCookie. These transient values never enter diagnostics.
-            values.extend(component.partition("=")[2].strip().strip('"') for component in value.split(";"))
+            components = [component.partition("=")[2].strip().strip('"') for component in value.split(";")]
             cookie = SimpleCookie()
             try:
                 cookie.load(value)
             except CookieError:
-                continue
-            values.extend(morsel.value for morsel in cookie.values())
+                pass
+            else:
+                components.extend(morsel.value for morsel in cookie.values())
+            # A flag such as ``sessionfresh=1`` is no credential, and replacing it
+            # everywhere would blank that character out of the request IDs.
+            values.extend(item for item in components if len(item) >= _COOKIE_SECRET_MIN_LENGTH)
     return values
 
 

@@ -8,7 +8,8 @@ Use these English and Russian terms for CVAT annotation, dataset preparation and
 
 **Job**:
 The unit of work in a CVAT task that has its own stage and state. A task can contain several jobs, so one completed job alone cannot establish task completion.
-_Russian_: задание CVAT (job)
+_Russian_: job
+_Avoid_: задание
 
 **Frame**:
 One image position in a CVAT task. A frame number is local to the task, so the same image can have a different frame number in another task.
@@ -17,6 +18,11 @@ _Russian_: кадр
 **Project label**:
 A CVAT project's annotation category, with an ID and a name. Renaming the label preserves its ID and existing annotations.
 _Russian_: метка проекта
+
+**Shape**:
+One CVAT annotation object drawn on one frame, such as a rectangle or a polygon, as opposed to a tag or a track. A fetch keeps only rectangle and polygon shapes, a polygon as its bounding box, and `task drop-label` deletes only shapes.
+_Russian_: фигура
+_Avoid_: object, figure
 
 ### Fetch and partition
 
@@ -46,7 +52,7 @@ _Russian_: файлы полной выгрузки
 _Avoid_: splits (that word is reserved for train/val/test)
 
 **Dataset draft**:
-The `dataset.yaml` a full fetch writes next to the partition outputs: the ClearML destination, output URI, class API, excluded class numbers and image roots known from the global configuration, each key optional; `verify` reads it instead of the configuration.
+The `dataset.yaml` a full fetch writes next to the partition outputs: the ClearML destination, output URI, class API, excluded class numbers and image roots known from the project's publication settings, its CVAT cloud storage and the fetch's image directory, each key optional; `verify` reads it instead of the configuration.
 _Russian_: черновик `dataset.yaml`
 _Avoid_: template, stub config
 
@@ -71,7 +77,7 @@ _Russian_: удалённое изображение (`deleted.csv`)
 _Avoid_: removed image, dropped frame
 
 **Pending deletion**:
-A deletion made by an unfinished task that is newer than the image's completed result; it decides nothing until its task completes.
+A deletion made by an unfinished task of an image that is not deleted, when the task is newer than the image's completed result or the image has none; it decides nothing until its task completes.
 _Russian_: отложенное удаление
 _Avoid_: unconfirmed deletion, draft deletion
 
@@ -86,7 +92,7 @@ _Russian_: список игнорируемых задач
 _Avoid_: blacklist, excluded tasks, skip list
 
 **Task without data**:
-A CVAT task to which no data has been uploaded yet; CVAT answers reads of its data with `400 Data is not uploaded for the task yet`. Every fetch skips it with a notice: it contributes no rows, is never cached, and is read normally once its data is uploaded.
+A CVAT task to which no data has been uploaded yet; CVAT answers reads of its data with `400 Data is not uploaded for the task yet`. Every fetch skips it with a notice: it contributes no rows, is never cached, and is read normally once its data is uploaded. A task fetch whose every selected task is without data fails instead.
 _Russian_: задача без данных
 _Avoid_: empty task (an empty task has data but no annotations)
 
@@ -122,15 +128,20 @@ The optional `publication` block of a project definition: the ClearML destinatio
 _Russian_: настройки публикации
 _Avoid_: release settings, ClearML config
 
+**Setup value flag**:
+One of the `setup` flags that writes one configuration key, such as `--username`, `--images-dir` or `--api-url`; `--unset` removes the same keys. With any of them `setup` writes those values and runs no wizard.
+_Russian_: флаг-значение
+_Avoid_: option, setting flag
+
 ### Images and caches
 
 **Image cache**:
-The local directory where a project's images are downloaded, set per project in the `image_cache` section or falling back to `cache.images_root`.
+The local directory where a project's images are downloaded, set per project in the `image_cache` section or falling back to a directory named after the project under the project's `cache.projects.<name>.images_root` or else `cache.images_root` ([how it is chosen](docs/images-and-cache.md#как-выбирается-каталог-проекта)).
 _Russian_: кэш изображений
 _Avoid_: image folder, local mirror, download dir
 
 **Annotation cache**:
-Stored annotations of CVAT jobs, one entry per task, reused while the task's update time and every job's identity, stage, state and update time are unchanged; kept locally and optionally in S3 (`task_cache_s3`).
+Stored annotations of completed CVAT jobs, one entry per job (or one per task whose jobs cannot be separated) plus the task's frame metadata and issues, reused while the task's update time and each covered job's identity, frame range, stage, state and update time are unchanged; kept locally and, when the project has CVAT cloud storage or `task_cache_s3` names a full `s3://` location, in S3 ([where](docs/images-and-cache.md#где-хранится)).
 _Russian_: кэш аннотаций
 _Avoid_: task cache (in prose), fetch cache
 
@@ -152,7 +163,7 @@ _Russian_: манифест загрузки
 _Avoid_: upload state, upload log, journal
 
 **Upload resume**:
-A rerun of the same `upload` that continues from its upload manifest instead of starting over.
+A rerun of the same `upload` with `--resume` that continues from its upload manifest instead of starting over.
 _Russian_: возобновление загрузки
 _Avoid_: retry, restart
 
@@ -177,7 +188,8 @@ _Russian_: индекс класса
 
 **Split**:
 An image's assignment to the training (`train`), validation (`val`) or test (`test`) subset of a dataset.
-_Russian_: выборка (split)
+_Russian_: split
+_Avoid_: выборка
 
 ### Verification
 
@@ -211,7 +223,7 @@ _Russian_: подтверждение очистки
 _Avoid_: auto-fix
 
 **Blocker**:
-A condition that stops a preparation from writing its payload (`ready: false`), listed under `blockers` in `report.json`. In bundle preparation: structural CSV errors, no valid image, needed cleanup with `--no-clean`, a non-excluded class without a bbox, or failure to derive the task manifest ([preparation logic](https://github.com/BuckanovNikita/cveta2/blob/8bf1e29ad4176e47419c87797b554315798051b3/cveta2/application/use_cases/dataset_bundle.py#L208-L226)); split conditions that publication will enforce later are listed under `pending`. In managed preparation, also: one image content in two splits.
+A condition that stops a preparation from writing its payload (`ready: false`), listed under `blockers` in `report.json`. In bundle preparation: structural CSV errors, no valid image, needed cleanup with `--no-clean`, a non-excluded class without a bbox, or failure to derive the task manifest; split conditions that publication will enforce later are listed under `pending`. In managed preparation: the same conditions except the task-manifest error, and also one image content in two splits.
 _Russian_: блокирующее условие
 _Avoid_: blocking error, fatal issue
 
@@ -273,7 +285,7 @@ _Russian_: источник
 _Avoid_: input, origin, feed
 
 **Source snapshot**:
-The source evidence captured by a managed fetch (`source-snapshot.yaml`): the CVAT server and organization it was fetched from; per source the tasks with their update time and completion, the label fingerprint, the original tables or S3 object identity, and which tasks were fetched, reused or skipped as tasks without data. It is stored inside the published `tasks.yaml`.
+The source evidence captured by a managed fetch (`source-snapshot.yaml`): the CVAT server and organization it was fetched from, the class registry, the parent version and its split assignments; per source the tasks with their update time and completion, the label fingerprint, the original tables and, for an S3 CSV, the object identity, and which tasks were fetched, reused or skipped as tasks without data. It is stored inside the published `tasks.yaml`.
 _Russian_: снимок источников
 _Avoid_: source evidence (in prose), snapshot alone, state dump
 
@@ -302,7 +314,7 @@ _Russian_: родительский датасет
 _Avoid_: base dataset, previous version (in prose)
 
 **Managed lineage**:
-The chain of managed versions of one managed dataset, each published with the previous one as its parent. It starts in a ClearML dataset with no versions, or with `dataset prepare --first`, which publishes a first version with no parent over versions without managed metadata.
+The chain of managed versions of one managed dataset, each published with the previous one as its parent. It starts in a ClearML dataset with no versions, or with `dataset prepare --first`, whose preparation is published as a first version with no parent over a latest version without managed metadata.
 _Russian_: управляемая история
 _Avoid_: adoption, migration
 
