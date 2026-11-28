@@ -1616,20 +1616,27 @@ def command_run(root: Path, given: str | None, argv: list[str], receipt: Path | 
             output.write("\n")
 
 
-def _replace_runner(namespace: str, before: dict[str, Any], after: dict[str, Any]) -> None:
+def _runner_deployment(namespace: str) -> dict[str, Any]:
+    return _json_output(
+        kubectl("-n", namespace, "get", "deployment/runner", "-o", "json"), "reading the current runner"
+    )
+
+
+def _runner_generation(deployment: dict[str, Any]) -> tuple[str, int]:
+    metadata = deployment["metadata"]
+    return metadata["uid"], metadata["generation"]
+
+
+def _replace_runner(namespace: str, deployment: dict[str, Any], template: dict[str, Any]) -> dict[str, Any]:
+    uid, generation = _runner_generation(deployment)
     patch = [
-        {"op": "test", "path": "/spec/template", "value": before},
-        {"op": "replace", "path": "/spec/template", "value": after},
+        {"op": "test", "path": "/metadata/uid", "value": uid},
+        {"op": "test", "path": "/metadata/generation", "value": generation},
+        {"op": "replace", "path": "/spec/template", "value": template},
     ]
-    kubectl_ok(
-        "-n",
-        namespace,
-        "patch",
-        "deployment/runner",
-        "--type=json",
-        "-p",
-        json.dumps(patch),
-        what="switching the runner artifact",
+    return _json_output(
+        kubectl("-n", namespace, "patch", "deployment/runner", "--type=json", "-p", json.dumps(patch), "-o", "json"),
+        "switching the runner artifact (another refresh may have superseded it)",
     )
 
 
@@ -1652,9 +1659,7 @@ def _await_runner(namespace: str) -> None:
 def command_refresh(root: Path, given: str | None, artifact_id: str | None) -> int:
     namespace = _runner_namespace(root, given)
     _runner_pod(namespace)
-    deployment = _json_output(
-        kubectl("-n", namespace, "get", "deployment/runner", "-o", "json"), "reading the current runner"
-    )
+    deployment = _runner_deployment(namespace)
     before = deployment["spec"]["template"]
     artifact = runner_artifact(root, artifact_id, env=child_env())
     after = json.loads(json.dumps(before))
@@ -1666,15 +1671,21 @@ def command_refresh(root: Path, given: str | None, artifact_id: str | None) -> i
         }
     )
     after["spec"]["containers"][0]["image"] = artifact.image
-    if after != before:
-        _replace_runner(namespace, before, after)
-        try:
-            _await_runner(namespace)
-        except BaseException:
+    changed = after != before
+    requested = _replace_runner(namespace, deployment, after) if changed else deployment
+    generation = _runner_generation(requested)
+    try:
+        _await_runner(namespace)
+    except BaseException:
+        if changed and _runner_generation(_runner_deployment(namespace)) == generation:
             warn("Runner refresh interrupted or failed; restoring the previous deployment.")
-            _replace_runner(namespace, after, before)
+            _replace_runner(namespace, requested, before)
             _await_runner(namespace)
-            raise
+        raise
+    # rollout status follows later revisions, including one that returns to the same artifact.
+    ready = _runner_pod(namespace)["annotations"]["cveta2-integration/artifact"]
+    if ready != artifact.key or _runner_generation(_runner_deployment(namespace)) != generation:
+        fail(f"Runner refresh in {namespace} was superseded before artifact {artifact.key} could be confirmed.")
     log(f"Runner ready: git={artifact.revision} wheel_sha256={artifact.wheel_sha256} artifact={artifact.key}")
     return 0
 
