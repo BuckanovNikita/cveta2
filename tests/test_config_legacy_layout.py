@@ -73,6 +73,14 @@ def test_python_api_refuses_a_global_file_as_personal_without_the_migrate_hint(t
     assert [p.name for p in tmp_path.iterdir()] == ["config.yaml"]
 
 
+def test_a_valid_connection_only_file_with_a_duplicate_key_keeps_todays_error(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text("cvat: {host: https://team-cvat.example}\n" * 2, encoding="utf-8")
+    with pytest.raises(ManagedError, match="unique strings") as caught:
+        cveta2.list_datasets(config_path=path)
+    assert not isinstance(caught.value, MigrationRequired | GlobalConfigAsPersonalError)
+
+
 @pytest.mark.parametrize("name", sorted(OLD_LAYOUTS))
 def test_python_api_refuses_an_old_file_without_rewriting_it(tmp_path: Path, name: str) -> None:
     path = write_layout(tmp_path, OLD_LAYOUTS[name])

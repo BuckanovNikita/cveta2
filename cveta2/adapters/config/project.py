@@ -179,7 +179,7 @@ def _validates_as_global(raw: dict[str, object]) -> bool:
 
 
 def _classify(content: bytes) -> LegacyLayout | Literal["global"] | None:
-    """Classify a migration candidate as an older layout or, by shape or validation, as a global configuration."""
+    """Classify a migration candidate as an older layout or, by its shape, as a global configuration."""
     try:
         raw: object = yaml.safe_load(content)
         if not isinstance(raw, dict):
@@ -195,7 +195,10 @@ def _classify(content: bytes) -> LegacyLayout | Literal["global"] | None:
             return None
     except _UNPARSABLE:
         return None
-    return "global" if _global_shaped(raw) or _validates_as_global(raw) else candidate
+    if _global_shaped(raw):
+        return "global"
+    # A candidate that validates (a connection-only file with a duplicated key, say) is not old, nor named global.
+    return None if _validates_as_global(raw) else candidate
 
 
 def legacy_layout(content: bytes) -> LegacyLayout | None:
