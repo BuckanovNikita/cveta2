@@ -2,7 +2,7 @@
 
 ## Current result per image
 
-Use the latest completed result for each image. Completion requires every job in a task to be at acceptance/completed. Older completed rows go to obsolete. A newer unfinished live frame can reopen a completed deletion. An unfinished deletion stays pending. Those distinctions determine which rows belong in the dataset, in-progress and deletion outputs. [Partition cases](https://github.com/BuckanovNikita/cveta2/blob/8bf1e29ad4176e47419c87797b554315798051b3/tests/test_partition.py) · [Glossary and partition definitions](https://github.com/BuckanovNikita/cveta2/blob/8bf1e29ad4176e47419c87797b554315798051b3/GLOSSARY.md)
+Use the latest completed result for each image. Completion requires every job in a task to be at acceptance/completed. Older completed rows go to obsolete. A newer unfinished live frame can reopen a completed deletion. An unfinished deletion stays pending unless the image's completed result is newer or the image is already deleted. Those distinctions determine which rows belong in the dataset, in-progress and deletion outputs. [Partition cases](https://github.com/BuckanovNikita/cveta2/blob/8bf1e29ad4176e47419c87797b554315798051b3/tests/test_partition.py) · [Glossary and partition definitions](https://github.com/BuckanovNikita/cveta2/blob/8bf1e29ad4176e47419c87797b554315798051b3/GLOSSARY.md)
 
 ## Full fetch and task fetch
 
