@@ -516,6 +516,13 @@ class CvatConfig(BaseModel):
                 env_cfg.organization is not None and env_cfg.organization != identity.organization
             ):
                 raise ManagedError("CVAT identity environment overrides conflict with shared project configuration")
+            if file_cfg.host or file_cfg.organization:
+                logger.warning(
+                    f"В личном файле {path} задан адрес CVAT (cvat.host, cvat.organization), но выбрана общая "
+                    "конфигурация: используется её адрес. Убрать адрес из личного файла: "
+                    "cveta2 setup --global-config PATH, если адреса совпадают; "
+                    "иначе удалите ключи cvat.host и cvat.organization вручную."
+                )
             file_cfg = file_cfg.model_copy(update={"host": identity.host, "organization": identity.organization})
             env_cfg = env_cfg.model_copy(update={"host": "", "organization": None})
         return preset_cfg.merge(file_cfg).merge(env_cfg)

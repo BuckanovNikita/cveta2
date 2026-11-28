@@ -206,7 +206,7 @@ def read_local_overrides(raw: dict[str, object]) -> LocalOverrides:
         raise ManagedError(f"Некорректный раздел overrides личной конфигурации; поля: {fields}") from error
 
 
-def validate_personal(raw: dict[str, object], *, attached: bool = False) -> None:
+def validate_personal(raw: dict[str, object]) -> None:
     """Reject shared-owned fields; only the ``overrides`` section may layer over them."""
     if raw.get("schema_version") not in (None, 1):
         raise ManagedError("Unsupported personal configuration schema_version")
@@ -231,7 +231,7 @@ def validate_personal(raw: dict[str, object], *, attached: bool = False) -> None
             raise ManagedError("Shared project policy/identity cannot be stored in personal configuration")
         if set(cvat) - {"username", "password", "request_timeout"}:
             raise ManagedError("Unknown personal CVAT setting")
-    elif _mixed_policy(raw) or (attached and ("host" in cvat or "organization" in cvat)):
+    elif _mixed_policy(raw):
         raise MigrationRequired(LEGACY_LAYOUT_MESSAGE)
 
 
@@ -266,7 +266,7 @@ def project_config_path(personal_path: Path | None = None, project_path: Path | 
     raw = read_config(personal, missing_ok=True)
     saved = _saved_reference(raw, personal)
     selected = project_path or global_config_from_env() or saved
-    validate_personal(raw, attached=selected is not None)
+    validate_personal(raw)
     if raw.get("schema_version") == 1 and selected is None:
         raise ManagedError(
             "В личном файле schema_version: 1, но общая конфигурация не выбрана (ключ global_config); "
@@ -394,7 +394,7 @@ def attach_project_config(personal_path: Path, project_path: Path) -> Path:
     """Validate and save an absolute reference without changing shared bytes."""
     selected = project_path.expanduser().resolve()
     raw = read_config(personal_path, missing_ok=True)
-    validate_personal(raw, attached=True)
+    validate_personal(raw)
     _validated_shared_file(selected)
     return _save_attachment(personal_path, raw, selected)
 
@@ -426,7 +426,7 @@ def attach_existing_project_config(personal_path: Path, project_path: Path) -> P
         cvat.pop("host", None)
         cvat.pop("organization", None)
         raw = {**raw, "cvat": cvat}
-    validate_personal(raw, attached=True)
+    validate_personal(raw)
     return _save_attachment(personal_path, raw, selected)
 
 
@@ -451,7 +451,7 @@ def _save_attachment(personal_path: Path, raw: dict[str, object], selected: Path
     """Write the versioned personal file that references *selected*."""
     raw = {**raw, "schema_version": 1, "global_config": str(selected)}
     try:
-        validate_personal(raw, attached=True)
+        validate_personal(raw)
     except ManagedError as error:
         raise MigrationRequired(
             "Legacy fields require reviewed separation before attachment: cveta2 setup --migrate-config"
@@ -781,7 +781,7 @@ def write_local_overrides(
     new_raw = copy.deepcopy(raw)
     for field, value in changes.items():
         _set_dotted(new_raw, ("overrides", "projects", project_key, *_segments(field)), value)
-    validate_personal(new_raw, attached=True)
+    validate_personal(new_raw)
     if sets_value:
         # Refuses a switched-off global file, collisions and incomplete blocks before anything is written.
         apply_local_overrides(raw_global, read_local_overrides(new_raw))
@@ -1116,7 +1116,7 @@ def activate_migration(proposal: MigrationProposal) -> Path:
     original = proposal.personal_path.read_bytes()
     if _digest(original) != proposal.original_hash:
         raise ManagedError("Configuration changed after migration preview; review again")
-    validate_personal(proposal.personal, attached=True)
+    validate_personal(proposal.personal)
     ProjectConfig.model_validate(proposal.shared)
     shared_bytes, personal_bytes = (
         config_yaml_bytes(proposal.shared),
