@@ -7,7 +7,7 @@ import functools
 import os
 import shutil
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal, override
 
 import pytest
 
@@ -22,6 +22,8 @@ from tests.helpers import make_task, output_tree
 from tests.test_task_cache import _entry_bytes, _job, _scope, _shapes
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from cveta2.application.ports.cache import TaskCache
     from cveta2.domain.models import TaskInfo
 
@@ -57,6 +59,27 @@ def _seed(path: Path, data: bytes) -> bytes:
 
 def _cache(*roots: Path, s3: S3CacheBackend | None = None) -> FolderTaskCache:
     return FolderTaskCache(SharedCacheFolders(list(roots)), PROJECT_ID, s3)
+
+
+class _RecordingFolders(SharedCacheFolders):
+    """The folder set of a run that also keeps what each reported error was doing."""
+
+    def __init__(self, roots: Sequence[Path]) -> None:
+        super().__init__(roots)
+        self.actions: list[str] = []
+
+    @override
+    def record_error(
+        self,
+        root: Path,
+        error: OSError,
+        directory: Path,
+        *,
+        stale: bool = False,
+        action: Literal["write", "read"] = "write",
+    ) -> None:
+        self.actions.append(action)
+        super().record_error(root, error, directory, stale=stale, action=action)
 
 
 def _older(task: TaskInfo) -> TaskInfo:
@@ -521,6 +544,7 @@ def test_invalidate_warns_and_goes_on_when_the_annotation_directory_is_a_symlink
     assert not entry(b, 1).exists()
     warnings = [m for m in capture_logs if str(a) in m]
     assert len(warnings) == 1
+    assert "не удалось прочитать" in warnings[0]
     assert ("fetch --force" in warnings[0]) is strict
 
 
@@ -609,6 +633,52 @@ def test_folder_level_read_error_disables_the_folder_with_one_warning(
     assert len(warnings) == 1
     assert "OSError" in warnings[0]
     assert output_tree(a) == {}
+
+
+def test_entry_read_error_is_reported_as_a_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (a,) = _roots(tmp_path, "a")
+    task = make_task(1)
+    folders = _RecordingFolders([a])
+    cache = FolderTaskCache(folders, PROJECT_ID)
+
+    def failing_disk(_root: Path, _path: Path) -> bytes:
+        raise OSError(errno.EIO, "input/output error")
+
+    monkeypatch.setattr("cveta2.adapters.s3.folder_task_cache.read_file_below", failing_disk)
+
+    assert cache.get(task, _scope(1)) is None
+    assert folders.actions == ["read"]
+
+
+def test_entry_write_error_is_reported_as_a_write(tmp_path: Path) -> None:
+    (a,) = _roots(tmp_path, "a")
+    (a / "task_annotations").write_bytes(b"a file where a directory belongs")
+    folders = _RecordingFolders([a])
+
+    FolderTaskCache(folders, PROJECT_ID).put(make_task(1), _scope(1), _shapes())
+
+    assert folders.actions == ["write"]
+
+
+@_SKIP_ROOT
+@pytest.mark.parametrize(("mode", "fragment"), [(0o311, "не удалось прочитать"), (0o555, "не удалось записать в")])
+def test_keep_only_reports_a_failed_listing_as_a_read_and_a_failed_removal_as_a_write(
+    tmp_path: Path, capture_logs: list[str], *, mode: int, fragment: str
+) -> None:
+    (a,) = _roots(tmp_path, "a")
+    task = make_task(1)
+    _seed(entry(a, task.id, "job_9"), b"{}")
+    task_dir = entry(a, task.id).parent
+    task_dir.chmod(mode)
+    try:
+        _cache(a).keep_only(task.id, [_scope(1)])
+    finally:
+        task_dir.chmod(0o755)
+
+    assert entry(a, task.id, "job_9").exists()
+    warnings = [m for m in capture_logs if str(task_dir) in m]
+    assert len(warnings) == 1
+    assert fragment in warnings[0]
 
 
 def _swap_project_level_for_a_link(root: Path, outside: Path) -> Path:

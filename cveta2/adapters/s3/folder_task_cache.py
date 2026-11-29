@@ -172,6 +172,8 @@ class FolderTaskCache:
         wanted = {f"{scope.name}.json" for scope in scopes} | {f"{_META}.json"}
         for root in self._folders.writable():
             task_dir = self._task_dir(root, task_id)
+            # What is being done when an error comes: the listing is a read, the removals are writes.
+            action: Literal["write", "read"] = "read"
             try:
                 with open_directory_below(root, task_dir) as descriptor:
                     with os.scandir(task_dir if descriptor is None else descriptor) as listing:
@@ -183,6 +185,7 @@ class FolderTaskCache:
                             and not item.is_symlink()
                             and item.is_file(follow_symlinks=False)
                         ]
+                    action = "write"
                     for name in stale:
                         with suppress(FileNotFoundError):
                             if descriptor is None:
@@ -192,7 +195,7 @@ class FolderTaskCache:
             except FileNotFoundError:
                 continue
             except OSError as error:
-                self._folders.record_error(root, error, task_dir)
+                self._folders.record_error(root, error, task_dir, action=action)
 
     def invalidate(self, task_id: int, *, strict: bool = False) -> None:
         """Remove every entry of *task_id* from every schema version of every writable folder, then from S3.
@@ -253,13 +256,13 @@ class FolderTaskCache:
         except OSError as error:
             if strict and not (is_folder_error(root, error) or _is_refused_level(error)):
                 raise
-            self._folders.record_error(root, error, root / TASKS_SUBDIR, stale=strict)
+            self._folders.record_error(root, error, root / TASKS_SUBDIR, stale=strict, action="read")
             return
         if not task_dirs:
             # Nothing found may mean the root went away after the folders were checked (a disk unmounted).
             gone = FileNotFoundError(errno.ENOENT, "shared cache folder root is gone")
             if is_folder_error(root, gone):
-                self._folders.record_error(root, gone, root, stale=True)
+                self._folders.record_error(root, gone, root, stale=True, action="read")
             return
         for task_dir in task_dirs:
             if strict:
@@ -322,7 +325,7 @@ class FolderTaskCache:
         except OSError as error:
             if is_folder_error(root, error):
                 # The folder as a whole fails (a dying disk): it is switched off, not tried again per entry.
-                self._folders.record_error(root, error, path.parent)
+                self._folders.record_error(root, error, path.parent, action="read")
             else:
                 logger.warning(
                     f"Общий каталог кэша {root}: запись кэша аннотаций задачи {task.id} не читается "
