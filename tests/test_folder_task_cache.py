@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import errno
 import os
+import shutil
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -18,8 +21,7 @@ from tests.helpers import make_task, output_tree
 from tests.test_task_cache import _entry_bytes, _job, _scope, _shapes
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
+    from cveta2.application.ports.cache import TaskCache
     from cveta2.domain.models import TaskInfo
 
 PROJECT_ID = 3
@@ -275,3 +277,215 @@ def test_a_failed_write_never_raises_and_keeps_the_other_folders(tmp_path: Path,
 
     assert entry(b, task.id).exists()
     assert len([m for m in capture_logs if str(a) in m]) == 1
+
+
+def _seed_task(root: Path, task_id: int = 1) -> None:
+    """Put one entry of the task under this version and under an older one."""
+    _seed(entry(root, task_id), b"{}")
+    _seed(entry(root, task_id, version=5), b"{}")
+
+
+def test_invalidate_removes_task_from_every_folder_and_version_subtree(tmp_path: Path) -> None:
+    a, b = _roots(tmp_path, "a", "b")
+    for root in (a, b):
+        _seed_task(root)
+        _seed(entry(root, 2), b"{}")
+        _seed(entry(root, 1).parent.parent.parent / f"project_{PROJECT_ID + 1}" / "task_1" / "job_1.json", b"{}")
+    cache = _cache(a, b)
+
+    cache.invalidate(1)
+
+    for root in (a, b):
+        assert not entry(root, 1).parent.exists()
+        assert not entry(root, 1, version=5).parent.exists()
+        assert entry(root, 2).exists()
+        assert (entry(root, 1).parent.parent.parent / f"project_{PROJECT_ID + 1}" / "task_1" / "job_1.json").exists()
+
+
+def test_invalidate_never_follows_a_symlinked_version_directory(tmp_path: Path) -> None:
+    (a,) = _roots(tmp_path, "a")
+    outside = tmp_path / "outside"
+    (outside / f"project_{PROJECT_ID}" / "task_1").mkdir(parents=True)
+    (outside / f"project_{PROJECT_ID}" / "task_1" / "job_1.json").write_bytes(b"{}")
+    (a / "task_annotations").mkdir(parents=True)
+    (a / "task_annotations" / "v5").symlink_to(outside, target_is_directory=True)
+    cache = _cache(a)
+
+    cache.invalidate(1)
+
+    assert (outside / f"project_{PROJECT_ID}" / "task_1" / "job_1.json").exists()
+    assert (a / "task_annotations" / "v5").is_symlink()
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_invalidate_never_follows_a_symlinked_task_directory(tmp_path: Path, *, strict: bool) -> None:
+    (a,) = _roots(tmp_path, "a")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "job_1.json").write_bytes(b"{}")
+    entry(a, 1).parent.parent.mkdir(parents=True)
+    entry(a, 1).parent.symlink_to(outside, target_is_directory=True)
+    cache = _cache(a)
+
+    cache.invalidate(1, strict=strict)
+
+    assert (outside / "job_1.json").exists()
+    assert entry(a, 1).parent.is_symlink()
+
+
+def test_invalidate_clears_s3_after_folders(tmp_path: Path) -> None:
+    (a,) = _roots(tmp_path, "a")
+    _seed_task(a)
+    s3_client = FakeS3Client({f"{_S3_PREFIX}/task_1/job_1.json": b"{}", f"{_S3_PREFIX}/task_12/job_1.json": b"{}"})
+    cache = _cache(a, s3=S3CacheBackend(s3_client, "bucket", "prefix"))
+
+    cache.invalidate(1)
+
+    assert any("task_1/job_1.json" in key for key in s3_client.delete_calls)
+    assert f"{_S3_PREFIX}/task_12/job_1.json" in s3_client.objects
+    assert not entry(a, 1).exists()
+
+
+@_SKIP_ROOT
+def test_invalidate_never_raises_on_a_read_only_folder(tmp_path: Path) -> None:
+    (a,) = _roots(tmp_path, "a")
+    _seed(entry(a, 1), b"{}")
+    cache = _cache(a)
+    for directory in (a, *(parent for parent in entry(a, 1).parents if parent.is_relative_to(a))):
+        directory.chmod(0o555)
+
+    cache.invalidate(1)
+
+    assert entry(a, 1).exists()
+
+
+def test_strict_invalidation_warns_stale_and_continues_for_unavailable_folder(
+    tmp_path: Path, capture_logs: list[str]
+) -> None:
+    (a,) = _roots(tmp_path, "a")
+    b = tmp_path / "b"
+    _seed_task(a)
+    cache = _cache(a, b)
+
+    cache.invalidate(1, strict=True)
+
+    assert not entry(a, 1).exists()
+    assert len([m for m in capture_logs if str(b) in m and "fetch --force" in m]) == 1
+
+
+def test_strict_invalidation_retries_a_concurrent_change(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (a,) = _roots(tmp_path, "a")
+    _seed(entry(a, 1), b"{}")
+    cache = _cache(a)
+    real = shutil.rmtree
+    calls: list[Path] = []
+
+    def flaky(path: Path) -> None:
+        calls.append(Path(path))
+        if len(calls) == 1:
+            raise OSError(errno.ENOTEMPTY, "busy")
+        real(path)
+
+    monkeypatch.setattr("cveta2.adapters.s3.folder_task_cache.shutil.rmtree", flaky)
+
+    cache.invalidate(1, strict=True)
+
+    assert not entry(a, 1).exists()
+    assert len(calls) >= 2
+
+
+def test_strict_invalidation_gives_up_after_the_attempt_limit_when_entries_remain(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (a,) = _roots(tmp_path, "a")
+    _seed(entry(a, 1), b"{}")
+    cache = _cache(a)
+    calls: list[Path] = []
+
+    def busy(path: Path) -> None:
+        calls.append(Path(path))
+        raise OSError(errno.ENOTEMPTY, "busy")
+
+    monkeypatch.setattr("cveta2.adapters.s3.folder_task_cache.shutil.rmtree", busy)
+
+    with pytest.raises(OSError, match="busy") as caught:
+        cache.invalidate(1, strict=True)
+
+    assert caught.value.errno == errno.ENOTEMPTY
+    assert calls == [entry(a, 1).parent] * 3
+
+
+def test_strict_invalidation_is_done_when_no_entry_remains(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (a,) = _roots(tmp_path, "a")
+    _seed(entry(a, 1), b"{}")
+    cache = _cache(a)
+
+    def leaves_the_directory(path: Path) -> None:
+        for item in Path(path).iterdir():
+            item.unlink()
+        raise PermissionError(errno.EACCES, "denied")
+
+    monkeypatch.setattr("cveta2.adapters.s3.folder_task_cache.shutil.rmtree", leaves_the_directory)
+
+    cache.invalidate(1, strict=True)
+
+    assert list(entry(a, 1).parent.iterdir()) == []
+
+
+def test_strict_invalidation_stops_when_entries_remain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (a,) = _roots(tmp_path, "a")
+    _seed(entry(a, 1), b"{}")
+    s3_client = FakeS3Client({f"{_S3_PREFIX}/task_1/job_1.json": b"{}"})
+    cache = _cache(a, s3=S3CacheBackend(s3_client, "bucket", "prefix"))
+
+    def denied(_path: Path) -> None:
+        raise PermissionError(errno.EACCES, "denied")
+
+    monkeypatch.setattr("cveta2.adapters.s3.folder_task_cache.shutil.rmtree", denied)
+
+    with pytest.raises(OSError, match="denied"):
+        cache.invalidate(1, strict=True)
+
+    assert entry(a, 1).exists()
+
+
+def test_strict_invalidation_disables_folder_on_folder_level_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_logs: list[str]
+) -> None:
+    a, b = _roots(tmp_path, "a", "b")
+    for root in (a, b):
+        _seed_task(root)
+    folders = SharedCacheFolders([a, b])
+    cache = FolderTaskCache(folders, PROJECT_ID)
+    real = shutil.rmtree
+
+    def read_only_disk(path: Path) -> None:
+        if Path(path).is_relative_to(a):
+            raise OSError(errno.EROFS, "read-only file system")
+        real(path)
+
+    monkeypatch.setattr("cveta2.adapters.s3.folder_task_cache.shutil.rmtree", read_only_disk)
+
+    cache.invalidate(1, strict=True)
+
+    assert a not in folders.writable()
+    assert len([m for m in capture_logs if str(a) in m and "fetch --force" in m]) == 1
+    assert not entry(b, 1).parent.exists()
+    assert not entry(b, 1, version=5).parent.exists()
+
+
+def test_strict_invalidation_tries_a_folder_disabled_earlier(tmp_path: Path) -> None:
+    (a,) = _roots(tmp_path, "a")
+    _seed(entry(a, 1), b"{}")
+    folders = SharedCacheFolders([a])
+    cache = FolderTaskCache(folders, PROJECT_ID)
+    folders.record_error(a, OSError(errno.EIO, "x"), a)
+
+    cache.invalidate(1, strict=True)
+
+    assert not entry(a, 1).exists()
+
+
+def test_folder_task_cache_satisfies_the_task_cache_port(tmp_path: Path) -> None:
+    port: TaskCache = FolderTaskCache(SharedCacheFolders([tmp_path]), PROJECT_ID)
+    assert port.prune(set()) == 0
