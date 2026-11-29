@@ -544,8 +544,10 @@ def test_invalidate_warns_and_goes_on_when_the_annotation_directory_is_a_symlink
     assert not entry(b, 1).exists()
     warnings = [m for m in capture_logs if str(a) in m]
     assert len(warnings) == 1
-    assert "не удалось прочитать" in warnings[0]
-    assert ("fetch --force" in warnings[0]) is strict
+    # The level is named as the place the task's entries were left in, with what to do about it.
+    assert str(a / "task_annotations") in warnings[0]
+    assert "не удалены" in warnings[0]
+    assert "fetch --force" in warnings[0]
 
 
 @_SKIP_ROOT
@@ -587,6 +589,114 @@ def test_strict_invalidation_names_the_task_directory_it_could_not_remove(tmp_pa
     assert caught.value.errno == errno.EACCES
     assert str(task_dir) in str(caught.value)
     assert entry(a, 1).exists()
+
+
+def test_invalidation_warns_stale_when_the_folder_fails_while_entries_are_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_logs: list[str]
+) -> None:
+    a, b = _roots(tmp_path, "a", "b")
+    for root in (a, b):
+        _seed(entry(root, 1), b"{}")
+    folders = SharedCacheFolders([a, b])
+    cache = FolderTaskCache(folders, PROJECT_ID)
+
+    def read_only_disk(*_args: Any, **_kwargs: Any) -> None:
+        raise OSError(errno.EROFS, "read-only file system")
+
+    monkeypatch.setattr("cveta2.adapters.s3.folder_task_cache.shutil.rmtree", read_only_disk)
+
+    cache.invalidate(1)
+
+    assert entry(a, 1).exists()
+    assert folders.writable() == ()
+    for root in (a, b):
+        warnings = [m for m in capture_logs if str(root) in m]
+        assert len(warnings) == 1
+        assert "fetch --force" in warnings[0]
+
+
+@_SKIP_ROOT
+def test_invalidation_warns_that_entries_stay_in_a_task_directory_it_cannot_change(
+    tmp_path: Path, capture_logs: list[str]
+) -> None:
+    a, b = _roots(tmp_path, "a", "b")
+    for root in (a, b):
+        _seed(entry(root, 1), b"{}")
+    folders = SharedCacheFolders([a, b])
+    cache = FolderTaskCache(folders, PROJECT_ID)
+    task_dir = entry(b, 1).parent
+    task_dir.chmod(0o555)
+
+    try:
+        cache.invalidate(1)
+    finally:
+        task_dir.chmod(0o755)
+
+    assert not entry(a, 1).exists()
+    assert entry(b, 1).exists()
+    assert folders.writable() == (a, b)
+    warnings = [m for m in capture_logs if str(b) in m]
+    assert len(warnings) == 1
+    assert str(task_dir) in warnings[0]
+    assert "не удалены" in warnings[0]
+    assert "fetch --force" in warnings[0]
+    assert "используется дальше" not in warnings[0]
+
+
+@_SKIP_ROOT
+def test_invalidation_clears_the_versions_it_can_list_and_warns_about_the_other(
+    tmp_path: Path, capture_logs: list[str]
+) -> None:
+    (a,) = _roots(tmp_path, "a")
+    _seed_task(a)
+    cache = _cache(a)
+    closed = a / "task_annotations" / "v5"
+    closed.chmod(0o000)
+
+    try:
+        cache.invalidate(1)
+    finally:
+        closed.chmod(0o755)
+
+    assert not entry(a, 1).exists()
+    assert entry(a, 1, version=5).exists()
+    warnings = [m for m in capture_logs if str(a) in m]
+    assert len(warnings) == 1
+    assert str(closed) in warnings[0]
+    assert "не удалены" in warnings[0]
+    assert "fetch --force" in warnings[0]
+
+
+@_NEEDS_DIR_FD
+@pytest.mark.parametrize("strict", [False, True])
+def test_invalidation_warns_when_a_level_became_a_link_before_the_removal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_logs: list[str], *, strict: bool
+) -> None:
+    (a,) = _roots(tmp_path, "a")
+    _seed(entry(a, 1), b"{}")
+    outside, outside_entries = _outside_entries(tmp_path)
+    cache = _cache(a)
+    real_task_dirs = FolderTaskCache._task_dirs
+    swapped: list[Path] = []
+
+    def listed_then_swapped(
+        self: FolderTaskCache, root: Path, task_id: int, skipped: list[OSError] | None = None
+    ) -> list[Path]:
+        found = real_task_dirs(self, root, task_id, skipped)
+        if not swapped:
+            swapped.append(_swap_project_level_for_a_link(a, outside))
+        return found
+
+    monkeypatch.setattr(FolderTaskCache, "_task_dirs", listed_then_swapped)
+
+    cache.invalidate(1, strict=strict)
+
+    assert [path.read_bytes() for path in outside_entries] == [b"{}", b"{}"]
+    warnings = [m for m in capture_logs if str(a) in m]
+    assert len(warnings) == 1
+    assert str(entry(a, 1).parent) in warnings[0]
+    assert "не удалены" in warnings[0]
+    assert "fetch --force" in warnings[0]
 
 
 def test_invalidate_disables_a_folder_whose_root_is_gone(tmp_path: Path, capture_logs: list[str]) -> None:
@@ -716,8 +826,10 @@ def test_invalidate_never_removes_through_a_level_swapped_for_a_link(
         if not swapped:
             swapped.append(_swap_project_level_for_a_link(a, outside))
 
-    def listed_then_swapped(self: FolderTaskCache, root: Path, task_id: int) -> list[Path]:
-        found = real_task_dirs(self, root, task_id)
+    def listed_then_swapped(
+        self: FolderTaskCache, root: Path, task_id: int, skipped: list[OSError] | None = None
+    ) -> list[Path]:
+        found = real_task_dirs(self, root, task_id, skipped)
         swap_once()
         return found
 

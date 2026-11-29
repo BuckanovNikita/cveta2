@@ -15,7 +15,6 @@ import pytest
 from cveta2.adapters.files.cache_folders import (
     SharedCacheFolders,
     check_real_levels,
-    copy_file_atomic,
     folder_state,
     is_folder_error,
     make_dirs_below,
@@ -214,6 +213,23 @@ def test_new_directories_get_setgid_below_a_plain_root(tmp_path: Path) -> None:
         assert stat.S_IMODE(directory.stat().st_mode) == 0o2775
         assert directory.stat().st_gid == root.stat().st_gid
     assert stat.S_IMODE((root / "a" / "b" / "c.json").stat().st_mode) == 0o664
+
+
+@pytest.mark.skipif(not hasattr(os, "getgroups"), reason="needs POSIX groups")
+@pytest.mark.usefixtures("walk")
+def test_new_entries_take_the_group_of_the_root(tmp_path: Path) -> None:
+    others = [group for group in os.getgroups() if group != os.getegid()]
+    if not others:
+        pytest.skip("the user belongs to one group only: every new entry gets it anyway")
+    root = tmp_path / "c"
+    root.mkdir()
+    # No setgid on the root: only cveta2's own group change can carry the team group down.
+    root.chmod(0o775)
+    os.chown(root, -1, others[0])
+    write_file_atomic(root, root / "a" / "b" / "c.json", b"{}")
+    make_dirs_below(root, root / "a" / "d")
+    for created in (root / "a", root / "a" / "b", root / "a" / "d", root / "a" / "b" / "c.json"):
+        assert created.stat().st_gid == others[0]
 
 
 def test_write_never_creates_a_missing_root(tmp_path: Path) -> None:
@@ -718,20 +734,6 @@ def test_open_directory_below_passes_a_search_only_level(tmp_path: Path) -> None
         (root / "task_annotations").chmod(0o755)
 
 
-@pytest.mark.skipif(not hasattr(os, "O_NOFOLLOW"), reason="needs O_NOFOLLOW")
-def test_copy_refuses_a_symlinked_source(tmp_path: Path) -> None:
-    root = tmp_path / "c"
-    root.mkdir()
-    other = tmp_path / "other"
-    other.write_bytes(b"other-bytes")
-    source = tmp_path / "source.jpg"
-    source.symlink_to(other)
-    with pytest.raises(OSError) as caught:  # noqa: PT011 - the errno is asserted below
-        copy_file_atomic(root, source, root / "images" / "x.jpg")
-    assert caught.value.errno == errno.ELOOP
-    assert not (root / "images" / "x.jpg").exists()
-
-
 def test_summary_shows_copied_only_when_nonzero() -> None:
     from cveta2.domain.storage import DownloadStats
 
@@ -991,6 +993,67 @@ def test_stale_folder_error_adds_the_hint_to_the_disabled_warning(tmp_path: Path
     assert len([m for m in capture_logs if "отключён" in m and "fetch --force" in m]) == 1
 
 
+def test_stale_hint_is_shown_after_a_disabled_folder_came_back_and_failed_again(
+    tmp_path: Path, capture_logs: list[str]
+) -> None:
+    root = tmp_path / "c"
+    root.mkdir()
+    folders = SharedCacheFolders([root])
+    folders.record_error(root, OSError(errno.EIO, "x"), root / "images", action="read")
+    assert folders.recheck() == ()
+    folders.record_error(root, OSError(errno.EIO, "x"), root / "task_annotations", stale=True)
+    folders.record_error(root, OSError(errno.EIO, "x"), root / "task_annotations", stale=True)
+    warnings = [m for m in capture_logs if str(root) in m]
+    assert len(warnings) == 2
+    assert "fetch --force" not in warnings[0]
+    assert "fetch --force" in warnings[1]
+
+
+def test_stale_hint_is_shown_after_a_path_level_warning_without_it(tmp_path: Path, capture_logs: list[str]) -> None:
+    root = tmp_path / "c"
+    root.mkdir()
+    folders = SharedCacheFolders([root])
+    directory = root / "task_annotations"
+    folders.record_error(root, PermissionError(errno.EACCES, "x"), directory, action="read")
+    folders.record_error(root, PermissionError(errno.EACCES, "x"), directory, stale=True, action="read")
+    folders.record_error(root, PermissionError(errno.EACCES, "x"), directory, stale=True, action="read")
+    warnings = [m for m in capture_logs if str(root) in m]
+    assert len(warnings) == 2
+    assert "fetch --force" in warnings[1]
+
+
+def test_path_level_error_after_the_folder_was_disabled_says_nothing_more(
+    tmp_path: Path, capture_logs: list[str]
+) -> None:
+    root = tmp_path / "c"
+    root.mkdir()
+    folders = SharedCacheFolders([root])
+    folders.record_error(root, OSError(errno.EIO, "x"), root / "images")
+    folders.record_error(root, PermissionError(errno.EACCES, "x"), root / "images" / "o")
+    warnings = [m for m in capture_logs if str(root) in m]
+    assert len(warnings) == 1
+    assert "отключён" in warnings[0]
+    assert not any("используется дальше" in m for m in capture_logs)
+    assert folders.readable() == ()
+
+
+@_SKIP_ROOT
+def test_read_only_folder_gets_its_own_stale_hint(tmp_path: Path, capture_logs: list[str]) -> None:
+    read_only = tmp_path / "ro"
+    read_only.mkdir()
+    read_only.chmod(0o555)
+    absent = tmp_path / "absent"
+    SharedCacheFolders([read_only, absent], stale_hint=True)
+    (about_read_only,) = [m for m in capture_logs if str(read_only) in m]
+    (about_absent,) = [m for m in capture_logs if str(absent) in m]
+    assert "fetch --force" in about_read_only
+    assert "fetch --force" in about_absent
+    # Nothing "comes back" for a folder that is there: the advice names the write permission.
+    assert "вернётся" not in about_read_only
+    assert "с правом записи" in about_read_only
+    assert "вернётся" in about_absent
+
+
 @pytest.mark.parametrize("code", [errno.EROFS, errno.ENOSPC, errno.EDQUOT, errno.EIO])
 def test_folder_level_errno_is_a_folder_error_on_a_healthy_root(tmp_path: Path, code: int) -> None:
     assert is_folder_error(tmp_path, OSError(code, "x")) is True
@@ -1013,16 +1076,6 @@ def test_make_dirs_below_leaves_existing_directories_untouched(tmp_path: Path) -
     make_dirs_below(root, root / "a" / "b")
     assert stat.S_IMODE((root / "a").stat().st_mode) == 0o700
     assert (root / "a" / "b").is_dir()
-
-
-def test_copy_file_atomic_writes_the_source_bytes(tmp_path: Path) -> None:
-    root = tmp_path / "c"
-    root.mkdir()
-    source = tmp_path / "source.jpg"
-    source.write_bytes(b"image-bytes")
-    copy_file_atomic(root, source, root / "images" / "x.jpg")
-    assert (root / "images" / "x.jpg").read_bytes() == b"image-bytes"
-    assert sorted(p.name for p in (root / "images").iterdir()) == ["x.jpg"]
 
 
 def test_create_cache_folder_root_creates_last_component_only(tmp_path: Path, capture_info_logs: list[str]) -> None:
@@ -1092,7 +1145,7 @@ def test_create_cache_folder_root_reports_a_parent_it_cannot_use(tmp_path: Path,
     assert list(parent.iterdir()) == []
 
 
-@pytest.mark.parametrize("value", ["", ".", "./", "./."])
+@pytest.mark.parametrize("value", ["", ".", "./", "./.", "/", "//"])
 def test_cache_folder_entries_refuse_an_empty_value(value: str) -> None:
     with pytest.raises(Cveta2Error) as caught:
         cache_folder_entries([Path(value)])
@@ -1180,13 +1233,17 @@ def test_create_cache_folder_root_warns_when_the_mode_cannot_be_set(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_info_logs: list[str]
 ) -> None:
     root = tmp_path / "cache"
-    real_chmod = Path.chmod
+
+    def refusing_fchmod(descriptor: int, mode: int) -> None:
+        del descriptor, mode
+        raise PermissionError(errno.EPERM, "Operation not permitted")
 
     def refusing_chmod(self: Path, mode: int, *, follow_symlinks: bool = True) -> None:
-        if self == root:
-            raise PermissionError(errno.EPERM, "Operation not permitted")
-        real_chmod(self, mode, follow_symlinks=follow_symlinks)
+        del self, mode, follow_symlinks
+        raise PermissionError(errno.EPERM, "Operation not permitted")
 
+    # The mode is set on a descriptor where the platform has them, by path elsewhere.
+    monkeypatch.setattr(os, "fchmod", refusing_fchmod)
     monkeypatch.setattr(Path, "chmod", refusing_chmod)
 
     create_cache_folder_root(root)
@@ -1196,3 +1253,39 @@ def test_create_cache_folder_root_warns_when_the_mode_cannot_be_set(
     assert len(warnings) == 1
     assert "PermissionError" in warnings[0]
     assert len([m for m in capture_info_logs if str(root) in m]) == 2
+
+
+@_NEEDS_DIR_FD
+@pytest.mark.parametrize("victim_is", ["directory", "file"])
+def test_create_cache_folder_root_never_sets_the_mode_through_a_root_swapped_for_a_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_logs: list[str], victim_is: str
+) -> None:
+    parent = tmp_path / "disk"
+    parent.mkdir()
+    victim = tmp_path / "victim"
+    if victim_is == "directory":
+        victim.mkdir()
+        victim.chmod(0o700)
+    else:
+        victim.write_bytes(b"key")
+        victim.chmod(0o600)
+    before = stat.S_IMODE(victim.stat().st_mode)
+    root = parent / "cache"
+    real_mkdir = Path.mkdir
+    swapped: list[Path] = []
+
+    def mkdir_then_swap(self: Path, *args: Any, **kwargs: Any) -> None:
+        real_mkdir(self, *args, **kwargs)
+        if self == root and not swapped:
+            # Another user who can write the parent directory swaps the new root for a link.
+            swapped.append(self)
+            root.rename(parent / "moved")
+            root.symlink_to(victim)
+
+    monkeypatch.setattr(Path, "mkdir", mkdir_then_swap)
+
+    create_cache_folder_root(root)
+
+    assert swapped == [root]
+    assert stat.S_IMODE(victim.stat().st_mode) == before
+    assert len([m for m in capture_logs if "права 2775" in m and str(root) in m]) == 1

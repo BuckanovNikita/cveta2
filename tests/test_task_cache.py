@@ -1837,7 +1837,33 @@ class TestSharedCacheFolders:
         assert self._entries(b, fake) == []
         assert fake_s3.delete_calls == []
         assert fake_s3.list_requests == []
-        assert len([m for m in capture_logs if "Кэш задачи" in m]) == 1
+        warnings = [m for m in capture_logs if "Кэш задачи" in m]
+        assert len(warnings) == 1
+        # The folders were cleared: the warning must not say that nothing was.
+        assert "не очищен:" not in warnings[0]
+        assert "очищен только в общих каталогах кэша" in warnings[0]
+
+    def test_invalidate_local_entry_names_the_folders_it_cleared_when_the_s3_cache_cannot_be_used(
+        self, normal_fake: LoadedFixtures, tmp_path: Path, isolated_config_path: Path, capture_logs: list[str]
+    ) -> None:
+        fake = normal_fake
+        a, b = self._configure(fake, tmp_path, isolated_config_path)
+        _fetch_task_cached(FakeCvatApi(fake), fake, tmp_path / "out", FetchOptions())
+        assert self._entries(a, fake)
+        assert self._entries(b, fake)
+
+        def unusable_s3_cache(*_args: object, **_kwargs: object) -> None:
+            raise Cveta2Error("the S3 place of the annotation cache cannot be used")
+
+        with patch.object(S3CacheBackend, "from_cloud_storage", unusable_s3_cache):
+            invalidate_local_entry(fake.project.id, fake.tasks[0].id, fake.project.name, _PROJECT_STORAGE)
+
+        assert self._entries(a, fake) == []
+        assert self._entries(b, fake) == []
+        warnings = [m for m in capture_logs if "S3-кэш задачи" in m]
+        assert len(warnings) == 1
+        assert "общие каталоги кэша" in warnings[0]
+        assert "локальный кэш" not in warnings[0]
 
     def test_public_invalidate_local_entry_warns_on_an_invalid_global_file(
         self,

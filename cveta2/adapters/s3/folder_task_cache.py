@@ -201,8 +201,11 @@ class FolderTaskCache:
         """Remove every entry of *task_id* from every schema version of every writable folder, then from S3.
 
         Only a task mutation calls this. Without ``strict`` nothing is
-        raised: a folder that cannot be cleared is reported to the folder
-        set. With ``strict=True`` (before the mutation) every folder is
+        raised: a folder that fails as a whole is reported to the folder
+        set with the stale-entries hint, and a directory whose entries could
+        not be listed or removed gets its own warning that says so, because
+        a later fetch would trust what stayed there. With ``strict=True``
+        (before the mutation) every folder is
         tried again first, a folder that is unavailable or fails as a whole
         only gets the stale-entries warning, and the call raises when a task
         directory that can be reached still holds entries, when the task
@@ -229,19 +232,50 @@ class FolderTaskCache:
         """Return the task's entry directory in *root*, joined lexically."""
         return root.joinpath(*self._relative, f"task_{task_id}")
 
-    def _task_dirs(self, root: Path, task_id: int) -> list[Path]:
+    def _task_dirs(self, root: Path, task_id: int, skipped: list[OSError] | None = None) -> list[Path]:
         """Return the task's entry directory under every schema version of *root*.
 
         Each level is listed and only real directories are entered: a
         symlinked level is skipped, never followed (``glob`` would follow it).
-        Every directory is found before the caller removes one.
+        Every directory is found before the caller removes one. With
+        *skipped* a schema version whose levels cannot be listed is left out
+        and its error is appended there, so the other versions are still
+        found; without it the error is raised.
         """
-        return [
-            task_dir
-            for version in _real_dirs(root, root / TASKS_SUBDIR, lambda name: name.startswith("v"))
-            for project in _real_dirs(root, version, lambda name: name == self._project_dir)
-            for task_dir in _real_dirs(root, project, lambda name: name == f"task_{task_id}")
-        ]
+        found: list[Path] = []
+        for version in _real_dirs(root, root / TASKS_SUBDIR, lambda name: name.startswith("v")):
+            try:
+                found += [
+                    task_dir
+                    for project in _real_dirs(root, version, lambda name: name == self._project_dir)
+                    for task_dir in _real_dirs(root, project, lambda name: name == f"task_{task_id}")
+                ]
+            except OSError as error:
+                if skipped is None:
+                    raise
+                skipped.append(error)
+        return found
+
+    def _warn_left(self, root: Path, task_id: int, directory: Path, error: OSError) -> None:
+        """Say that the task's entries stayed in *directory* of a folder that is still in use.
+
+        The folder goes on serving them, and a later fetch would trust them
+        and copy them into the other folders, so the user is told what to
+        repair and that the entries have to be written again afterwards.
+        """
+        logger.warning(
+            f"Общий каталог кэша {root}: записи кэша аннотаций задачи {task_id} не удалены из {directory} "
+            f"({type(error).__name__}); исправьте права в этом каталоге, затем выполните cveta2 fetch --force."
+        )
+
+    def _unlisted(self, root: Path, task_id: int, error: OSError) -> bool:
+        """Report a level of the task's entries that could not be listed; tell whether *root* failed as a whole."""
+        if is_folder_error(root, error):
+            self._folders.record_error(root, error, root / TASKS_SUBDIR, stale=True, action="read")
+            return True
+        named = isinstance(error.filename, str) and Path(error.filename).is_absolute()
+        self._warn_left(root, task_id, Path(error.filename) if named else root / TASKS_SUBDIR, error)
+        return False
 
     def _clear(self, root: Path, task_id: int, *, strict: bool) -> None:
         """Remove the task's directories from *root*; strict removal raises when entries remain.
@@ -249,22 +283,12 @@ class FolderTaskCache:
         A level that cannot be listed may hide entries a later fetch would
         trust, so strict removal raises for it too. Only a failure of the
         whole folder, or a level that is a link or not a directory (which no
-        reader passes either), is reported and left behind.
+        reader passes either), is reported and left behind. Removal after
+        the change never raises: it clears every schema version it can
+        list, and what it could not list or remove is reported as left.
         """
-        try:
-            task_dirs = self._task_dirs(root, task_id)
-        except OSError as error:
-            if strict and not (is_folder_error(root, error) or _is_refused_level(error)):
-                raise
-            self._folders.record_error(root, error, root / TASKS_SUBDIR, stale=strict, action="read")
-            return
-        if not task_dirs:
-            # Nothing found may mean the root went away after the folders were checked (a disk unmounted).
-            gone = FileNotFoundError(errno.ENOENT, "shared cache folder root is gone")
-            if is_folder_error(root, gone):
-                self._folders.record_error(root, gone, root, stale=True, action="read")
-            return
-        for task_dir in task_dirs:
+        task_dirs = self._found(root, task_id, strict=strict)
+        for task_dir in task_dirs or ():
             if strict:
                 if not self._remove_strictly(root, task_id, task_dir):
                     return
@@ -274,13 +298,44 @@ class FolderTaskCache:
             except FileNotFoundError:
                 continue
             except OSError as error:
-                self._folders.record_error(root, error, task_dir)
+                if is_folder_error(root, error):
+                    self._folders.record_error(root, error, task_dir, stale=True)
+                    return
+                self._warn_left(root, task_id, task_dir, error)
+
+    def _found(self, root: Path, task_id: int, *, strict: bool) -> list[Path] | None:
+        """List the task's directories in *root* for removal; None when *root* failed as a whole.
+
+        What could not be listed is reported here. Strict removal raises
+        for it instead, unless the whole folder failed or the level is one
+        no reader passes.
+        """
+        skipped: list[OSError] = []
+        try:
+            task_dirs = self._task_dirs(root, task_id, None if strict else skipped)
+        except OSError as error:
+            if strict and not (is_folder_error(root, error) or _is_refused_level(error)):
+                raise
+            self._unlisted(root, task_id, error)
+            return None
+        for unlisted in skipped:
+            if self._unlisted(root, task_id, unlisted):
+                # The whole folder is switched off: its warning carries the stale-entries hint.
+                return None
+        if not task_dirs and not skipped:
+            # Nothing found may mean the root went away after the folders were checked (a disk unmounted).
+            gone = FileNotFoundError(errno.ENOENT, "shared cache folder root is gone")
+            if is_folder_error(root, gone):
+                self._folders.record_error(root, gone, root, stale=True, action="read")
+        return task_dirs
 
     def _remove_strictly(self, root: Path, task_id: int, task_dir: Path) -> bool:
         """Remove one task directory before the task changes; return False when *root* failed as a whole.
 
         A removal that races with another user's run is tried again. An
-        error is raised only while the directory still holds entries.
+        error is raised only while the directory still holds entries. A
+        level that became a link meanwhile hides them from every reader, so
+        the command goes on, with the warning that they were not removed.
         """
         for _ in range(_REMOVAL_ATTEMPTS):
             try:
@@ -296,6 +351,8 @@ class FolderTaskCache:
             return False
         if self._holds_entries(root, task_id, task_dir):
             raise failure
+        if _is_refused_level(failure):
+            self._warn_left(root, task_id, task_dir, failure)
         return True
 
     def _holds_entries(self, root: Path, task_id: int, task_dir: Path) -> bool:

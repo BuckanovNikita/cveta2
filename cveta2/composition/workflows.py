@@ -143,22 +143,31 @@ def invalidate_local_entry(  # noqa: PLR0913 - the public call plus the command'
     It runs after a successful remote write, so expected failures warn and
     never raise: a broken mirror still drops the local entry, and cache
     settings that cannot be read still clear the folders the command opened.
+    Each warning says what was cleared and what was not.
     """
     try:
         settings = CacheConfig.load(config_path).for_project(project_name, project_id)
         if folders is None:
             folders = open_cache_folders(config_path)
     except (Cveta2Error, OSError) as error:
-        if folders is not None:
-            # Clearing the command's folders needs no settings; only the S3 mirror does.
-            FolderTaskCache(folders, project_id).invalidate(task_id)
-        logger.warning(f"Кэш задачи {task_id} не очищен: не удалось прочитать настройки кэша ({error}).")
+        if folders is None:
+            logger.warning(f"Кэш задачи {task_id} не очищен: не удалось прочитать настройки кэша ({error}).")
+            return
+        # Clearing the command's folders needs no settings; only the S3 mirror does.
+        FolderTaskCache(folders, project_id).invalidate(task_id)
+        logger.warning(
+            f"Кэш задачи {task_id} очищен только в общих каталогах кэша: не удалось прочитать настройки кэша "
+            f"({error}); кэш аннотаций в S3, если он настроен, не очищен."
+        )
         return
     factory = FolderCacheFactory()
     try:
         cache = factory.create(project_id, cs_info, settings, local_only=is_cache_disabled(), folders=folders)
     except Cveta2Error as error:
-        logger.warning(f"S3-кэш задачи {task_id} не очищен: {error} — очищен только локальный кэш.")
+        if folders is None:
+            logger.warning(f"S3-кэш задачи {task_id} не очищен: {error} — очищен только локальный кэш.")
+        else:
+            logger.warning(f"S3-кэш задачи {task_id} не очищен: {error} — очищены только общие каталоги кэша.")
         cache = factory.create(project_id, None, settings, local_only=True, folders=folders)
     cache.invalidate(task_id)
 

@@ -54,6 +54,12 @@ _STALE_HINT = (
     " В нём могут остаться неактуальные записи кэша аннотаций изменяемых задач; "
     "когда каталог вернётся, выполните cveta2 fetch --force."
 )
+# A read-only folder did not go away, and this user's own run cannot rewrite its entries.
+_STALE_HINT_READ_ONLY = (
+    " В нём могут остаться неактуальные записи кэша аннотаций изменяемых задач; "
+    "когда в него снова можно будет писать, выполните cveta2 fetch --force "
+    "(это может сделать участник с правом записи)."
+)
 
 
 def folder_state(root: Path) -> FolderState:
@@ -85,7 +91,7 @@ def _warn_state(root: Path, state: FolderState, *, stale: bool) -> None:
     if state == "read_only":
         logger.warning(
             f"Общий каталог кэша {root} доступен только для чтения — новые файлы в него не записываются."
-            + (_STALE_HINT if stale else "")
+            + (_STALE_HINT_READ_ONLY if stale else "")
         )
         return
     reason = _STATE_REASONS[state]
@@ -160,25 +166,34 @@ class SharedCacheFolders:
 
         A folder-level error switches the folder off for reads and writes
         and is announced once per folder per run; any other error is
-        announced once per directory and the folder stays in use. *action*
-        says whether a write or a read (a look counts as a read) failed: it
-        only words the warning of one directory, and a directory is
-        announced once whichever of the two failed there first.
+        announced once per directory and the folder stays in use. An error
+        of one path in a folder that is already switched off says nothing
+        new: the folder is not "still in use". *action* says whether a
+        write or a read (a look counts as a read) failed: it only words the
+        warning of one directory, and a directory is announced once
+        whichever of the two failed there first.
+
+        With *stale* the warning carries the stale-entries hint. A folder
+        that was announced without the hint (an earlier error that changed
+        no task) is announced once more, so the hint is never lost.
         """
         folder_level = is_folder_error(root, error)
         with self._lock:
-            if folder_level:
+            hint_due = stale and root not in self._stale_warned
+            # Switched off by this error or by an earlier one: nothing below it is used any more.
+            off = folder_level or root in self._disabled
+            if off:
                 self._disabled.add(root)
-                first = root not in self._disabled_warned
+                first = root not in self._disabled_warned or hint_due
                 self._disabled_warned.add(root)
             else:
-                first = (root, directory) not in self._path_warned
+                first = (root, directory) not in self._path_warned or hint_due
                 self._path_warned.add((root, directory))
             if first and stale:
                 self._stale_warned.add(root)
         if not first:
             return
-        if folder_level:
+        if off:
             logger.warning(
                 f"Общий каталог кэша {root} отключён до конца команды: {type(error).__name__}."
                 + (_STALE_HINT if stale else "")
@@ -615,17 +630,6 @@ def open_directory_below(root: Path, directory: Path) -> Iterator[int | None]:
         os.close(descriptor)
 
 
-def copy_file_atomic(root: Path, source: Path, destination: Path) -> None:
-    """Copy the bytes of *source* to *destination* below *root* through ``write_file_atomic``.
-
-    Only the last component of *source* is guarded here
-    (``read_file_nofollow``): the caller checked the levels of the source's
-    folder. A caller that needs the full guard on both sides reads with
-    ``read_file_below`` and writes with ``write_file_atomic``.
-    """
-    write_file_atomic(root, destination, read_file_nofollow(source))
-
-
 class CacheFolderRootError(ManagedError):
     """The root of a shared cache folder cannot be created by ``setup``."""
 
@@ -680,7 +684,10 @@ def create_cache_folder_root(root: Path) -> None:
     directory, or a symlink to one, is accepted as it is, also when another
     process creates it first. A new root gets ``0o2775`` so every user of the
     folder can write beside the others; a mode that cannot be set is reported
-    with a warning and the root is kept.
+    with a warning and the root is kept. Where the platform has directory
+    descriptors the mode is set on a descriptor opened without following a
+    link, so a root swapped for a link right after its creation is reported
+    the same way and what the link names keeps its mode.
     """
     check_cache_folder_root(root)
     try:
@@ -696,7 +703,16 @@ def create_cache_folder_root(root: Path) -> None:
     except OSError as error:
         raise CacheFolderRootError(f"Cannot create shared cache folder {root}: {type(error).__name__}") from error
     try:
-        root.chmod(_DIR_MODE)
+        if _walks_by_descriptor() and hasattr(os, "fchmod"):
+            # By descriptor and never through a link: a user who can write the parent directory
+            # could swap the new root for a link to another directory before the mode is set.
+            descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                os.fchmod(descriptor, _DIR_MODE)
+            finally:
+                os.close(descriptor)
+        else:
+            root.chmod(_DIR_MODE)
     except OSError as error:
         logger.warning(f"Не удалось выставить права 2775 на общий каталог кэша {root}: {type(error).__name__}")
     logger.info(f"Создан общий каталог кэша {root}")

@@ -72,6 +72,14 @@ def test_cache_folders_rejects_invalid_entries(tmp_path: Path, folders: list[str
     assert not any(folder.strip("/") in str(caught.value) for folder in folders)
 
 
+@pytest.mark.parametrize("folders", [["/"], ["//"], ["/mnt/c", "/"]])
+def test_cache_folders_rejects_the_filesystem_root(tmp_path: Path, folders: list[str]) -> None:
+    team = _team(tmp_path, cache_folders=folders)
+    with pytest.raises(ManagedError) as caught:
+        load_global_config(tmp_path / "config.yaml", team)
+    assert "fields: cache_folders" in str(caught.value)
+
+
 @pytest.mark.parametrize("value", [None, []])
 def test_cache_folders_null_or_empty_means_not_configured(tmp_path: Path, value: object) -> None:
     assert load_global_config(tmp_path / "config.yaml", _team(tmp_path, cache_folders=value)).cache_folders == []

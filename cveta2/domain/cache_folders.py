@@ -34,6 +34,9 @@ def validate_cache_folders(values: Sequence[str]) -> list[str]:
                 "cache_folders entries must be absolute paths without a leading '~' and without '.' or '..' components"
             )
     keys = [cache_folder_key(value) for value in values]
+    if PurePosixPath("/") in keys:
+        # "$CACHE_DIR/" with the variable unset: every command would then use the top of the filesystem.
+        raise ValueError("cache_folders entries must not be the filesystem root")
     for index, outer in enumerate(keys):
         # Equal keys are relative to one another, so one test covers duplicates and nesting.
         if any(inner.is_relative_to(outer) for position, inner in enumerate(keys) if position != index):
