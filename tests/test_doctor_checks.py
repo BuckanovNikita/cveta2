@@ -559,3 +559,20 @@ def test_scan_permissions_fix_never_follows_a_path_replaced_after_the_check(
     assert stat.S_IMODE(secret.stat().st_mode) == 0o600
     assert result.fixed == 0
     assert [path for path, _ in result.broken_files] == [entry]
+
+
+def test_scan_permissions_fix_repairs_own_paths_in_a_folder(tmp_path: Path) -> None:
+    root = tmp_path / "a"
+    root.mkdir()
+    root.chmod(0o2775)
+    entry = root / "x.jpg"
+    entry.write_bytes(b"x")
+    entry.chmod(0o600)
+    sub = root / "sub"
+    sub.mkdir()
+    sub.chmod(0o700)
+    result = _scan_permissions(root, fix=True, skip_symlinks=True)
+    assert result.fixed == 2
+    assert result.broken == []
+    assert stat.S_IMODE(entry.stat().st_mode) == 0o660
+    assert stat.S_IMODE(sub.stat().st_mode) & 0o777 == 0o770
