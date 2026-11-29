@@ -7,6 +7,7 @@ from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import timedelta
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import override
 from unittest.mock import MagicMock
@@ -16,6 +17,7 @@ import pytest
 import urllib3.exceptions
 from cvat_sdk import Client
 from cvat_sdk.api_client.exceptions import ApiException
+from urllib3 import HTTPHeaderDict
 from urllib3.util import Retry
 
 from cveta2.adapters.config.settings import CvatConfig
@@ -30,12 +32,12 @@ from cveta2.domain.errors import CvatApiError, CvatRequestDiagnostics, Cveta2Err
 from cveta2.exceptions import CvatRequestDiagnostics as PublicDiagnostics
 from tests.helpers import make_task
 
-type Reply = tuple[int, dict[str, str], bytes]
+type Reply = tuple[int, dict[str, str] | HTTPHeaderDict, bytes]
 type Route = Callable[[str, str], Reply]
 
 
 @contextmanager
-def _server(route: Route) -> Iterator[tuple[str, list[tuple[str, str]]]]:
+def _server(route: Route, *, received_cookies: list[str] | None = None) -> Iterator[tuple[str, list[tuple[str, str]]]]:
     calls: list[tuple[str, str]] = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -50,6 +52,8 @@ def _server(route: Route) -> Iterator[tuple[str, list[tuple[str, str]]]]:
 
         def respond(self) -> None:
             calls.append((self.command, self.path))
+            if received_cookies is not None:
+                received_cookies.append(self.headers.get("Cookie", ""))
             status, headers, body = route(self.command, self.path)
             self.send_response(status)
             self.send_header("Content-Length", str(len(body)))
@@ -73,7 +77,7 @@ def _server(route: Route) -> Iterator[tuple[str, list[tuple[str, str]]]]:
         thread.join(timeout=5)
 
 
-def _json_reply(status: int, data: object, request_id: str = "request-123") -> Reply:
+def _json_reply(status: int, data: object, request_id: str = "request-123") -> tuple[int, dict[str, str], bytes]:
     return (
         status,
         {"Content-Type": "application/json", "X-Request-Id": request_id},
@@ -732,6 +736,47 @@ def test_a_cookie_flag_does_not_blank_the_request_id() -> None:
         assert ("X-Request-Id", request_id) in diagnostic.request_ids
         assert "Worker 11 failed." in diagnostic.response_summary
         assert "session-private-value" not in str(caught.value)
+
+
+def test_sdk_session_cookies_preserve_request_id_and_redact_credentials() -> None:
+    session = "synthetic-session-value"
+    csrf = "synthetic-csrf-value"
+    request_id = "1dafa591-eed1-4fce-88e8-1ae19b1fd2a8"
+    received: list[str] = []
+
+    def route(method: str, path: str) -> Reply:
+        if (method, path.rstrip("/")) == ("POST", "/api/auth/login"):
+            status, headers, body = _json_reply(200, {"key": "synthetic-login-key"})
+            login_headers = HTTPHeaderDict(headers)
+            for cookie in (
+                f"csrftoken={csrf}; Max-Age=31449600; Path=/; SameSite=Lax",
+                "sessionfresh=1; HttpOnly; Max-Age=86400; Path=/; SameSite=Lax",
+                f"sessionid={session}; HttpOnly; Max-Age=1209600; Path=/; SameSite=Lax",
+            ):
+                login_headers.add("Set-Cookie", cookie)
+            return status, login_headers, body
+        return _json_reply(500, {"detail": f"Worker 11 failed with {session} and {csrf}."}, request_id)
+
+    with _server(route, received_cookies=received) as (host, calls), Client(host, check_server_version=False) as client:
+        client.login(("test-user", "synthetic-password"))
+        with pytest.raises(CvatApiError) as caught:
+            SdkCvatApiAdapter(client).get_task_annotations(7)
+
+    assert [(method, path.rstrip("/")) for method, path in calls] == [
+        ("POST", "/api/auth/login"),
+        ("GET", "/api/tasks/7/annotations"),
+    ]
+    cookies = SimpleCookie(received[1])
+    assert {key: morsel.value for key, morsel in cookies.items()} == {
+        "csrftoken": csrf,
+        "sessionfresh": "1",
+        "sessionid": session,
+    }
+    diagnostic = caught.value.diagnostics
+    assert diagnostic is not None
+    assert ("X-Request-Id", request_id) in diagnostic.request_ids
+    assert "Worker 11 failed with [redacted] and [redacted]." in diagnostic.response_summary
+    assert all(secret not in str(caught.value) for secret in (session, csrf))
 
 
 def test_undeserializable_payload_becomes_cvat_api_error() -> None:

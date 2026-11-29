@@ -12,6 +12,14 @@ _Russian_: ответственность за внешние операции
 
 ## Development and verification
 
+**Verified error quote**:
+A documented diagnostic that includes the complete wording and punctuation cveta2 emits, in order. Example values occupy actual substitution points. The page identifies any quoted text supplied by an external service as example output.
+_Russian_: проверенная цитата сообщения об ошибке
+
+**Contract change**:
+A change to a documented promise about observable cveta2 behavior. Examples include a command's exit status, the JSON it writes to stdout, a file it creates and the wording of a quoted diagnostic.
+_Russian_: изменение контракта
+
 **Affected unit tests**:
 The unit tests selected for the current worktree using its recorded test dependencies. A full unit run exercises the entire unit suite and refreshes that history.
 _Russian_: затронутые модульные тесты
