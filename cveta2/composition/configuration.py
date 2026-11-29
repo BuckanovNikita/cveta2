@@ -28,7 +28,6 @@ from cveta2.adapters.config.project import (
     optional_global_config,
     optional_project_config,
     project_config_path,
-    project_key_for,
     read_config,
     read_local_overrides,
     write_local_overrides,
@@ -82,6 +81,7 @@ from cveta2.domain.managed.overrides import (
     apply_local_overrides,
     override_leaves,
 )
+from cveta2.domain.managed.project_keys import project_key_for
 
 __all__ = [
     "CONFIG_DIR",

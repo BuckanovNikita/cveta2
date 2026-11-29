@@ -13,7 +13,6 @@ from cveta2.adapters.config.project import (
     find_project_key,
     load_global_config,
     load_project_config,
-    project_key_for,
     read_config,
     write_local_overrides,
     write_shared_project_fields,
@@ -221,11 +220,6 @@ def test_writer_writes_an_unattached_file_by_explicit_path(tmp_path: Path) -> No
 
     assert read_config(global_file)["local_overrides"] is True
     assert cfg.read_bytes() == before
-
-
-def test_project_key_for_follows_the_migration_rule() -> None:
-    assert project_key_for("Retail shelves", 123) == "project-123"
-    assert project_key_for("retail", 123) == "retail"
 
 
 def test_find_project_key_by_key_name_or_id(tmp_path: Path) -> None:

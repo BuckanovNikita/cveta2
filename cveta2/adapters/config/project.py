@@ -9,7 +9,6 @@ personal layouts are detected here and migrated by
 
 import copy
 import os
-import re
 import secrets
 import shlex
 import stat
@@ -594,13 +593,7 @@ def _shared_policy_lock(path: Path) -> Iterator[None]:
         os.close(descriptor)
 
 
-_PROJECT_KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 _GLOBAL_SETTINGS = frozenset({"local_overrides", "cvat.host", "cvat.organization", "cache_folders"})
-
-
-def project_key_for(name: str, project_id: int) -> str:
-    """Key a project by its CVAT name when that is a safe identifier, else by its ID."""
-    return name if _PROJECT_KEY.fullmatch(name) else f"project-{project_id}"
 
 
 def find_project_key(config: ProjectConfig, spec: str) -> str | None:

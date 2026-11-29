@@ -619,6 +619,21 @@ def test_global_adds_definitions_by_live_id_and_name(tmp_path: Path) -> None:
     assert projects["shelves"].id == 322
 
 
+def test_global_keys_a_taken_or_all_digits_name_by_id(tmp_path: Path) -> None:
+    cfg, _ = attached(tmp_path)  # the global file already has `retail`, id 123
+    names = {400: "retail", 401: "2024"}
+    client = mock_client_ctx()
+    client.get_project.side_effect = lambda project_id: ProjectInfo(id=project_id, name=names[project_id])
+    with patch_cli_client(client, config=CFG):
+        run(cfg, "--global", "--project", "400", "--sync-root", "s3://b/a")
+        run(cfg, "--global", "--project", "401", "--sync-root", "s3://b/b")
+    projects = load_global_config(cfg).projects
+    assert (projects["project-400"].id, projects["project-400"].sync_root) == (400, "s3://b/a")
+    assert projects["project-401"].id == 401
+    assert projects["retail"].id == 123
+    assert "2024" not in projects
+
+
 def test_global_adds_a_definition_named_by_cvat(tmp_path: Path) -> None:
     cfg, _ = attached(tmp_path)
 

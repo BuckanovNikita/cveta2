@@ -565,7 +565,7 @@ def _setup_project(
             f"Нет описания проекта {spec} в общей конфигурации; добавьте его: "
             f"cveta2 setup --global --project {shlex.quote(spec)}"
         )
-    key = project_key_for(name, project_id)
+    key = project_key_for(name, project_id, config.projects.keys())
     logger.info(f"Новое описание проекта {key}: id={project_id}")
     return key, {key: ProjectDefinition(id=project_id)}
 

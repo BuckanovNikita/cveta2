@@ -501,6 +501,16 @@ def test_global_wizard_adds_a_new_project_definition(tmp_path: Path, monkeypatch
     assert gamma.publication.empty_classes == [12, 13]
 
 
+def test_global_wizard_keys_a_taken_name_by_id(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cfg = tmp_path / "config.yaml"
+    write_cache_config(cfg, {})  # the global file has alpha (1) and beta (2)
+    monkeypatch.setattr(setup_cmd, "resolve_setup_project", lambda *_args: (400, "alpha"))
+    run_wizard(monkeypatch, cfg, _ALPHA_TEAM_ANSWERS, "--global", "-p", "400")
+    projects = load_global_config(cfg).projects
+    assert projects["project-400"].id == 400
+    assert projects["alpha"].id == 1
+
+
 def test_global_wizard_without_changes_leaves_the_file_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cfg = tmp_path / "config.yaml"
     write_cache_config(cfg, {})
