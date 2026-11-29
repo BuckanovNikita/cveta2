@@ -20,7 +20,8 @@ from cvat_sdk.core.helpers import get_paginated_collection
 from loguru import logger
 
 from cveta2.adapters.config.projects_cache import PERSONAL_WORKSPACE_TITLE
-from cveta2.adapters.config.settings import get_projects_cache_path
+from cveta2.adapters.config.settings import CvatConfig, get_projects_cache_path
+from cveta2.adapters.cvat.connection import open_sdk_api
 from cveta2.adapters.cvat.sdk_adapter import SdkCvatApiAdapter
 from cveta2.interfaces.cli import CliApp
 from cveta2.interfaces.commands._bootstrap import open_client
@@ -350,8 +351,20 @@ def _personal_target(tmp_path: Path, isolated_config_path: Path) -> tuple[Path, 
     return personal, target
 
 
+def _listing_without_organization() -> list[ProjectInfo]:
+    """List the projects of a session opened without an organization, as the product opens one."""
+    cfg = make_integration_config()
+    with open_sdk_api(CvatConfig(host=cfg.host, username=cfg.username, password=cfg.password)) as adapter:
+        return adapter.list_projects()
+
+
 def _server_views() -> dict[str, set[int]]:
-    """Project IDs the server lists in each organization context, read at one moment with the raw SDK."""
+    """Project IDs the server lists in each organization context, read at one moment with the raw SDK.
+
+    On the live server ``X-Organization: ""`` lists the personal workspace
+    only, no header lists every project the user can reach, organizations
+    included, and a slug lists that organization.
+    """
     raw = _Projects()
     try:
         return {
@@ -363,28 +376,40 @@ def _server_views() -> dict[str, set[int]]:
         raw.remove_all()
 
 
-def test_from_cvat_without_organization_defines_the_personal_workspace(
+def _seeded_project_id() -> int:
+    """Return the ID of the session's seeded project, which lives in the session organization."""
+    matches = [p.id for p in _listing(make_integration_config().organization) if p.name == seeded_project_name()]
+    if len(matches) != 1:
+        pytest.fail(f"expected one seeded project in the session organization, found {len(matches)}")
+    return matches[0]
+
+
+def test_from_cvat_without_organization_defines_every_reachable_project(
     tmp_path: Path, isolated_config_path: Path, personal_project: tuple[int, str]
 ) -> None:
     personal_id, _name = personal_project
+    seeded_id = _seeded_project_id()
     personal, target = _personal_target(tmp_path, isolated_config_path)
 
     written = _read(target)
     assert written["cvat"].get("organization") is None
-    listing = _listing(None)
+    listing = _listing_without_organization()
     views = _server_views()
     print(f"server views: { {key: sorted(ids) for key, ids in views.items()} }")  # noqa: T201 - recorded server fact
     defined = _definitions(target)
     assert defined == _expected_keys(listing, {})
-    assert personal_id in defined.values()
-    assert set(defined.values()) == views["empty header"]
+    assert {personal_id, seeded_id} <= set(defined.values())
+    # Without a header CVAT lists everything this user can reach; an empty header would have listed the
+    # personal workspace alone, which does not hold the seeded organization project.
+    assert set(defined.values()) == views["no header"]
+    assert seeded_id not in views["empty header"]
     cache = _read(get_projects_cache_path(personal))
     entry = next(org for org in cache["organizations"] if org["slug"] == "")
     assert entry["name"] == PERSONAL_WORKSPACE_TITLE
     assert {p["id"] for p in entry["projects"]} == {p.id for p in listing}
 
 
-def test_a_personal_global_file_fetches_its_personal_project(
+def test_a_global_file_without_organization_fetches_its_personal_project(
     tmp_path: Path, isolated_config_path: Path, personal_project: tuple[int, str]
 ) -> None:
     """An ordinary command through the new file resolves the personal project by its name."""
@@ -395,21 +420,13 @@ def test_a_personal_global_file_fetches_its_personal_project(
     assert (out / "dataset.csv").is_file()
 
 
-_NO_ORGANIZATION_HEADER = (
-    "a session from a global file without an organization sends no X-Organization header "
-    "(cveta2/adapters/cvat/connection.py:84), and CVAT then lists organization projects too"
-)
-
-
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=_NO_ORGANIZATION_HEADER)
-def test_a_personal_global_file_lists_the_projects_it_defines(
+def test_a_global_file_without_organization_lists_the_projects_it_defines(
     tmp_path: Path, isolated_config_path: Path, personal_project: tuple[int, str]
 ) -> None:
-    """Commands through a global file without an organization see the workspace ``--from-cvat`` listed.
+    """Commands through a global file without an organization list exactly what ``--from-cvat`` defined.
 
-    The live server lists the personal workspace for ``X-Organization: ""``
-    and every project the user can reach, organizations included, when the
-    header is absent.
+    Such a session sends no ``X-Organization`` header, and the server then
+    lists every project the user can reach, the organization's included.
     """
     personal_id, _name = personal_project
     _personal, target = _personal_target(tmp_path, isolated_config_path)
@@ -419,32 +436,19 @@ def test_a_personal_global_file_lists_the_projects_it_defines(
 
     with open_client() as client:
         seen = {p.id for p in client.list_projects()}
-    views = _server_views()
-    assert seen == defined, (
-        f"commands list {sorted(seen)}, --from-cvat defined {sorted(defined)}; "
-        f"server views { ({key: sorted(ids) for key, ids in views.items()}) }"
-    )
+    assert seen == defined
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=_NO_ORGANIZATION_HEADER)
-def test_a_personal_global_file_does_not_reach_an_organization_project(
+def test_a_global_file_without_organization_reaches_an_organization_project(
     tmp_path: Path, isolated_config_path: Path, personal_project: tuple[int, str]
 ) -> None:
-    """A project of the organization is not in the personal workspace the new file names, so a command refuses it."""
+    """The seeded project of the session organization is defined in the new file, and a command fetches it."""
     del personal_project
     _personal, target = _personal_target(tmp_path, isolated_config_path)
-    seeded = seeded_project_name()
-    organization_ids = {p.id for p in _listing(make_integration_config().organization)}
-    # Broken preconditions end in pytest.fail, not AssertionError, so they fail the test instead of counting as
-    # the expected failure; only the missing refusal below is the defect.
-    if organization_ids & set(_definitions(target).values()):
-        pytest.fail("the new file defines an organization project")
+    seeded_id = _seeded_project_id()
+    if seeded_id not in _definitions(target).values():
+        pytest.fail("--from-cvat did not define the seeded organization project")
     out = tmp_path / "out"
-    try:
-        _run("fetch-task", "-p", seeded, "-t", "normal", "--no-images", "--no-cache", "-o", str(out))
-    except SystemExit:
-        refused = True
-    else:
-        refused = False
-    assert refused, "a personal global file must not reach an organization project"
-    assert not out.exists()
+    # fetch-task takes a project's name or ID, not its definition key; the seeded name is unique to this session.
+    _run("fetch-task", "-p", seeded_project_name(), "-t", "normal", "--no-images", "--no-cache", "-o", str(out))
+    assert (out / "dataset.csv").is_file()

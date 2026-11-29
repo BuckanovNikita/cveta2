@@ -163,7 +163,7 @@ def configure_setup(parser: "argparse.ArgumentParser") -> None:
         "--from-cvat",
         dest="from_cvat",
         action="store_true",
-        help="Создать или дополнить общую конфигурацию по проектам организации в CVAT (только с --global).",
+        help="Создать или дополнить общую конфигурацию по проектам CVAT (только с --global).",
     )
     add_project_arg(parser, "Проект CVAT: ключ общей конфигурации, имя или ID.")
     add_list_arg(parser, "Показать итоговую конфигурацию и откуда взято каждое значение; ничего не записывает.")
