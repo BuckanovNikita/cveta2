@@ -533,6 +533,12 @@ def _read_shared_bytes(path: Path) -> bytes:
         raise ManagedError(f"Cannot read configuration {path}: {type(error).__name__}") from error
 
 
+_LOCK_MODE_HINT = (
+    "; the lock file must be readable and writable for everyone who writes the shared configuration: "
+    "fix its mode, or remove it while no cveta2 command is writing that configuration"
+)
+
+
 def _check_shared_policy_lock(descriptor: int, lock_path: Path) -> None:
     """Reject links, special files and a lock name replaced while it was opened."""
     opened = os.fstat(descriptor)
@@ -587,15 +593,13 @@ def _shared_policy_lock(path: Path) -> Iterator[None]:
     lock_path = path.with_name(f".{path.name}.lock")
     try:
         descriptor = _open_shared_policy_lock(path, lock_path)
-    except PermissionError as error:
-        # An older version gave the lock of a read-only shared file a read-only mode.
-        raise ManagedError(
-            f"Cannot open shared configuration lock {lock_path}: {type(error).__name__}; "
-            "the lock file must be readable and writable for everyone who writes the shared configuration: "
-            "fix its mode, or remove it while no cveta2 command is writing that configuration"
-        ) from error
     except OSError as error:
-        raise ManagedError(f"Cannot open shared configuration lock {lock_path}: {type(error).__name__}") from error
+        # An older version gave the lock of a read-only shared file a read-only mode: say what to do with it.
+        closed = isinstance(error, PermissionError) and os.path.lexists(lock_path)
+        raise ManagedError(
+            f"Cannot open shared configuration lock {lock_path}: {type(error).__name__}"
+            + (_LOCK_MODE_HINT if closed else "")
+        ) from error
     try:
         try:
             if sys.platform == "win32":

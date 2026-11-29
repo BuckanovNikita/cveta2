@@ -573,6 +573,25 @@ def test_a_lock_that_cannot_be_opened_is_named_with_what_to_do(tmp_path: Path) -
     assert global_file.read_bytes() == before
 
 
+@pytest.mark.skipif(not hasattr(os, "getuid") or os.getuid() == 0, reason="root ignores permissions")
+def test_a_lock_that_cannot_be_created_is_not_called_a_lock_to_remove(tmp_path: Path) -> None:
+    directory = tmp_path / "team"
+    directory.mkdir()
+    global_file = team(directory / "team.yaml")
+    lock = global_file.with_name(f".{global_file.name}.lock")
+    directory.chmod(0o555)
+    try:
+        with pytest.raises(ManagedError) as caught:
+            add_discovered_projects(global_file, _listed((124, "new")), identity=_IDENTITY)
+    finally:
+        directory.chmod(0o755)
+    assert str(lock) in str(caught.value)
+    assert "PermissionError" in str(caught.value)
+    # There is no lock file: nothing to fix or remove.
+    assert not lock.exists()
+    assert "remove it" not in str(caught.value)
+
+
 def test_read_global_file_names_a_rule_of_the_whole_file_without_its_value(tmp_path: Path) -> None:
     publication: dict[str, object] = {
         "clearml": {"project": "SENTINEL-PROJECT", "dataset": "SENTINEL-DATASET"},
