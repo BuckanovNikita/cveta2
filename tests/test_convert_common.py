@@ -374,6 +374,23 @@ class TestSharedCacheFolderSearch:
         assert (out / val).resolve() == in_folder.resolve()
         assert (out / val).read_bytes() == b"from the folder"
 
+    @pytest.mark.parametrize(
+        ("export", "placed"),
+        [
+            pytest.param(convert_to_yolo, "images/train/1.jpg", id="yolo"),
+            pytest.param(convert_to_coco, "train/1.jpg", id="coco"),
+        ],
+    )
+    def test_convert_uses_image_path_when_no_folder_is_available(
+        self, tmp_path: Path, isolated_config_path: Path, export: Callable[..., Path], placed: str
+    ) -> None:
+        _two_folders(tmp_path, isolated_config_path)
+        elsewhere = _image(tmp_path / "elsewhere" / "1.jpg", b"from image_path")
+        csv = write_convert_csv(tmp_path, [csv_row("1.jpg", split="train", image_path=str(elsewhere))])
+        export(csv, tmp_path / "out", link_mode="copy")
+        assert (tmp_path / "out" / placed).read_bytes() == b"from image_path"
+        assert _conversion_sources(None) == ([], [], True)
+
     def test_convert_searches_image_dir_then_folder_image_subtrees(
         self, tmp_path: Path, isolated_config_path: Path
     ) -> None:
@@ -419,7 +436,7 @@ class TestSharedCacheFolderSearch:
         csv = write_convert_csv(tmp_path, [csv_row("1.jpg", split="train")])
         convert_to_yolo(csv, tmp_path / "out", image_dirs=[d])
         assert len([m for m in capture_logs if "только в --image-dir" in m]) == 1
-        assert _conversion_sources([d]) == ([d], [])
+        assert _conversion_sources([d]) == ([d], [], False)
 
     def test_convert_warns_once_for_a_missing_folder(
         self, tmp_path: Path, isolated_config_path: Path, capture_logs: list[str]
@@ -450,7 +467,7 @@ class TestSharedCacheFolderSearch:
         a.mkdir()
         b.mkdir()
         _image(legacy / "1.jpg", b"personal")
-        assert _conversion_sources(None) == ([], [a / "images", b / "images"])
+        assert _conversion_sources(None) == ([], [a / "images", b / "images"], True)
         csv = write_convert_csv(tmp_path, [csv_row("1.jpg", split="train")])
         with pytest.raises(Cveta2Error, match="не найдено 1 изображений"):
             convert_to_yolo(csv, tmp_path / "out")
@@ -460,7 +477,7 @@ class TestSharedCacheFolderSearch:
     ) -> None:
         legacy = tmp_path / "legacy"
         write_split_config_yaml(isolated_config_path, project_ids={"p": 1}, image_cache={"p": str(legacy)})
-        assert _conversion_sources([tmp_path / "d"]) == ([tmp_path / "d", legacy], [])
+        assert _conversion_sources([tmp_path / "d"]) == ([tmp_path / "d", legacy], [], False)
 
 
 class TestFindImageByStem:

@@ -100,6 +100,7 @@ def convert_to_yolo(  # noqa: PLR0913
     files: ConversionFiles,
     link_mode: Literal["auto", "reflink", "hardlink", "symlink", "copy"] = "auto",
     cache_images_roots: Sequence[Path] = (),
+    use_image_paths: bool = False,
 ) -> Path:
     """Convert cveta2 dataset.csv to YOLO detection format.
 
@@ -113,6 +114,7 @@ def convert_to_yolo(  # noqa: PLR0913
         label_start=0,
         files=files,
         cache_images_roots=cache_images_roots,
+        use_image_paths=use_image_paths,
     )
 
     files.validate_yolo_output(ctx)

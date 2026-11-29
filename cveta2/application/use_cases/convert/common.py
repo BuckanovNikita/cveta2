@@ -97,15 +97,17 @@ def prepare_export(  # noqa: PLR0913
     link_mode: str,
     label_start: int,
     cache_images_roots: Sequence[Path] = (),
+    use_image_paths: bool = False,
 ) -> ExportContext:
     """Load CSV, validate splits, build label map, and resolve images.
 
     *label_start* controls the first class ID (0 for YOLO, 1 for COCO).
-    *cache_images_roots* are the ``images/`` subtrees of the shared cache
-    folders. With them, an image is first taken from a row's existing
-    ``image_path``, then searched in *image_dirs*, then in the folders, where
-    a name found in more than one project directory counts as missing. A
-    file inside *output_dir* is never taken, by ``image_path`` or by search.
+    *use_image_paths* is set when shared cache folders are configured, also
+    when none of them is available: an image is then first taken from a
+    row's existing ``image_path``. The rest is searched in *image_dirs*, then
+    in *cache_images_roots*, the ``images/`` subtrees of the readable
+    folders, where a name found in more than one project counts as missing.
+    A file inside *output_dir* is never taken, by ``image_path`` or by search.
     Raises ``Cveta2Error`` when an image is found in no search directory, so
     an export never starts with an image it cannot place.
     """
@@ -128,7 +130,7 @@ def prepare_export(  # noqa: PLR0913
 
     search_dirs = [Path(directory) for directory in image_dirs or ()]
     # The previous output must never serve as its own image source.
-    found = _existing_image_paths(df, files, exclude=out_dir) if cache_images_roots else {}
+    found = _existing_image_paths(df, files, exclude=out_dir) if use_image_paths else {}
     located, missing = files.resolve_images(set(df["image_name"].unique()) - found.keys(), search_dirs, exclude=out_dir)
     found.update(located)
     if cache_images_roots and missing:

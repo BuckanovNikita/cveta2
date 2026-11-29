@@ -33,30 +33,32 @@ def _build_search_dirs(image_dir_args: Sequence[str | Path] | None) -> list[Path
     return dirs
 
 
-def _conversion_sources(image_dir_args: Sequence[str | Path] | None) -> tuple[list[Path], list[Path]]:
-    """Return the search directories of one conversion and the ``images/`` subtrees of the shared cache folders.
+def _conversion_sources(image_dir_args: Sequence[str | Path] | None) -> tuple[list[Path], list[Path], bool]:
+    """Return where one conversion looks for images.
 
-    With shared cache folders the personal ``image_cache`` directories are
-    not searched. The folders are opened once, so each unavailable folder is
-    reported once.
+    The result is the search directories, the ``images/`` subtrees of the
+    readable shared cache folders, and whether shared cache folders are
+    configured (also when none of them is available). With shared cache
+    folders the personal ``image_cache`` directories are not searched. The
+    folders are opened once, so each unavailable folder is reported once.
     """
     explicit = [Path(directory) for directory in image_dir_args or ()]
     # A fault of the personal file (an old layout, a global file given as personal) is raised here, as before.
     if project_config_path(get_config_path()) is None:
-        return _build_search_dirs(image_dir_args), []
+        return _build_search_dirs(image_dir_args), [], False
     try:
         locations = resolve_cache_locations()
     except Cveta2Error as error:
         logger.warning(
             f"Общая конфигурация не читается ({type(error).__name__}) — изображения ищутся только в --image-dir."
         )
-        return explicit, []
+        return explicit, [], False
     if not locations.configured:
-        return _build_search_dirs(image_dir_args), []
+        return _build_search_dirs(image_dir_args), [], False
     folders = open_cache_folders(locations=locations)
     if folders is None:
-        return explicit, []
-    return explicit, [root / IMAGES_SUBDIR for root in folders.readable()]
+        return explicit, [], True
+    return explicit, [root / IMAGES_SUBDIR for root in folders.readable()], True
 
 
 def convert_to_yolo(
@@ -67,7 +69,7 @@ def convert_to_yolo(
     link_mode: Literal["auto", "reflink", "hardlink", "symlink", "copy"] = "auto",
 ) -> Path:
     """Compose production dependencies and export YOLO."""
-    search_dirs, cache_images_roots = _conversion_sources(image_dirs)
+    search_dirs, cache_images_roots, use_image_paths = _conversion_sources(image_dirs)
     return export_yolo(
         dataset,
         output_dir,
@@ -75,6 +77,7 @@ def convert_to_yolo(
         link_mode=link_mode,
         files=LocalConversionFiles(),
         cache_images_roots=cache_images_roots,
+        use_image_paths=use_image_paths,
     )
 
 
@@ -86,7 +89,7 @@ def convert_to_coco(
     link_mode: Literal["auto", "reflink", "hardlink", "symlink", "copy"] = "auto",
 ) -> Path:
     """Compose production dependencies and export COCO."""
-    search_dirs, cache_images_roots = _conversion_sources(image_dirs)
+    search_dirs, cache_images_roots, use_image_paths = _conversion_sources(image_dirs)
     return export_coco(
         dataset,
         output_dir,
@@ -94,6 +97,7 @@ def convert_to_coco(
         link_mode=link_mode,
         files=LocalConversionFiles(),
         cache_images_roots=cache_images_roots,
+        use_image_paths=use_image_paths,
     )
 
 
@@ -111,7 +115,7 @@ def convert_from_yolo(
     if files.dataset_yaml_available(Path(input_dir) / "dataset.yaml"):
         search_dirs = list(image_dirs or ())
     else:
-        search, roots = _conversion_sources(image_dirs)
+        search, roots, _use_image_paths = _conversion_sources(image_dirs)
         # Prediction mode looks a stem up in each directory itself, never below it, and the
         # folders keep images two levels down, so their project directories are listed too.
         projects = [directory for root in roots for _key, directory in cache_project_dirs(root)]
