@@ -50,10 +50,15 @@ def _s3_parts(value: str, *, root: bool = False) -> tuple[str, tuple[str, ...]]:
 
 
 def _holds_row(frame: pd.DataFrame, root: str) -> bool:
-    """Whether an absolute ``image_path`` of *frame* lies under *root*, compared without the filesystem.
+    """Whether an absolute ``image_path`` of *frame* lies under *root*, in any spelling of the two.
 
-    A frame without a unique ``image_path`` column holds no rows. A root whose
-    ``~`` cannot be expanded counts as holding one, so its error is reported.
+    The root is unavailable, so nothing below it can be looked at: the root
+    and each path are compared as written and with their symlinks resolved
+    as far as they exist. A row that names the real location of a root
+    spelled through a link (also a link whose target is gone), or the other
+    way round, is therefore held by that root. A frame without a unique
+    ``image_path`` column holds no rows. A root whose ``~`` cannot be
+    expanded counts as holding one, so its error is reported.
     """
     if "image_path" not in frame or not frame.columns.is_unique:
         return False
@@ -61,9 +66,13 @@ def _holds_row(frame: pd.DataFrame, root: str) -> bool:
         base = Path(root).expanduser()
     except RuntimeError:
         return True
+    bases = {base.absolute(), Path(os.path.realpath(base))}
     return any(
-        isinstance(value, str) and Path(value).is_absolute() and Path(value).is_relative_to(base)
+        path.is_relative_to(spelling)
         for value in frame["image_path"]
+        if isinstance(value, str) and "\x00" not in value and Path(value).is_absolute()
+        for path in (Path(value), Path(os.path.realpath(value)))
+        for spelling in bases
     )
 
 

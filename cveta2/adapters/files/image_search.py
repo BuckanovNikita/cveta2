@@ -1,11 +1,14 @@
 """Local image lookup, preserving search order and duplicate selection."""
 
+import errno
 import os
+import stat
 from collections.abc import Iterable, Sequence
 from pathlib import Path, PurePosixPath
 
 from loguru import logger
 
+from cveta2.adapters.files.cache_folders import check_real_levels
 from cveta2.domain.output import preview_names
 from cveta2.domain.paths import pick_latest_duplicate
 
@@ -34,6 +37,75 @@ def _build_basename_index(search_dir: Path, excluded: Path | None = None) -> dic
             candidate = root_path / file_name
             if not _inside(candidate, excluded):
                 index.setdefault(file_name, []).append(candidate)
+    for paths in index.values():
+        paths.sort()
+    return index
+
+
+def folder_root_of(path: Path, folder_roots: Sequence[Path]) -> Path | None:
+    """Return the shared cache folder root that *path* lies lexically under, or ``None``.
+
+    A root is matched as configured and with its own symlinks resolved, so a
+    path that names a folder by its real location is recognized too. The root
+    comes back in the spelling *path* uses.
+    """
+    for root in folder_roots:
+        if path.is_relative_to(root):
+            return root
+    for root in folder_roots:
+        resolved = Path(os.path.realpath(root))
+        if path.is_relative_to(resolved):
+            return resolved
+    return None
+
+
+def _real_entry_below(root: Path, path: Path, kind: int) -> bool:
+    """Whether *path* is an entry of file type *kind* reached from *root* through no symlink below the root.
+
+    A missing entry, a symlink at any level below *root* (*path* included), a
+    ``..`` component and an entry of another type all give ``False``. *root*
+    itself is never looked at, so a symlinked root stays legal. A level that
+    cannot be looked at raises its ``OSError``.
+    """
+    try:
+        check_real_levels(root, path)
+        return stat.S_IFMT(os.lstat(path).st_mode) == kind
+    except (FileNotFoundError, NotADirectoryError, ValueError):
+        return False
+
+
+def real_file_below(root: Path, path: Path) -> bool:
+    """Whether *path* is a regular file below *root* that no symlink below the root leads to."""
+    return _real_entry_below(root, path, stat.S_IFREG)
+
+
+def real_directory_below(root: Path, path: Path) -> bool:
+    """Whether *path* is a directory below *root* that no symlink below the root leads to."""
+    return _real_entry_below(root, path, stat.S_IFDIR)
+
+
+def _build_real_basename_index(search_dir: Path, excluded: Path | None) -> dict[str, list[Path]]:
+    """Map basename → sorted regular files below *search_dir*, never entering or listing a symlink.
+
+    Directories whose real location lies under *excluded* are not entered. A
+    directory that cannot be listed raises its ``OSError``, which names it;
+    one that is missing or was removed during the walk is skipped.
+    """
+    index: dict[str, list[Path]] = {}
+    pending = [search_dir]
+    while pending:
+        try:
+            with os.scandir(pending.pop()) as entries:
+                listed = list(entries)
+        except FileNotFoundError:
+            continue
+        for entry in listed:
+            path = Path(entry.path)
+            if entry.is_dir(follow_symlinks=False):
+                if not _inside(path, excluded):
+                    pending.append(path)
+            elif entry.is_file(follow_symlinks=False) and not _inside(path, excluded):
+                index.setdefault(entry.name, []).append(path)
     for paths in index.values():
         paths.sort()
     return index
@@ -81,11 +153,50 @@ def _search_one_dir(
             remaining.discard(name)
 
 
+def _search_folder_dir(
+    folder_root: Path, directory: Path, names: Sequence[str], excluded: Path | None
+) -> dict[str, Path]:
+    """Locate *names* in *directory*, which lies in the shared cache folder *folder_root*.
+
+    The two passes are those of :func:`_search_one_dir`, but nothing is
+    reached through a symlink below *folder_root*: a linked level above or
+    inside *directory* is not entered and a linked file is not a file. When
+    *directory* or a directory below it cannot be read, that directory is
+    reported in one warning and *directory* locates nothing: whatever was
+    located before the fault is dropped with it.
+    """
+    located: dict[str, Path] = {}
+    try:
+        check_real_levels(folder_root, directory)
+        for name in names:
+            candidate = directory / name
+            if real_file_below(directory, candidate) and not _inside(candidate, excluded):
+                located[name] = candidate
+    except OSError as error:
+        _warn_unreadable(directory, error)
+        return {}
+    remaining = set(names) - located.keys()
+    if not remaining:
+        return located
+    try:
+        index = _build_real_basename_index(directory, excluded)
+    except OSError as error:
+        # A listing error names the directory that could not be listed.
+        _warn_unreadable(Path(error.filename) if error.filename else directory, error)
+        return {}
+    for name in remaining:
+        match = _match_recursive(directory, name, index)
+        if match is not None:
+            located[name] = match
+    return located
+
+
 def resolve_images(
     image_names: Iterable[str],
     search_dirs: list[Path],
     *,
     exclude: Path | None = None,
+    folder_roots: Sequence[Path] = (),
 ) -> tuple[dict[str, Path], list[str]]:
     """Find image files on disk by searching *search_dirs* in order.
 
@@ -95,6 +206,12 @@ def resolve_images(
     Absolute names and names with a ``..`` component are never looked up:
     they are warned about and reported as missing.  Files located under
     *exclude* (an export's own output directory) are never returned.
+
+    *folder_roots* are the configured shared cache folders. A search
+    directory that lies under one of them is searched by the folder rules:
+    no symlink below the folder root is followed, and a directory that cannot
+    be read is reported in a warning and skipped. Every other search
+    directory follows links and raises the ``OSError`` it meets.
 
     Returns
     -------
@@ -115,13 +232,19 @@ def resolve_images(
     for search_dir in search_dirs:
         if not remaining:
             break
-        if not search_dir.is_dir():
+        folder_root = folder_root_of(search_dir, folder_roots)
+        if folder_root is None and not search_dir.is_dir():
             logger.debug(f"Директория поиска не существует: {search_dir}")
             continue
         if _inside(search_dir, excluded):
             logger.warning(f"Директория поиска внутри выходной директории пропущена: {search_dir}")
             continue
-        _search_one_dir(search_dir, remaining, found, excluded)
+        if folder_root is None:
+            _search_one_dir(search_dir, remaining, found, excluded)
+            continue
+        located = _search_folder_dir(folder_root, search_dir, sorted(remaining), excluded)
+        found.update(located)
+        remaining.difference_update(located)
 
     missing = sorted(remaining | set(unsafe))
     return found, missing
@@ -134,16 +257,50 @@ def _warn_unreadable(directory: Path, error: OSError) -> None:
     )
 
 
+def _is_link(path: Path) -> bool:
+    """Whether *path* itself is a symlink; a path that cannot be looked at is not one."""
+    try:
+        return stat.S_ISLNK(os.lstat(path).st_mode)
+    except OSError:
+        return False
+
+
+def _link_error() -> OSError:
+    """Return the error of a level that is a symlink, as the folder writers raise it."""
+    return NotADirectoryError(errno.ENOTDIR, "symlink inside a shared cache folder")
+
+
+def searchable_cache_dir(directory: Path) -> bool:
+    """Whether this user can list and enter *directory* of a shared cache folder; a closed one is reported.
+
+    A directory that is not there counts as searchable: a lookup in it finds nothing.
+    """
+    if os.access(directory, os.R_OK | os.X_OK) or not os.path.lexists(directory):
+        return True
+    _warn_unreadable(directory, PermissionError(errno.EACCES, os.strerror(errno.EACCES)))
+    return False
+
+
 def _subdirectories(directory: Path) -> list[Path]:
-    """List the directories directly inside *directory* in name order; a missing one has none."""
+    """List the directories directly inside *directory* in name order; a missing one has none.
+
+    A symlink is never listed, whatever it points at: it is reported in a
+    warning, as a directory that cannot be read is.
+    """
+    found: list[Path] = []
     try:
         with os.scandir(directory) as entries:
-            return sorted(Path(entry.path) for entry in entries if entry.is_dir())
+            for entry in entries:
+                if entry.is_symlink():
+                    _warn_unreadable(Path(entry.path), _link_error())
+                elif entry.is_dir(follow_symlinks=False):
+                    found.append(Path(entry.path))
     except (FileNotFoundError, NotADirectoryError):
         return []
     except OSError as error:
         _warn_unreadable(directory, error)
         return []
+    return sorted(found)
 
 
 def _project_key(organization: str, project: str) -> str:
@@ -167,8 +324,13 @@ def cache_project_dirs(images_root: Path) -> list[tuple[str, Path]]:
     A project directory lies two levels below the root; each is returned
     with the key of its project, which the directories a rename left behind
     share. A missing root has none; a directory that cannot be listed is
-    reported in a warning and has none.
+    reported in a warning and has none. A symlink is never taken for a
+    directory, at the root (the ``images/`` level of its folder), the
+    organization or the project level: it is reported in a warning.
     """
+    if _is_link(images_root):
+        _warn_unreadable(images_root, _link_error())
+        return []
     return [
         (_project_key(organization.name, project.name), project)
         for organization in _subdirectories(images_root)
@@ -185,15 +347,18 @@ def resolve_images_in_cache_folders(
     """Find each image in exactly one project of the shared cache folders.
 
     *images_roots* are the ``images/`` subtrees of the folders, in list
-    order. A name is looked up in every project directory as
-    :func:`resolve_images` looks it up in a search directory. Directories of
+    order; the parent of each is its folder root. A name is looked up in
+    every project directory as :func:`resolve_images` looks it up in a search
+    directory of a shared cache folder: no symlink below the folder root is
+    followed, at a directory level or at the file. Directories of
     one project (the same directory in several folders, or the directories a
     rename left behind) are one project: the first directory that holds the
     file wins, in folder order and then in name order. A name found in more
     than one project is not picked by name order: it is reported missing and
     counted as ambiguous. Absolute names and names with a ``..`` component
-    are reported missing. A project directory that cannot be read is reported
-    in a warning and skipped.
+    are reported missing. A project directory that cannot be read, or that
+    holds a directory that cannot be read, is reported in a warning and
+    skipped.
 
     Returns
     -------
@@ -215,13 +380,7 @@ def resolve_images_in_cache_folders(
             remaining = {
                 name for name, holders in projects_by_name.items() if len(holders) <= 1 and project not in holders
             }
-            located: dict[str, Path] = {}
-            try:
-                _search_one_dir(directory, remaining, located, excluded)
-            except OSError as error:
-                # Whatever was located before the fault is dropped with the directory.
-                _warn_unreadable(directory, error)
-                continue
+            located = _search_folder_dir(images_root.parent, directory, sorted(remaining), excluded)
             for name, path in located.items():
                 projects_by_name[name][project] = path
     found = {name: next(iter(holders.values())) for name, holders in projects_by_name.items() if len(holders) == 1}

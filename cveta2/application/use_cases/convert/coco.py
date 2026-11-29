@@ -46,6 +46,7 @@ def convert_to_coco(  # noqa: PLR0913
     link_mode: Literal["auto", "reflink", "hardlink", "symlink", "copy"] = "auto",
     cache_images_roots: Sequence[Path] = (),
     use_image_paths: bool = False,
+    cache_folder_roots: Sequence[Path] = (),
 ) -> Path:
     """Convert cveta2 dataset.csv to COCO detection format (rfdetr-compatible).
 
@@ -60,6 +61,7 @@ def convert_to_coco(  # noqa: PLR0913
         files=files,
         cache_images_roots=cache_images_roots,
         use_image_paths=use_image_paths,
+        cache_folder_roots=cache_folder_roots,
     )
 
     owned = files.coco_owned_paths(ctx)

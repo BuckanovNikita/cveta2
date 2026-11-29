@@ -11,6 +11,7 @@ import pytest
 from cveta2.adapters.config.settings import cache_dir_for_project
 from cveta2.adapters.files.cache_folders import SharedCacheFolders
 from cveta2.adapters.files.dataset import enrich_dataframe_paths, populate_record_paths
+from cveta2.adapters.files.image_search import resolve_images
 from cveta2.application.use_cases.upload import (
     _warn_missing_images,
     build_upload_plan,
@@ -379,6 +380,30 @@ def test_upload_search_skips_a_missing_folder(tmp_path: Path) -> None:
     assert build_search_dirs(None, "proj", project_id=7, organization="", folders=folders) == [
         tmp_path / "a" / "images" / "%empty" / "proj.7"
     ]
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid") or os.getuid() == 0, reason="root ignores permissions")
+def test_upload_search_skips_an_unreadable_project_directory_with_a_warning(
+    tmp_path: Path, capture_logs: list[str]
+) -> None:
+    a, b = tmp_path / "a", tmp_path / "b"
+    for root in (a, b):
+        (root / "images" / "%empty" / "proj.7").mkdir(parents=True)
+        (root / "images" / "%empty" / "proj.7" / "x.jpg").write_bytes(root.name.encode())
+    folders = SharedCacheFolders([a, b])
+    search_dirs = build_search_dirs(None, "proj", project_id=7, organization="", folders=folders)
+    closed = a / "images" / "%empty" / "proj.7"
+    closed.chmod(0o000)
+    try:
+        found, missing = resolve_images(["x.jpg"], search_dirs, folder_roots=folders.roots)
+    finally:
+        closed.chmod(0o755)
+    assert found == {"x.jpg": b / "images" / "%empty" / "proj.7" / "x.jpg"}
+    assert missing == []
+    warnings = [message for message in capture_logs if "общего каталога кэша не читается" in message]
+    assert len(warnings) == 1
+    assert f"{closed} " in warnings[0]
+    assert "PermissionError" in warnings[0]
 
 
 def test_upload_search_takes_the_global_organization_when_none_is_given(

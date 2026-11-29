@@ -50,6 +50,8 @@ class UploadOptions:
     image_quality: int = 100
     mark_all_deleted: bool = False
     complete: bool = False
+    folder_roots: tuple[Path, ...] = ()
+    """The configured shared cache folders: a search directory inside one is searched without following symlinks."""
 
 
 @dataclass(frozen=True)

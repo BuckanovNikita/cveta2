@@ -12,9 +12,19 @@ class ConversionFiles(DatasetFiles, Protocol):
     """Image input discovery and conversion-owned output operations."""
 
     def resolve_images(
-        self, image_names: Iterable[str], search_dirs: list[Path], *, exclude: Path | None = None
+        self,
+        image_names: Iterable[str],
+        search_dirs: list[Path],
+        *,
+        exclude: Path | None = None,
+        folder_roots: Sequence[Path] = (),
     ) -> tuple[dict[str, Path], list[str]]:
-        """Find images in the supplied directories in order, never under *exclude*."""
+        """Find images in the supplied directories in order, never under *exclude*.
+
+        A directory under one of *folder_roots*, the configured shared cache
+        folders, is searched without following a symlink below that root, and
+        is skipped with a warning when it cannot be read.
+        """
         ...
 
     def resolve_images_in_cache_folders(
@@ -24,12 +34,25 @@ class ConversionFiles(DatasetFiles, Protocol):
 
         Returns the found paths, the sorted missing names and how many of
         them were found in more than one project. Directories of one project
-        that a rename left behind count as one project.
+        that a rename left behind count as one project. No symlink below a
+        folder root is followed; a directory that cannot be read is skipped
+        with a warning.
         """
         ...
 
-    def find_image_by_stem(self, stem: str, search_dirs: list[Path], subdirs: list[str] | None = None) -> Path | None:
-        """Find an image by stem and conventional extensions."""
+    def find_image_by_stem(
+        self,
+        stem: str,
+        search_dirs: list[Path],
+        subdirs: list[str] | None = None,
+        *,
+        folder_roots: Sequence[Path] = (),
+    ) -> Path | None:
+        """Find an image by stem and conventional extensions.
+
+        A directory under one of *folder_roots*, the configured shared cache
+        folders, is searched without following a symlink below that root.
+        """
         ...
 
     def image_size(self, img_path: Path) -> tuple[int, int]:
@@ -103,8 +126,12 @@ class ConversionFiles(DatasetFiles, Protocol):
         """Check whether the dataset YAML exists."""
         ...
 
-    def image_available(self, path: Path, *, exclude: Path | None = None) -> bool:
-        """Check whether a declared image exists and its real location is not under *exclude*."""
+    def image_available(self, path: Path, *, exclude: Path | None = None, folder_roots: Sequence[Path] = ()) -> bool:
+        """Check whether a declared image exists and its real location is not under *exclude*.
+
+        A path under one of *folder_roots*, the configured shared cache
+        folders, counts only when no symlink below that root leads to it.
+        """
         ...
 
     def prediction_labels(self, path: Path) -> list[Path]:

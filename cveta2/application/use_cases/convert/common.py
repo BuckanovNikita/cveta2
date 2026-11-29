@@ -72,8 +72,13 @@ class _SizeCache:
         return self._cached
 
 
-def _existing_image_paths(df: pd.DataFrame, files: ConversionFiles, *, exclude: Path) -> dict[str, Path]:
-    """Return, per image name, the ``image_path`` of its first row that names an existing file outside *exclude*."""
+def _existing_image_paths(
+    df: pd.DataFrame, files: ConversionFiles, *, exclude: Path, folder_roots: Sequence[Path]
+) -> dict[str, Path]:
+    """Return, per image name, the ``image_path`` of its first row that names an existing file outside *exclude*.
+
+    A path inside one of *folder_roots* that a symlink below the root leads to is not taken.
+    """
     if "image_path" not in df:
         return {}
     found: dict[str, Path] = {}
@@ -81,7 +86,7 @@ def _existing_image_paths(df: pd.DataFrame, files: ConversionFiles, *, exclude: 
     for name, value in zip(df["image_name"], df["image_path"], strict=True):
         if name in found or not isinstance(value, str) or value in absent or not Path(value).is_absolute():
             continue
-        if files.image_available(Path(value), exclude=exclude):
+        if files.image_available(Path(value), exclude=exclude, folder_roots=folder_roots):
             found[name] = Path(value)
         else:
             absent.add(value)
@@ -98,6 +103,7 @@ def prepare_export(  # noqa: PLR0913
     label_start: int,
     cache_images_roots: Sequence[Path] = (),
     use_image_paths: bool = False,
+    cache_folder_roots: Sequence[Path] = (),
 ) -> ExportContext:
     """Load CSV, validate splits, build label map, and resolve images.
 
@@ -107,6 +113,8 @@ def prepare_export(  # noqa: PLR0913
     row's existing ``image_path``. The rest is searched in *image_dirs*, then
     in *cache_images_roots*, the ``images/`` subtrees of the readable
     folders, where a name found in more than one project counts as missing.
+    *cache_folder_roots* are all configured shared cache folders: inside
+    them no step takes a file that a symlink below the folder root leads to.
     A file inside *output_dir* is never taken, by ``image_path`` or by search.
     Raises ``Cveta2Error`` when an image is found in no search directory, so
     an export never starts with an image it cannot place.
@@ -130,8 +138,12 @@ def prepare_export(  # noqa: PLR0913
 
     search_dirs = [Path(directory) for directory in image_dirs or ()]
     # The previous output must never serve as its own image source.
-    found = _existing_image_paths(df, files, exclude=out_dir) if use_image_paths else {}
-    located, missing = files.resolve_images(set(df["image_name"].unique()) - found.keys(), search_dirs, exclude=out_dir)
+    found = (
+        _existing_image_paths(df, files, exclude=out_dir, folder_roots=cache_folder_roots) if use_image_paths else {}
+    )
+    located, missing = files.resolve_images(
+        set(df["image_name"].unique()) - found.keys(), search_dirs, exclude=out_dir, folder_roots=cache_folder_roots
+    )
     found.update(located)
     if cache_images_roots and missing:
         located, missing, ambiguous = files.resolve_images_in_cache_folders(

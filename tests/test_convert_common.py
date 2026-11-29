@@ -324,6 +324,13 @@ class TestBuildSearchDirs:
         assert _build_search_dirs(explicit) == [tmp_path / name for name in expected]
 
 
+_NOT_ROOT = pytest.mark.skipif(not hasattr(os, "getuid") or os.getuid() == 0, reason="root ignores permissions")
+_UNREADABLE = "общего каталога кэша не читается"
+_EXPORTS = pytest.mark.parametrize(
+    "export", [pytest.param(convert_to_yolo, id="yolo"), pytest.param(convert_to_coco, id="coco")]
+)
+
+
 def _two_folders(tmp_path: Path, config_path: Path, **personal: object) -> tuple[Path, Path]:
     """Attach a global file that lists the shared cache folders ``a`` and ``b``; return the folders."""
     a, b = tmp_path / "a", tmp_path / "b"
@@ -543,6 +550,195 @@ class TestSharedCacheFolderSearch:
         assert len(warnings) == 1
         assert f"{closed} " in warnings[0]
         assert len(pd.read_csv(tmp_path / "rows.csv")) == 1
+
+    @_EXPORTS
+    def test_convert_never_takes_an_image_path_swapped_for_a_link(
+        self, tmp_path: Path, isolated_config_path: Path, export: Callable[..., Path]
+    ) -> None:
+        a, b = _two_folders(tmp_path, isolated_config_path)
+        b.mkdir()
+        private = _image(tmp_path / "home" / "config.yaml", b"password: private")
+        in_folder = a / "images" / "o" / "p.1" / "1.jpg"
+        in_folder.parent.mkdir(parents=True)
+        in_folder.symlink_to(private)
+        csv = write_convert_csv(tmp_path, [csv_row("1.jpg", split="train", image_path=str(in_folder))])
+        with pytest.raises(Cveta2Error, match="не найдено 1 изображений"):
+            export(csv, tmp_path / "out", link_mode="copy")
+        assert not (tmp_path / "out").exists()
+
+    @pytest.mark.parametrize("level", ["images", "images/o", "images/o/p.1"])
+    def test_convert_never_takes_an_image_path_below_a_linked_level(
+        self, tmp_path: Path, isolated_config_path: Path, level: str
+    ) -> None:
+        a, b = _two_folders(tmp_path, isolated_config_path)
+        b.mkdir()
+        in_folder = a / "images" / "o" / "p.1" / "1.jpg"
+        link = a / level
+        target = tmp_path / "home" / link.name
+        _image(target / in_folder.relative_to(link), b"private")
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(target, target_is_directory=True)
+        assert in_folder.read_bytes() == b"private"
+        csv = write_convert_csv(tmp_path, [csv_row("1.jpg", split="train", image_path=str(in_folder))])
+        with pytest.raises(Cveta2Error, match="не найдено 1 изображений"):
+            convert_to_yolo(csv, tmp_path / "out", link_mode="copy")
+        assert not (tmp_path / "out").exists()
+
+    def test_convert_guards_an_image_path_named_by_the_real_location_of_a_linked_folder(
+        self, tmp_path: Path, isolated_config_path: Path
+    ) -> None:
+        real = tmp_path / "disk" / "cache"
+        configured = tmp_path / "mnt-cache"
+        write_split_config_yaml(
+            isolated_config_path, project_ids={"p": 1}, global_sections={"cache_folders": [str(configured)]}
+        )
+        kept = _image(real / "images" / "o" / "p.1" / "1.jpg", b"real file")
+        configured.symlink_to(real, target_is_directory=True)
+        planted = real / "images" / "o" / "p.1" / "2.jpg"
+        planted.symlink_to(_image(tmp_path / "home" / "secret", b"private"))
+        rows = [
+            csv_row("1.jpg", split="train", image_path=str(configured / "images" / "o" / "p.1" / "1.jpg")),
+            csv_row("2.jpg", split="train", image_path=str(planted)),
+        ]
+        with pytest.raises(Cveta2Error, match="не найдено 1 изображений"):
+            convert_to_yolo(write_convert_csv(tmp_path, rows), tmp_path / "out", link_mode="copy")
+        convert_to_yolo(write_convert_csv(tmp_path, rows[:1]), tmp_path / "out", link_mode="copy")
+        assert (tmp_path / "out" / "images" / "train" / "1.jpg").read_bytes() == kept.read_bytes()
+
+    @_NOT_ROOT
+    def test_convert_guards_an_image_path_in_a_folder_that_is_not_available(
+        self, tmp_path: Path, isolated_config_path: Path
+    ) -> None:
+        a, b = _two_folders(tmp_path, isolated_config_path)
+        b.mkdir()
+        real = _image(a / "images" / "o" / "p.1" / "1.jpg", b"real file")
+        planted = a / "images" / "o" / "p.1" / "2.jpg"
+        planted.symlink_to(_image(tmp_path / "home" / "secret", b"private"))
+        rows = [
+            csv_row("1.jpg", split="train", image_path=str(real)),
+            csv_row("2.jpg", split="train", image_path=str(planted)),
+        ]
+        # A folder that can be entered but not listed counts as unavailable, yet its files can still be opened.
+        a.chmod(0o311)
+        try:
+            with pytest.raises(Cveta2Error, match="не найдено 1 изображений"):
+                convert_to_yolo(write_convert_csv(tmp_path, rows), tmp_path / "out", link_mode="copy")
+            convert_to_yolo(write_convert_csv(tmp_path, rows[:1]), tmp_path / "out", link_mode="copy")
+        finally:
+            a.chmod(0o755)
+        assert (tmp_path / "out" / "images" / "train" / "1.jpg").read_bytes() == b"real file"
+
+    @_NOT_ROOT
+    def test_convert_goes_past_an_image_path_in_an_unreadable_directory_of_one_folder(
+        self, tmp_path: Path, isolated_config_path: Path, capture_logs: list[str]
+    ) -> None:
+        a, b = _two_folders(tmp_path, isolated_config_path)
+        closed = _image(a / "images" / "o" / "p.1" / "1.jpg", b"closed copy").parent
+        _image(b / "images" / "o" / "p.1" / "1.jpg", b"readable copy")
+        csv = write_convert_csv(tmp_path, [csv_row("1.jpg", split="train", image_path=str(closed / "1.jpg"))])
+        closed.chmod(0o000)
+        try:
+            convert_to_yolo(csv, tmp_path / "out", link_mode="copy")
+        finally:
+            closed.chmod(0o755)
+        assert (tmp_path / "out" / "images" / "train" / "1.jpg").read_bytes() == b"readable copy"
+        warnings = [message for message in capture_logs if _UNREADABLE in message]
+        assert len(warnings) == 1
+        assert f"{closed} " in warnings[0]
+
+    def test_convert_never_follows_a_link_in_an_image_dir_inside_a_folder(
+        self, tmp_path: Path, isolated_config_path: Path
+    ) -> None:
+        a, b = _two_folders(tmp_path, isolated_config_path)
+        b.mkdir()
+        project = a / "images" / "o" / "p.1"
+        project.mkdir(parents=True)
+        (project / "1.jpg").symlink_to(_image(tmp_path / "home" / "secret", b"private"))
+        csv = write_convert_csv(tmp_path, [csv_row("1.jpg", split="train")])
+        with pytest.raises(Cveta2Error, match="не найдено 1 изображений"):
+            convert_to_yolo(csv, tmp_path / "out", image_dirs=[project], link_mode="copy")
+        assert not (tmp_path / "out").exists()
+
+    def _predictions(self, tmp_path: Path) -> tuple[Path, Path, Path]:
+        """Write one prediction for ``img1`` and its class names; return the input, the CSV and the names file."""
+        (tmp_path / "preds").mkdir()
+        (tmp_path / "preds" / "img1.txt").write_text("0 0.5 0.5 0.3 0.4 0.95\n")
+        (tmp_path / "names.yaml").write_text(yaml.dump({"names": {0: "cat"}}), encoding="utf-8")
+        return tmp_path / "preds", tmp_path / "rows.csv", tmp_path / "names.yaml"
+
+    @_NOT_ROOT
+    @pytest.mark.parametrize("closed_name", ["images/o/a-closed.2", "images"])
+    def test_convert_from_yolo_warns_about_an_unreadable_directory_and_goes_on(
+        self, tmp_path: Path, isolated_config_path: Path, capture_logs: list[str], closed_name: str
+    ) -> None:
+        a, b = _two_folders(tmp_path, isolated_config_path)
+        preds, rows, names = self._predictions(tmp_path)
+        # The closed directory is looked at before the one that holds the image.
+        closed = a / closed_name
+        closed.mkdir(parents=True)
+        holder = a if closed_name != "images" else b
+        make_image(holder / "images" / "o" / "p.1" / "img1.jpg")
+        b.mkdir(exist_ok=True)
+        closed.chmod(0o000)
+        try:
+            convert_from_yolo(preds, rows, names_file=names)
+        finally:
+            closed.chmod(0o755)
+        warnings = [message for message in capture_logs if _UNREADABLE in message]
+        assert len(warnings) == 1
+        assert f"{closed} " in warnings[0]
+        assert "PermissionError" in warnings[0]
+        assert len(pd.read_csv(rows)) == 1
+
+    @_NOT_ROOT
+    def test_convert_from_yolo_reports_a_closed_subdirectory_of_a_project_directory_once(
+        self, tmp_path: Path, isolated_config_path: Path, capture_logs: list[str]
+    ) -> None:
+        a, b = _two_folders(tmp_path, isolated_config_path)
+        b.mkdir()
+        preds, rows, names = self._predictions(tmp_path)
+        (preds / "img2.txt").write_text("0 0.5 0.5 0.3 0.4 0.95\n")
+        # The lookup also tries the images subdirectory of every project directory, for each prediction file.
+        closed = a / "images" / "o" / "p.1" / "images"
+        closed.mkdir(parents=True)
+        for name in ("img1.jpg", "img2.jpg"):
+            make_image(a / "images" / "o" / "q.2" / name)
+        closed.chmod(0o000)
+        try:
+            convert_from_yolo(preds, rows, names_file=names)
+        finally:
+            closed.chmod(0o755)
+        warnings = [message for message in capture_logs if _UNREADABLE in message]
+        assert len(warnings) == 1
+        assert f"{closed} " in warnings[0]
+        assert len(pd.read_csv(rows)) == 2
+
+    @pytest.mark.parametrize("linked", ["file", "images", "images/o", "images/o/p.1"])
+    def test_convert_from_yolo_never_takes_an_image_through_a_link_in_a_folder(
+        self, tmp_path: Path, isolated_config_path: Path, linked: str
+    ) -> None:
+        a, b = _two_folders(tmp_path, isolated_config_path)
+        preds, rows, names = self._predictions(tmp_path)
+        in_folder = a / "images" / "o" / "p.1" / "img1.jpg"
+        if linked == "file":
+            private = tmp_path / "home" / "private.jpg"
+            make_image(private)
+            in_folder.parent.mkdir(parents=True)
+            in_folder.symlink_to(private)
+        else:
+            link = a / linked
+            target = tmp_path / "home" / link.name
+            make_image(target / in_folder.relative_to(link))
+            link.parent.mkdir(parents=True, exist_ok=True)
+            link.symlink_to(target, target_is_directory=True)
+        assert in_folder.is_file()
+        with pytest.raises(Cveta2Error, match="не найдены изображения для 1 файлов"):
+            convert_from_yolo(preds, rows, names_file=names)
+        assert not rows.exists()
+        # The real file of the next folder is the one that is read: its size is in the row.
+        make_image(b / "images" / "o" / "p.1" / "img1.jpg", width=320, height=200)
+        convert_from_yolo(preds, rows, names_file=names)
+        assert pd.read_csv(rows)[["image_width", "image_height"]].to_numpy().tolist() == [[320, 200]]
 
     def test_personal_image_cache_is_not_searched_with_folders(
         self, tmp_path: Path, isolated_config_path: Path

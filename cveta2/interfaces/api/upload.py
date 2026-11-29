@@ -86,6 +86,7 @@ def upload(  # noqa: PLR0913
             image_quality=upload_cfg.image_quality,
             mark_all_deleted=mark_all_deleted,
             complete=complete,
+            folder_roots=folders.roots if folders is not None else (),
         )
         request = UploadRequest(
             project_id=project_id,

@@ -561,6 +561,28 @@ def test_upload_warns_once_and_searches_the_readable_folder(
     assert run.folders is not None
 
 
+def test_upload_hands_every_configured_folder_to_the_search_as_a_guarded_root(
+    tmp_path: Path, isolated_config_path: Path
+) -> None:
+    a, b = _shared_folders(tmp_path, isolated_config_path)
+
+    run = _run_upload_capturing(
+        _upload_args(_write_dataset(tmp_path), project="proj", name="t", labels=["car"]), project_spec="proj"
+    )
+
+    assert run.request is not None
+    assert run.request.options.folder_roots == (a, b)
+
+
+def test_upload_without_folders_guards_no_root(tmp_path: Path) -> None:
+    run = _run_upload_capturing(
+        _upload_args(_write_dataset(tmp_path), project="proj", name="t", labels=["car"]), project_spec="proj"
+    )
+
+    assert run.request is not None
+    assert run.request.options.folder_roots == ()
+
+
 def test_upload_stops_before_cvat_write_when_no_folder_is_readable(tmp_path: Path, isolated_config_path: Path) -> None:
     _shared_folders(tmp_path, isolated_config_path, create_a=False)
 

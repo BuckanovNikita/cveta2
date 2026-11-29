@@ -260,6 +260,7 @@ def run_upload(args: "argparse.Namespace") -> None:
             image_quality=upload_cfg.image_quality,
             mark_all_deleted=args.mark_all_deleted,
             complete=args.complete,
+            folder_roots=folders.roots if folders is not None else (),
         )
         request = UploadRequest(
             project_id=project_id,

@@ -68,7 +68,9 @@ def _stage_images(
 
     all_image_names = list(dict.fromkeys([*plan.image_names, *plan.deleted_names]))
 
-    found_images, missing = deps.files.resolve_images(all_image_names, request.options.search_dirs)
+    found_images, missing = deps.files.resolve_images(
+        all_image_names, request.options.search_dirs, folder_roots=request.options.folder_roots
+    )
     logger.info(
         f"Найдено локально: {len(found_images)}, не найдено: {len(missing)}",
     )
