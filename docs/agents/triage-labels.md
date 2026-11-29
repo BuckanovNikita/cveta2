@@ -1,22 +1,22 @@
 # Triage roles
 
-The skills speak of five triage state roles and two category roles. In this repo a state role is a Linear **status**; `ready-for-human` is the one role that also carries a label.
+The skills speak of five triage roles and two category roles. In this repo a state role is a GitHub **stage label**; `ready-for-human` also carries its matching readiness label.
 
-| Role in mattpocock/skills | In Linear                                  | Meaning                                  |
+| Role in mattpocock/skills | In GitHub Issues                                  | Meaning                                  |
 | ------------------------- | ------------------------------------------ | ---------------------------------------- |
-| `needs-triage`            | status `Triage`, no `ready-for-human` label | Maintainer needs to evaluate this issue  |
-| `needs-info`              | status `Backlog`                           | Waiting on reporter for more information |
-| `ready-for-agent`         | status `Todo`                              | Fully specified, ready for an AFK agent  |
-| `ready-for-human`         | status `Triage` + label `ready-for-human`  | Requires human implementation            |
-| `wontfix`                 | status `Canceled`                          | Will not be actioned                     |
+| `needs-triage`            | label `stage: Triage` | Maintainer needs to evaluate this issue  |
+| `needs-info`              | label `stage: Backlog`                           | Waiting on reporter for more information |
+| `ready-for-agent`         | label `stage: Todo`                              | Fully specified, ready for an AFK agent  |
+| `ready-for-human`         | label `stage: Triage` + label `ready-for-human`  | Requires human implementation            |
+| `wontfix`                 | closed as not planned                          | Will not be actioned                     |
 
-| Category role | Linear label |
+| Category role | GitHub label |
 | ------------- | ------------ |
-| `bug`         | `Bug`        |
-| `enhancement` | `Feature`    |
+| `bug`         | `bug`        |
+| `enhancement` | `enhancement`    |
 
-When a skill says to apply a triage label, set the status (and the label, for `ready-for-human`) from this table. Moving an issue out of `ready-for-human` removes the label.
+When a skill says to apply a triage label, set the stage label from this table. Remove `ready-for-human` when that role changes.
 
-"Unlabeled" and `needs-triage` are the same queue: publish an issue that has no role yet in `Triage`.
+"Unlabeled" and `needs-triage` are the same queue: publish an issue that has no role yet with `stage: Triage`.
 
-`In Progress`, `In Review`, `Done` and `Duplicate` are past triage and carry no role. Triage queries skip a wayfinder map and its children.
+`stage: In Progress` and `stage: In Review` are past triage; completed and duplicate issues are closed and carry no role. Triage queries skip a wayfinder map and its children.
