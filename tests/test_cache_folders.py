@@ -488,14 +488,16 @@ def test_create_cache_folder_root_refuses_missing_parent(tmp_path: Path) -> None
     with pytest.raises(CacheFolderRootError) as caught:
         create_cache_folder_root(tmp_path / "absent" / "cache")
     assert isinstance(caught.value, ManagedError)
+    assert "parent directory does not exist" in str(caught.value)
     assert not (tmp_path / "absent").exists()
 
 
 def test_create_cache_folder_root_refuses_a_file_in_its_place(tmp_path: Path) -> None:
     root = tmp_path / "cache"
     root.write_bytes(b"x")
-    with pytest.raises(CacheFolderRootError):
+    with pytest.raises(CacheFolderRootError) as caught:
         create_cache_folder_root(root)
+    assert "is not a directory" in str(caught.value)
     assert root.read_bytes() == b"x"
 
 
@@ -516,10 +518,6 @@ def test_cache_folder_entries_make_paths_absolute_without_resolving(
     (tmp_path / "link").symlink_to(tmp_path / "real", target_is_directory=True)
     relative = (tmp_path / "x").relative_to(tmp_path)
     assert cache_folder_entries([relative, tmp_path / "link"]) == [str(tmp_path / "x"), str(tmp_path / "link")]
-
-
-def test_cache_folder_entries_drop_a_trailing_slash(tmp_path: Path) -> None:
-    assert cache_folder_entries([tmp_path / "c" / ""]) == [str(tmp_path / "c")]
 
 
 def test_cache_folder_entries_refuse_nested_and_name_no_value(tmp_path: Path) -> None:

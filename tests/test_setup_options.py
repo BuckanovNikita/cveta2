@@ -910,9 +910,11 @@ def test_setup_cache_folder_keeps_the_projects_unchanged(tmp_path: Path) -> None
 def test_setup_cache_folder_creates_no_root_when_the_project_is_refused(tmp_path: Path) -> None:
     cfg, team_path = attached(tmp_path)
     before = team_path.read_bytes()
+    client = mock_client_ctx(project_id=400)
+    client.find_project_by_name.side_effect = ProjectNotFoundError("Проект не найден")
 
-    with pytest.raises(Cveta2Error):
-        run(cfg, "--global", "-p", "999", "--unset", "sync-root", "--cache-folder", str(tmp_path / "c"))
+    with patch_cli_client(client, config=CFG), pytest.raises(Cveta2Error, match="Не удалось определить имя проекта"):
+        run(cfg, "--global", "--project", "Remote", "--sync-root", "s3://b/r", "--cache-folder", str(tmp_path / "c"))
 
     assert team_path.read_bytes() == before
     assert not (tmp_path / "c").exists()
@@ -962,6 +964,15 @@ def test_setup_cache_folder_creates_no_root_when_a_later_one_is_refused(tmp_path
 
     assert not (tmp_path / "a").exists()
     assert team_path.read_bytes() == before
+
+
+def test_setup_cache_folder_stores_the_path_without_its_trailing_slash(tmp_path: Path) -> None:
+    cfg, team_path = attached(tmp_path)
+
+    run(cfg, "--global", "--cache-folder", str(tmp_path / "c") + "/")
+
+    assert read_config(team_path)["cache_folders"] == [str(tmp_path / "c")]
+    assert (tmp_path / "c").is_dir()
 
 
 # ---------------------------------------------------------------------------
