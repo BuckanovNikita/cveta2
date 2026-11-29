@@ -9,9 +9,11 @@ import pytest
 import yaml
 from PIL import Image
 
+from cveta2.adapters.config.project import load_project_config
 from cveta2.adapters.files.managed_preparation import LocalManagedPreparationFiles
 from cveta2.adapters.files.media import LocalMediaInspector
 from cveta2.application.use_cases.managed_preparation import prepare_managed, published_assignments
+from cveta2.composition.managed import _image_roots
 from cveta2.domain.bundle.models import ApiClass, ClassInfo, DatasetMetadata, ImageRoots, UploadError
 from cveta2.domain.class_registry import registry_fingerprint
 from cveta2.domain.managed.evidence import labels_fingerprint
@@ -32,6 +34,7 @@ from cveta2.domain.managed.models import (
 )
 from cveta2.domain.managed.preparation import FeedbackFinding, PreparationSummary
 from cveta2.domain.models import LabelInfo
+from tests.helpers import write_config_yaml, write_split_config_yaml
 
 
 def _registry() -> list[ApiClass]:
@@ -203,6 +206,44 @@ def test_dataset_prepare_with_one_listed_root_unavailable(tmp_path: Path, captur
     written = yaml.safe_load((summary.directory / "dataset.yaml").read_text())
     assert "/nonexistent/root" in written["images"]["local_root"]
     assert len([m for m in capture_logs if "/nonexistent/root" in m]) == 1
+
+
+def test_managed_metadata_lists_images_subtree_of_every_folder(tmp_path: Path) -> None:
+    config, _transformed, _source, _metadata = _fixture(tmp_path)
+    with_folders = config.model_copy(update={"cache_folders": ["/mnt/disk01/cveta2-cache", "/mnt/disk02/cveta2-cache"]})
+    definition = with_folders.datasets["demo"]
+    roots = _image_roots(tmp_path / "config.yaml", with_folders, definition)
+    assert roots.local_root == ["/mnt/disk01/cveta2-cache/images", "/mnt/disk02/cveta2-cache/images"]
+    assert roots.s3_root == definition.s3_roots
+
+
+def test_managed_roots_with_folders_need_no_cvat_lookup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    config, _transformed, _source, _metadata = _fixture(tmp_path)
+    write_config_yaml(tmp_path / "config.yaml", image_cache={"Legacy Name": "/sentinel-root/x"})
+    monkeypatch.setattr("cveta2.composition.managed._client", lambda *_args: pytest.fail("CVAT contacted"))
+    with_folders = config.model_copy(update={"cache_folders": ["/mnt/disk01/cveta2-cache"]})
+    roots = _image_roots(tmp_path / "config.yaml", with_folders, with_folders.datasets["demo"])
+    assert roots.local_root == ["/mnt/disk01/cveta2-cache/images"]
+
+
+def test_managed_roots_come_from_the_effective_configuration(isolated_config_path: Path) -> None:
+    write_split_config_yaml(
+        isolated_config_path,
+        project_ids={"main": 12},
+        global_sections={
+            "cache_folders": ["/mnt/disk01/cveta2-cache"],
+            "datasets": {
+                "demo": {
+                    "sources": [{"name": "main", "type": "cvat", "project": "main"}],
+                    "clearml": {"project": "CV/demo", "dataset": "annotations"},
+                    "api_url": "https://classes.example/api",
+                }
+            },
+        },
+    )
+    config = load_project_config(isolated_config_path)
+    roots = _image_roots(isolated_config_path, config, config.datasets["demo"])
+    assert roots.local_root == ["/mnt/disk01/cveta2-cache/images"]
 
 
 def test_missing_media_is_reported_and_can_be_removed_with_explicit_cleanup(
