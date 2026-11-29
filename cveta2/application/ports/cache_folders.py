@@ -1,7 +1,7 @@
 """Run-scoped shared cache folder contract owned by the application."""
 
 from pathlib import Path
-from typing import Protocol
+from typing import Literal, Protocol
 
 
 class CacheFolders(Protocol):
@@ -28,8 +28,19 @@ class CacheFolders(Protocol):
         """Raise ``CacheFoldersUnavailableError`` when no folder can be read (or written)."""
         ...
 
-    def record_error(self, root: Path, error: OSError, directory: Path, *, stale: bool = False) -> None:
-        """Report a failed read or write below *root*; a folder-level error switches the folder off."""
+    def record_error(
+        self,
+        root: Path,
+        error: OSError,
+        directory: Path,
+        *,
+        stale: bool = False,
+        action: Literal["write", "read"] = "write",
+    ) -> None:
+        """Report a failed read or write below *root*; a folder-level error switches the folder off.
+
+        *action* says which of the two failed, so the warning of one path names it.
+        """
         ...
 
     def recheck(self) -> tuple[Path, ...]:

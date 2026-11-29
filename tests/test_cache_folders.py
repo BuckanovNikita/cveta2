@@ -7,7 +7,7 @@ import os
 import stat
 import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 
@@ -123,6 +123,57 @@ def test_path_level_error_keeps_folder_enabled(tmp_path: Path, capture_logs: lis
     folders.record_error(root, PermissionError(errno.EACCES, "secret-detail"), root / "images" / "x")
     assert folders.writable() == (root,)
     assert len([m for m in capture_logs if str(root / "images" / "x") in m]) == 1
+
+
+@pytest.mark.parametrize(
+    ("action", "fragment", "other"),
+    [
+        ("write", "не удалось записать в", "не удалось прочитать"),
+        ("read", "не удалось прочитать", "не удалось записать"),
+    ],
+    ids=["write", "read"],
+)
+def test_path_level_warning_names_the_failed_action(
+    tmp_path: Path, capture_logs: list[str], action: Literal["write", "read"], fragment: str, other: str
+) -> None:
+    root = tmp_path / "c"
+    root.mkdir()
+    folders = SharedCacheFolders([root])
+    directory = root / "images" / "x"
+    folders.record_error(root, PermissionError(errno.EACCES, "secret-detail"), directory, action=action)
+    folders.record_error(root, PermissionError(errno.EACCES, "secret-detail"), directory, action=action)
+    named = [m for m in capture_logs if str(directory) in m]
+    assert len(named) == 1
+    assert fragment in named[0]
+    assert other not in named[0]
+    assert "PermissionError" in named[0]
+    assert "secret-detail" not in named[0]
+    assert folders.writable() == (root,)
+
+
+def test_path_level_warning_reports_a_write_unless_told_otherwise(tmp_path: Path, capture_logs: list[str]) -> None:
+    root = tmp_path / "c"
+    root.mkdir()
+    folders = SharedCacheFolders([root])
+    directory = root / "images" / "x"
+    folders.record_error(root, PermissionError(errno.EACCES, "x"), directory)
+    # One warning per folder and directory, whichever action failed first.
+    folders.record_error(root, PermissionError(errno.EACCES, "x"), directory, action="read")
+    named = [m for m in capture_logs if str(directory) in m]
+    assert len(named) == 1
+    assert "не удалось записать в" in named[0]
+
+
+def test_folder_level_warning_is_the_same_for_a_failed_read(tmp_path: Path, capture_logs: list[str]) -> None:
+    root = tmp_path / "c"
+    root.mkdir()
+    folders = SharedCacheFolders([root])
+    folders.record_error(root, OSError(errno.EIO, "x"), root / "images", action="read")
+    assert folders.readable() == ()
+    named = [m for m in capture_logs if str(root) in m]
+    assert len(named) == 1
+    assert "отключён" in named[0]
+    assert "не удалось прочитать" not in named[0]
 
 
 def test_vanished_root_is_a_folder_level_error(tmp_path: Path) -> None:
@@ -563,6 +614,29 @@ def test_store_treats_a_symlinked_file_as_neither_held_nor_lacking(tmp_path: Pat
     assert store.lacking("x.jpg") == (b,)
     assert folders.writable() == (a, b)
     assert len([m for m in capture_logs if str(directory) in m]) == 1
+
+
+def test_store_reports_a_failed_look_and_a_failed_copy_source_as_reads(tmp_path: Path, capture_logs: list[str]) -> None:
+    from pathlib import PurePosixPath
+
+    from cveta2.adapters.files.cache_folders import FolderImageStore
+
+    a, b, c = tmp_path / "a", tmp_path / "b", tmp_path / "c"
+    looked = a / "images" / "o" / "p.1"
+    looked.mkdir(parents=True)
+    b.mkdir()
+    c.mkdir()
+    (tmp_path / "secret").write_bytes(b"secret")
+    (looked / "x.jpg").symlink_to(tmp_path / "secret")
+    store = FolderImageStore(SharedCacheFolders([a, b, c]), PurePosixPath("images/o/p.1"))
+    assert store.holders("x.jpg") == ()
+    # b is named as a holder of a file it does not have: the read of the copy source fails.
+    assert store.copy_from("y.jpg", (b,), (c,)) == "unreadable"
+    for directory in (looked, b / "images" / "o" / "p.1"):
+        named = [m for m in capture_logs if str(directory) in m]
+        assert len(named) == 1
+        assert "не удалось прочитать" in named[0]
+        assert "не удалось записать" not in named[0]
 
 
 @pytest.mark.usefixtures("walk")

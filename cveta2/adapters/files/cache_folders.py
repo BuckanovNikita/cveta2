@@ -147,12 +147,23 @@ class SharedCacheFolders:
                 "No shared cache folder in cache_folders can be read; check that the disks are mounted: cveta2 doctor"
             )
 
-    def record_error(self, root: Path, error: OSError, directory: Path, *, stale: bool = False) -> None:
+    def record_error(
+        self,
+        root: Path,
+        error: OSError,
+        directory: Path,
+        *,
+        stale: bool = False,
+        action: Literal["write", "read"] = "write",
+    ) -> None:
         """Report a failed read or write below *root*.
 
         A folder-level error switches the folder off for reads and writes
         and is announced once per folder per run; any other error is
-        announced once per directory and the folder stays in use.
+        announced once per directory and the folder stays in use. *action*
+        says whether a write or a read (a look counts as a read) failed: it
+        only words the warning of one directory, and a directory is
+        announced once whichever of the two failed there first.
         """
         folder_level = is_folder_error(root, error)
         with self._lock:
@@ -171,6 +182,11 @@ class SharedCacheFolders:
             logger.warning(
                 f"Общий каталог кэша {root} отключён до конца команды: {type(error).__name__}."
                 + (_STALE_HINT if stale else "")
+            )
+        elif action == "read":
+            logger.warning(
+                f"Общий каталог кэша {root}: не удалось прочитать {directory} ({type(error).__name__}); "
+                "каталог используется дальше." + (_STALE_HINT if stale else "")
             )
         else:
             logger.warning(
@@ -455,7 +471,7 @@ class FolderImageStore:
         except FileNotFoundError:
             return "absent"
         except OSError as error:
-            self._folders.record_error(root, error, destination.parent)
+            self._folders.record_error(root, error, destination.parent, action="read")
             return "other"
         return "file" if stat.S_ISREG(mode) else "other"
 
@@ -493,7 +509,7 @@ class FolderImageStore:
             try:
                 data = read_file_below(holder, source)
             except OSError as error:
-                self._folders.record_error(holder, error, source.parent)
+                self._folders.record_error(holder, error, source.parent, action="read")
                 continue
             return "copied" if self.write(local_name, data, targets) else "held"
         return "unreadable"
