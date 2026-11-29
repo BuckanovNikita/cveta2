@@ -102,8 +102,8 @@ class ConversionFiles(DatasetFiles, Protocol):
         """Check whether the dataset YAML exists."""
         ...
 
-    def image_available(self, path: Path) -> bool:
-        """Check whether a declared image exists."""
+    def image_available(self, path: Path, *, exclude: Path | None = None) -> bool:
+        """Check whether a declared image exists and its real location is not under *exclude*."""
         ...
 
     def prediction_labels(self, path: Path) -> list[Path]:

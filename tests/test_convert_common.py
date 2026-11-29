@@ -10,6 +10,7 @@ from __future__ import annotations
 import errno
 import shutil
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pandas as pd
 import pytest
@@ -30,6 +31,7 @@ from cveta2.composition.conversion import (
     _build_search_dirs,
     _conversion_sources,
     convert_from_yolo,
+    convert_to_coco,
     convert_to_yolo,
 )
 from cveta2.domain.conversion import (
@@ -55,6 +57,9 @@ from tests.helpers import (
     write_convert_csv,
     write_split_config_yaml,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 class TestCoordinateConversion:
@@ -339,6 +344,35 @@ class TestSharedCacheFolderSearch:
         csv = write_convert_csv(tmp_path, [csv_row("1.jpg", split="train", image_path=str(elsewhere))])
         convert_to_yolo(csv, tmp_path / "out", link_mode="copy")
         assert (tmp_path / "out" / "images" / "train" / "1.jpg").read_bytes() == elsewhere.read_bytes()
+
+    @pytest.mark.parametrize(
+        ("export", "train", "val"),
+        [
+            pytest.param(convert_to_yolo, "images/train/1.jpg", "images/val/1.jpg", id="yolo"),
+            pytest.param(convert_to_coco, "train/1.jpg", "valid/1.jpg", id="coco"),
+        ],
+    )
+    def test_convert_never_takes_an_image_path_inside_the_output(
+        self, tmp_path: Path, isolated_config_path: Path, export: Callable[..., Path], train: str, val: str
+    ) -> None:
+        a, b = _two_folders(tmp_path, isolated_config_path)
+        b.mkdir()
+        out = tmp_path / "out"
+        original = _image(tmp_path / "elsewhere" / "1.jpg", b"original")
+        first = write_convert_csv(tmp_path, [csv_row("1.jpg", split="train", image_path=str(original))])
+        export(first, out, link_mode="copy")
+        original.unlink()
+        previous = out / train
+        csv = write_convert_csv(tmp_path, [csv_row("1.jpg", split="val", image_path=str(previous))])
+        with pytest.raises(Cveta2Error, match="не найдено 1 изображений"):
+            export(csv, out, link_mode="symlink")
+        assert previous.is_file()
+        assert not previous.is_symlink()
+        assert previous.read_bytes() == b"original"
+        in_folder = _image(a / "images" / "o" / "p.1" / "1.jpg", b"from the folder")
+        export(csv, out, link_mode="symlink")
+        assert (out / val).resolve() == in_folder.resolve()
+        assert (out / val).read_bytes() == b"from the folder"
 
     def test_convert_searches_image_dir_then_folder_image_subtrees(
         self, tmp_path: Path, isolated_config_path: Path

@@ -72,8 +72,8 @@ class _SizeCache:
         return self._cached
 
 
-def _existing_image_paths(df: pd.DataFrame, files: ConversionFiles) -> dict[str, Path]:
-    """Return, per image name, the ``image_path`` of its first row that names an existing file."""
+def _existing_image_paths(df: pd.DataFrame, files: ConversionFiles, *, exclude: Path) -> dict[str, Path]:
+    """Return, per image name, the ``image_path`` of its first row that names an existing file outside *exclude*."""
     if "image_path" not in df:
         return {}
     found: dict[str, Path] = {}
@@ -81,7 +81,7 @@ def _existing_image_paths(df: pd.DataFrame, files: ConversionFiles) -> dict[str,
     for name, value in zip(df["image_name"], df["image_path"], strict=True):
         if name in found or not isinstance(value, str) or value in absent or not Path(value).is_absolute():
             continue
-        if files.image_available(Path(value)):
+        if files.image_available(Path(value), exclude=exclude):
             found[name] = Path(value)
         else:
             absent.add(value)
@@ -104,7 +104,8 @@ def prepare_export(  # noqa: PLR0913
     *cache_images_roots* are the ``images/`` subtrees of the shared cache
     folders. With them, an image is first taken from a row's existing
     ``image_path``, then searched in *image_dirs*, then in the folders, where
-    a name found in more than one project directory counts as missing.
+    a name found in more than one project directory counts as missing. A
+    file inside *output_dir* is never taken, by ``image_path`` or by search.
     Raises ``Cveta2Error`` when an image is found in no search directory, so
     an export never starts with an image it cannot place.
     """
@@ -126,8 +127,8 @@ def prepare_export(  # noqa: PLR0913
     logger.info(f"Классов: {len(label_map)}, map: {label_map}")
 
     search_dirs = [Path(directory) for directory in image_dirs or ()]
-    found = _existing_image_paths(df, files) if cache_images_roots else {}
     # The previous output must never serve as its own image source.
+    found = _existing_image_paths(df, files, exclude=out_dir) if cache_images_roots else {}
     located, missing = files.resolve_images(set(df["image_name"].unique()) - found.keys(), search_dirs, exclude=out_dir)
     found.update(located)
     if cache_images_roots and missing:

@@ -13,7 +13,7 @@ from cveta2.adapters.files.dataset import (
     read_text_utf8,
     write_text_utf8,
 )
-from cveta2.adapters.files.image_search import resolve_images, resolve_images_in_cache_folders
+from cveta2.adapters.files.image_search import _inside, resolve_images, resolve_images_in_cache_folders
 from cveta2.adapters.files.materialization import _link_or_copy
 from cveta2.domain.conversion import (
     _IMAGE_EXTENSIONS,
@@ -360,9 +360,9 @@ class LocalConversionFiles(LocalDatasetFiles):
         return path.is_file()
 
     @staticmethod
-    def image_available(path: Path) -> bool:
-        """Check whether a declared image exists."""
-        return path.is_file()
+    def image_available(path: Path, *, exclude: Path | None = None) -> bool:
+        """Check whether a declared image exists and its real location is not under *exclude*."""
+        return path.is_file() and not _inside(path, exclude.resolve() if exclude is not None else None)
 
     @staticmethod
     def prediction_labels(path: Path) -> list[Path]:
