@@ -37,13 +37,14 @@ def _write_coco_split(  # noqa: PLR0913, PLR0917
     )
 
 
-def convert_to_coco(
+def convert_to_coco(  # noqa: PLR0913
     dataset: str | Path,
     output_dir: str | Path,
     *,
     image_dirs: Sequence[str | Path] | None = None,
     files: ConversionFiles,
     link_mode: Literal["auto", "reflink", "hardlink", "symlink", "copy"] = "auto",
+    cache_images_roots: Sequence[Path] = (),
 ) -> Path:
     """Convert cveta2 dataset.csv to COCO detection format (rfdetr-compatible).
 
@@ -56,6 +57,7 @@ def convert_to_coco(
         link_mode=link_mode,
         label_start=1,
         files=files,
+        cache_images_roots=cache_images_roots,
     )
 
     owned = files.coco_owned_paths(ctx)

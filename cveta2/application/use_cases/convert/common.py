@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import pandas as pd
 from loguru import logger
 
 from cveta2.application.ports.conversion import ConversionFiles
@@ -71,6 +72,22 @@ class _SizeCache:
         return self._cached
 
 
+def _existing_image_paths(df: pd.DataFrame, files: ConversionFiles) -> dict[str, Path]:
+    """Return, per image name, the ``image_path`` of its first row that names an existing file."""
+    if "image_path" not in df:
+        return {}
+    found: dict[str, Path] = {}
+    absent: set[str] = set()
+    for name, value in zip(df["image_name"], df["image_path"], strict=True):
+        if name in found or not isinstance(value, str) or value in absent or not Path(value).is_absolute():
+            continue
+        if files.image_available(Path(value)):
+            found[name] = Path(value)
+        else:
+            absent.add(value)
+    return found
+
+
 def prepare_export(  # noqa: PLR0913
     dataset: str | Path,
     output_dir: str | Path,
@@ -79,10 +96,15 @@ def prepare_export(  # noqa: PLR0913
     files: ConversionFiles,
     link_mode: str,
     label_start: int,
+    cache_images_roots: Sequence[Path] = (),
 ) -> ExportContext:
     """Load CSV, validate splits, build label map, and resolve images.
 
     *label_start* controls the first class ID (0 for YOLO, 1 for COCO).
+    *cache_images_roots* are the ``images/`` subtrees of the shared cache
+    folders. With them, an image is first taken from a row's existing
+    ``image_path``, then searched in *image_dirs*, then in the folders, where
+    a name found in more than one project directory counts as missing.
     Raises ``Cveta2Error`` when an image is found in no search directory, so
     an export never starts with an image it cannot place.
     """
@@ -104,8 +126,20 @@ def prepare_export(  # noqa: PLR0913
     logger.info(f"Классов: {len(label_map)}, map: {label_map}")
 
     search_dirs = [Path(directory) for directory in image_dirs or ()]
+    found = _existing_image_paths(df, files) if cache_images_roots else {}
     # The previous output must never serve as its own image source.
-    found, missing = files.resolve_images(set(df["image_name"].unique()), search_dirs, exclude=out_dir)
+    located, missing = files.resolve_images(set(df["image_name"].unique()) - found.keys(), search_dirs, exclude=out_dir)
+    found.update(located)
+    if cache_images_roots and missing:
+        located, missing, ambiguous = files.resolve_images_in_cache_folders(
+            missing, cache_images_roots, exclude=out_dir
+        )
+        found.update(located)
+        if ambiguous:
+            logger.warning(
+                f"Имена изображений найдены в нескольких каталогах проектов общих каталогов кэша ({ambiguous}) — "
+                "такие изображения считаются ненайденными; укажите --image-dir."
+            )
     if missing:
         raise Cveta2Error(
             f"Ошибка: не найдено {len(missing)} изображений: {preview_names(missing)}. Выгрузка не начата."

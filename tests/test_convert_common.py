@@ -28,6 +28,9 @@ from cveta2.adapters.files.materialization import _link_or_copy
 from cveta2.application.use_cases.convert.common import _SizeCache
 from cveta2.composition.conversion import (
     _build_search_dirs,
+    _conversion_sources,
+    convert_from_yolo,
+    convert_to_yolo,
 )
 from cveta2.domain.conversion import (
     CocoBox,
@@ -50,6 +53,7 @@ from tests.helpers import (
     make_image,
     parse_cli_args,
     write_convert_csv,
+    write_split_config_yaml,
 )
 
 
@@ -307,6 +311,113 @@ class TestBuildSearchDirs:
         )
         explicit = None if explicit_names is None else [tmp_path / name for name in explicit_names]
         assert _build_search_dirs(explicit) == [tmp_path / name for name in expected]
+
+
+def _two_folders(tmp_path: Path, config_path: Path, **personal: object) -> tuple[Path, Path]:
+    """Attach a global file that lists the shared cache folders ``a`` and ``b``; return the folders."""
+    a, b = tmp_path / "a", tmp_path / "b"
+    write_split_config_yaml(
+        config_path, project_ids={"p": 1}, global_sections={"cache_folders": [str(a), str(b)]}, **personal
+    )
+    return a, b
+
+
+def _image(path: Path, content: bytes) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+    return path
+
+
+class TestSharedCacheFolderSearch:
+    """With shared cache folders, convert uses ``image_path``, then ``--image-dir``, then the folders."""
+
+    def test_convert_uses_an_existing_image_path_first(self, tmp_path: Path, isolated_config_path: Path) -> None:
+        a, b = _two_folders(tmp_path, isolated_config_path)
+        b.mkdir()
+        elsewhere = _image(tmp_path / "elsewhere" / "1.jpg", b"from image_path")
+        _image(a / "images" / "o" / "p.1" / "1.jpg", b"from the folder")
+        csv = write_convert_csv(tmp_path, [csv_row("1.jpg", split="train", image_path=str(elsewhere))])
+        convert_to_yolo(csv, tmp_path / "out", link_mode="copy")
+        assert (tmp_path / "out" / "images" / "train" / "1.jpg").read_bytes() == elsewhere.read_bytes()
+
+    def test_convert_searches_image_dir_then_folder_image_subtrees(
+        self, tmp_path: Path, isolated_config_path: Path
+    ) -> None:
+        a, b = _two_folders(tmp_path, isolated_config_path)
+        d = tmp_path / "d"
+        _image(d / "1.jpg", b"from --image-dir")
+        _image(a / "images" / "o" / "p.1" / "1.jpg", b"from the folder")
+        _image(b / "images" / "o" / "p.1" / "2.jpg", b"second")
+        csv = write_convert_csv(tmp_path, [csv_row("1.jpg", split="train"), csv_row("2.jpg", split="train")])
+        convert_to_yolo(csv, tmp_path / "out", image_dirs=[d], link_mode="copy")
+        assert (tmp_path / "out" / "images" / "train" / "1.jpg").read_bytes() == (d / "1.jpg").read_bytes()
+        assert (tmp_path / "out" / "images" / "train" / "2.jpg").exists()
+
+    def test_convert_reports_a_name_in_two_project_directories_missing(
+        self, tmp_path: Path, isolated_config_path: Path, capture_logs: list[str]
+    ) -> None:
+        a, b = _two_folders(tmp_path, isolated_config_path)
+        b.mkdir()
+        for project in ("p.1", "q.2"):
+            _image(a / "images" / "o" / project / "x.jpg", b"x")
+        csv = write_convert_csv(tmp_path, [csv_row("x.jpg", split="train")])
+        with pytest.raises(Cveta2Error, match="не найдено 1 изображений"):
+            convert_to_yolo(csv, tmp_path / "out")
+        assert len([m for m in capture_logs if "нескольких каталогах проектов" in m]) == 1
+
+    def test_convert_with_unreadable_global_file_searches_only_image_dir(
+        self, tmp_path: Path, isolated_config_path: Path, capture_logs: list[str]
+    ) -> None:
+        legacy = tmp_path / "legacy"
+        _two_folders(tmp_path, isolated_config_path, image_cache={"p": str(legacy)})
+        isolated_config_path.with_name("config-projects.yaml").write_text("cvat: [\n", encoding="utf-8")
+        d = tmp_path / "d"
+        _image(d / "1.jpg", b"from --image-dir")
+        csv = write_convert_csv(tmp_path, [csv_row("1.jpg", split="train")])
+        convert_to_yolo(csv, tmp_path / "out", image_dirs=[d])
+        assert len([m for m in capture_logs if "только в --image-dir" in m]) == 1
+        assert _conversion_sources([d]) == ([d], [])
+
+    def test_convert_warns_once_for_a_missing_folder(
+        self, tmp_path: Path, isolated_config_path: Path, capture_logs: list[str]
+    ) -> None:
+        a, b = _two_folders(tmp_path, isolated_config_path)
+        a.mkdir()
+        d = tmp_path / "d"
+        _image(d / "1.jpg", b"from --image-dir")
+        csv = write_convert_csv(tmp_path, [csv_row("1.jpg", split="train")])
+        CliApp().run(["convert", "--to-yolo", "-d", str(csv), "-o", str(tmp_path / "out"), "--image-dir", str(d)])
+        assert len([m for m in capture_logs if str(b) in m]) == 1
+
+    def test_convert_from_yolo_appends_folder_image_subtrees(self, tmp_path: Path, isolated_config_path: Path) -> None:
+        a, b = _two_folders(tmp_path, isolated_config_path)
+        b.mkdir()
+        (tmp_path / "preds").mkdir()
+        (tmp_path / "preds" / "img1.txt").write_text("0 0.5 0.5 0.3 0.4 0.95\n1 0.2 0.3 0.1 0.2 0.87\n")
+        (tmp_path / "names.yaml").write_text(yaml.dump({"names": {0: "cat", 1: "dog"}}), encoding="utf-8")
+        make_image(a / "images" / "o" / "p.1" / "img1.jpg")
+        convert_from_yolo(tmp_path / "preds", tmp_path / "rows.csv", names_file=tmp_path / "names.yaml")
+        assert len(pd.read_csv(tmp_path / "rows.csv")) == 2
+
+    def test_personal_image_cache_is_not_searched_with_folders(
+        self, tmp_path: Path, isolated_config_path: Path
+    ) -> None:
+        legacy = tmp_path / "legacy"
+        a, b = _two_folders(tmp_path, isolated_config_path, image_cache={"p": str(legacy)})
+        a.mkdir()
+        b.mkdir()
+        _image(legacy / "1.jpg", b"personal")
+        assert _conversion_sources(None) == ([], [a / "images", b / "images"])
+        csv = write_convert_csv(tmp_path, [csv_row("1.jpg", split="train")])
+        with pytest.raises(Cveta2Error, match="не найдено 1 изображений"):
+            convert_to_yolo(csv, tmp_path / "out")
+
+    def test_global_file_without_folders_keeps_the_personal_search(
+        self, tmp_path: Path, isolated_config_path: Path
+    ) -> None:
+        legacy = tmp_path / "legacy"
+        write_split_config_yaml(isolated_config_path, project_ids={"p": 1}, image_cache={"p": str(legacy)})
+        assert _conversion_sources([tmp_path / "d"]) == ([tmp_path / "d", legacy], [])
 
 
 class TestFindImageByStem:

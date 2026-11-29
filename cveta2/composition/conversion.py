@@ -5,16 +5,23 @@ from pathlib import Path
 from typing import Literal
 
 import pandas as pd
+from loguru import logger
 
-from cveta2.adapters.config.settings import ImageCacheConfig
+from cveta2.adapters.config.cache_locations import resolve_cache_locations
+from cveta2.adapters.config.project import project_config_path
+from cveta2.adapters.config.settings import ImageCacheConfig, get_config_path
 from cveta2.adapters.files.conversion import LocalConversionFiles
 from cveta2.adapters.files.dataset import LocalDatasetFiles
+from cveta2.adapters.files.image_search import cache_project_dirs
 from cveta2.application.use_cases.convert.coco import convert_to_coco as export_coco
 from cveta2.application.use_cases.convert.yolo import convert_from_yolo as import_yolo
 from cveta2.application.use_cases.convert.yolo import convert_to_yolo as export_yolo
 from cveta2.application.use_cases.merge import merge_datasets as merge
 from cveta2.application.use_cases.whats_new import compute_baseline as baseline
+from cveta2.composition.files import open_cache_folders
 from cveta2.domain.baseline import WhatsNewBaseline
+from cveta2.domain.cache_folders import IMAGES_SUBDIR
+from cveta2.domain.errors import Cveta2Error
 
 
 def _build_search_dirs(image_dir_args: Sequence[str | Path] | None) -> list[Path]:
@@ -26,6 +33,32 @@ def _build_search_dirs(image_dir_args: Sequence[str | Path] | None) -> list[Path
     return dirs
 
 
+def _conversion_sources(image_dir_args: Sequence[str | Path] | None) -> tuple[list[Path], list[Path]]:
+    """Return the search directories of one conversion and the ``images/`` subtrees of the shared cache folders.
+
+    With shared cache folders the personal ``image_cache`` directories are
+    not searched. The folders are opened once, so each unavailable folder is
+    reported once.
+    """
+    explicit = [Path(directory) for directory in image_dir_args or ()]
+    # A fault of the personal file (an old layout, a global file given as personal) is raised here, as before.
+    if project_config_path(get_config_path()) is None:
+        return _build_search_dirs(image_dir_args), []
+    try:
+        locations = resolve_cache_locations()
+    except Cveta2Error as error:
+        logger.warning(
+            f"Общая конфигурация не читается ({type(error).__name__}) — изображения ищутся только в --image-dir."
+        )
+        return explicit, []
+    if not locations.configured:
+        return _build_search_dirs(image_dir_args), []
+    folders = open_cache_folders(locations=locations)
+    if folders is None:
+        return explicit, []
+    return explicit, [root / IMAGES_SUBDIR for root in folders.readable()]
+
+
 def convert_to_yolo(
     dataset: str | Path,
     output_dir: str | Path,
@@ -34,12 +67,14 @@ def convert_to_yolo(
     link_mode: Literal["auto", "reflink", "hardlink", "symlink", "copy"] = "auto",
 ) -> Path:
     """Compose production dependencies and export YOLO."""
+    search_dirs, cache_images_roots = _conversion_sources(image_dirs)
     return export_yolo(
         dataset,
         output_dir,
-        image_dirs=_build_search_dirs(image_dirs),
+        image_dirs=search_dirs,
         link_mode=link_mode,
         files=LocalConversionFiles(),
+        cache_images_roots=cache_images_roots,
     )
 
 
@@ -51,12 +86,14 @@ def convert_to_coco(
     link_mode: Literal["auto", "reflink", "hardlink", "symlink", "copy"] = "auto",
 ) -> Path:
     """Compose production dependencies and export COCO."""
+    search_dirs, cache_images_roots = _conversion_sources(image_dirs)
     return export_coco(
         dataset,
         output_dir,
-        image_dirs=_build_search_dirs(image_dirs),
+        image_dirs=search_dirs,
         link_mode=link_mode,
         files=LocalConversionFiles(),
+        cache_images_roots=cache_images_roots,
     )
 
 
@@ -70,11 +107,15 @@ def convert_from_yolo(
 ) -> Path:
     """Compose production dependencies and import YOLO."""
     files = LocalConversionFiles()
-    search_dirs = (
-        list(image_dirs or ())
-        if files.dataset_yaml_available(Path(input_dir) / "dataset.yaml")
-        else _build_search_dirs(image_dirs)
-    )
+    search_dirs: Sequence[str | Path]
+    if files.dataset_yaml_available(Path(input_dir) / "dataset.yaml"):
+        search_dirs = list(image_dirs or ())
+    else:
+        search, roots = _conversion_sources(image_dirs)
+        # Prediction mode looks a stem up in each directory itself, never below it, and the
+        # folders keep images two levels down, so their project directories are listed too.
+        projects = [directory for root in roots for _key, directory in cache_project_dirs(root)]
+        search_dirs = [*search, *roots, *projects]
     return import_yolo(
         input_dir,
         output_csv,
