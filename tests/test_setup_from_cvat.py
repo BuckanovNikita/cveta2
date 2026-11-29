@@ -361,6 +361,13 @@ def test_from_cvat_without_a_target_is_refused(tmp_path: Path) -> None:
     assert "CVETA2_GLOBAL_CONFIG" in message
 
 
+def test_from_cvat_with_an_empty_global_config_is_refused_as_without_a_target(tmp_path: Path) -> None:
+    cfg = standalone(tmp_path, host=_HOST)
+    message = refused(tmp_path, cfg, "--global", "--global-config", "", "--from-cvat")  # an unset shell variable
+    assert "--global-config PATH" in message
+    assert "CVETA2_GLOBAL_CONFIG" in message
+
+
 def test_from_cvat_without_any_address_is_refused_before_login(tmp_path: Path) -> None:
     message = refused(tmp_path, standalone(tmp_path), *_t(tmp_path))
     assert "--host URL" in message

@@ -149,10 +149,12 @@ def from_cvat_target(args: "argparse.Namespace") -> Path:
     """Return the global file a ``--from-cvat`` run creates or extends.
 
     It is named by ``--global-config``, else by ``CVETA2_GLOBAL_CONFIG``; the
-    ``global_config`` key of the personal file is never used.
+    ``global_config`` key of the personal file is never used. An empty
+    ``--global-config`` value, such as an unset shell variable, is no path.
     """
     selected = global_config_from_args(args) or global_config_from_env()
-    if selected is None:
+    if selected is None or not selected.parts:
+        # Path("") is ".", which has no parts: it would name the current directory.
         raise Cveta2Error(
             "Для --from-cvat нужен путь к файлу общей конфигурации: "
             "--global-config PATH или переменная CVETA2_GLOBAL_CONFIG."
