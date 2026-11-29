@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pandas as pd
@@ -560,6 +561,22 @@ def test_image_path_skips_a_symlinked_file_in_a_folder(tmp_path: Path) -> None:
     (a / "1.jpg").symlink_to(tmp_path / "secret")
     (b / "1.jpg").write_bytes(b"x")
     populate_record_paths(result, make_cs_info(prefix="images"), [a, b])
+    assert result.annotations[0].image_path == str(b / "1.jpg")
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid") or os.getuid() == 0, reason="root ignores permissions")
+def test_image_path_skips_an_unreadable_file_in_a_folder(tmp_path: Path) -> None:
+    result = _one_frame()
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    (a / "1.jpg").write_bytes(b"x")
+    (a / "1.jpg").chmod(0o000)
+    (b / "1.jpg").write_bytes(b"x")
+    try:
+        populate_record_paths(result, make_cs_info(prefix="images"), [a, b])
+    finally:
+        (a / "1.jpg").chmod(0o644)
     assert result.annotations[0].image_path == str(b / "1.jpg")
 
 

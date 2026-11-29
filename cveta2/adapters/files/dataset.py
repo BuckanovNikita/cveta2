@@ -72,18 +72,20 @@ def read_dataset_csv(
 
 
 def _first_holder(directories: Sequence[Path], local_rel: str, *, original: str) -> str | None:
-    """Name *local_rel* in the first of *directories* that holds it as a regular file.
+    """Name *local_rel* in the first of *directories* that holds it as a regular file this user can read.
 
     The path keeps the spelling of the directory and is not resolved, so one
     shared cache folder gives the same ``image_path`` on every machine. A
-    link at the file is skipped, and so is a directory in which a linked
-    subdirectory leads outside: a link planted in a shared folder never
-    becomes a path that ``upload`` or ``convert`` would read.
+    file this user cannot read is skipped, as the image transfers skip it:
+    a later directory may hold a copy that can be opened. A link at the
+    file is skipped, and so is a directory in which a linked subdirectory
+    leads outside: a link planted in a shared folder never becomes a path
+    that ``upload`` or ``convert`` would read.
     """
     for directory in directories:
         candidate = directory / local_rel
         try:
-            if not stat.S_ISREG(os.lstat(candidate).st_mode):
+            if not stat.S_ISREG(os.lstat(candidate).st_mode) or not os.access(candidate, os.R_OK):
                 continue
             _confined_destination(directory, local_rel, original=original)
         except (OSError, Cveta2Error):
