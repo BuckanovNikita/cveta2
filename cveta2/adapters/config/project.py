@@ -595,7 +595,7 @@ def _shared_policy_lock(path: Path) -> Iterator[None]:
 
 
 _PROJECT_KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
-_GLOBAL_SETTINGS = frozenset({"local_overrides", "cvat.host", "cvat.organization"})
+_GLOBAL_SETTINGS = frozenset({"local_overrides", "cvat.host", "cvat.organization", "cache_folders"})
 
 
 def project_key_for(name: str, project_id: int) -> str:
@@ -656,7 +656,7 @@ def write_shared_project_fields(  # noqa: PLR0913 - every write to the global fi
     *changes* maps a project (configuration key or decimal ID) to dotted field paths
     inside its definition, such as ``publication.clearml.dataset``; ``None``
     removes a leaf so its default applies. *settings* sets top-level values
-    (``local_overrides``, ``cvat.host``, ``cvat.organization``) and
+    (``local_overrides``, ``cvat.host``, ``cvat.organization``, ``cache_folders``) and
     *new_projects* adds definitions. *global_path* writes that file instead of
     the selected one.
 

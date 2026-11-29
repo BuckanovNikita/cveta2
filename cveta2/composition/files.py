@@ -3,14 +3,24 @@
 from pathlib import Path
 
 from cveta2.adapters.config.cache_locations import CacheLocations, resolve_cache_locations
-from cveta2.adapters.files.cache_folders import FolderState, SharedCacheFolders, folder_state
+from cveta2.adapters.files.cache_folders import (
+    CacheFolderRootError,
+    FolderState,
+    SharedCacheFolders,
+    cache_folder_entries,
+    create_cache_folder_root,
+    folder_state,
+)
 from cveta2.adapters.files.dataset import read_dataset_csv
 from cveta2.adapters.files.shared import default_cache_base
 from cveta2.application.ports.cache_folders import CacheFolders
 
 __all__ = [
+    "CacheFolderRootError",
     "FolderState",
     "SharedCacheFolders",
+    "cache_folder_entries",
+    "create_cache_folder_root",
     "default_cache_base",
     "folder_state",
     "open_cache_folders",

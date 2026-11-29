@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import stat
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -11,12 +12,13 @@ import yaml
 
 from cveta2.adapters.config.project import load_global_config, load_project_config, read_config
 from cveta2.adapters.config.settings import CacheConfig, CvatConfig, ImageCacheConfig
+from cveta2.adapters.files.cache_folders import CacheFolderRootError
 from cveta2.domain.errors import Cveta2Error, InteractiveModeRequiredError, ProjectNotFoundError
 from cveta2.domain.managed.models import MigrationRequired
 from cveta2.domain.models import ProjectInfo
 from cveta2.interfaces.commands.interactive import primitives
 from cveta2.interfaces.commands.setup import run_setup
-from tests.helpers import CFG, mock_client_ctx, parse_cli_args, patch_cli_client
+from tests.helpers import CFG, mock_client_ctx, output_tree, parse_cli_args, patch_cli_client
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -824,3 +826,93 @@ def test_legacy_mixed_personal_file_still_requires_migration(tmp_path: Path) -> 
 
     with pytest.raises(MigrationRequired):
         run(cfg, "--username", "bob")
+
+
+# ---------------------------------------------------------------------------
+# Shared cache folders: --global --cache-folder
+# ---------------------------------------------------------------------------
+
+
+def test_setup_cache_folder_sets_the_whole_list_as_absolute_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg, team_path = attached(tmp_path)
+    write(team_path, {**read_config(team_path), "cache_folders": [str(tmp_path / "old")]})
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "a").mkdir()
+
+    run(cfg, "--global", "--cache-folder", "a", "--cache-folder", str(tmp_path / "b"))
+
+    assert load_global_config(cfg).cache_folders == [str(tmp_path / "a"), str(tmp_path / "b")]
+    assert not (tmp_path / "old").exists()
+
+
+def test_setup_cache_folder_creates_a_missing_root_with_setgid(tmp_path: Path) -> None:
+    cfg, _team_path = attached(tmp_path)
+
+    run(cfg, "--global", "--cache-folder", str(tmp_path / "new"))
+
+    assert (tmp_path / "new").stat().st_mode & stat.S_ISGID
+
+
+def test_setup_cache_folder_refuses_a_missing_parent_and_writes_nothing(tmp_path: Path) -> None:
+    cfg, team_path = attached(tmp_path)
+    before = team_path.read_bytes()
+
+    with pytest.raises(CacheFolderRootError):
+        run(cfg, "--global", "--cache-folder", str(tmp_path / "x" / "y"))
+
+    assert team_path.read_bytes() == before
+    assert not (tmp_path / "x").exists()
+
+
+def test_setup_cache_folder_refuses_nested_folders_before_any_write(tmp_path: Path) -> None:
+    cfg, _team_path = attached(tmp_path)
+    before = output_tree(tmp_path)
+
+    with pytest.raises(Cveta2Error, match="--cache-folder"):
+        run(cfg, "--global", "--cache-folder", str(tmp_path / "c"), "--cache-folder", str(tmp_path / "c" / "sub"))
+
+    assert output_tree(tmp_path) == before
+
+
+def test_setup_unset_cache_folder_removes_the_key(tmp_path: Path) -> None:
+    cfg, team_path = attached(tmp_path)
+    write(team_path, {**read_config(team_path), "cache_folders": [str(tmp_path / "c")]})
+
+    run(cfg, "--global", "--unset", "cache-folder")
+
+    assert "cache_folders" not in read_config(team_path)
+    assert not (tmp_path / "c").exists()
+
+
+@pytest.mark.parametrize("argv", [["--cache-folder", "{dir}"], ["--unset", "cache-folder"]])
+def test_setup_cache_folder_without_global_is_refused(tmp_path: Path, argv: list[str]) -> None:
+    cfg, _team_path = attached(tmp_path)
+    before = output_tree(tmp_path)
+
+    with pytest.raises(Cveta2Error, match="--global --cache-folder"):
+        run(cfg, *(arg.format(dir=tmp_path / "c") for arg in argv))
+
+    assert output_tree(tmp_path) == before
+
+
+def test_setup_cache_folder_keeps_the_projects_unchanged(tmp_path: Path) -> None:
+    cfg, team_path = attached(tmp_path, publication=_PUBLICATION)
+    projects = load_global_config(cfg).projects
+
+    run(cfg, "--global", "--cache-folder", str(tmp_path / "c"))
+
+    assert load_global_config(cfg).projects == projects
+    assert read_config(team_path)["cache_folders"] == [str(tmp_path / "c")]
+
+
+def test_setup_cache_folder_creates_no_root_when_the_project_is_refused(tmp_path: Path) -> None:
+    cfg, team_path = attached(tmp_path)
+    before = team_path.read_bytes()
+
+    with pytest.raises(Cveta2Error):
+        run(cfg, "--global", "-p", "999", "--unset", "sync-root", "--cache-folder", str(tmp_path / "c"))
+
+    assert team_path.read_bytes() == before
+    assert not (tmp_path / "c").exists()

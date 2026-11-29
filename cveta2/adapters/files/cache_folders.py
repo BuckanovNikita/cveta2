@@ -28,7 +28,9 @@ from typing import Final, Literal
 
 from loguru import logger
 
-from cveta2.domain.errors import CacheFoldersUnavailableError
+from cveta2.domain.cache_folders import validate_cache_folders
+from cveta2.domain.errors import CacheFoldersUnavailableError, Cveta2Error
+from cveta2.domain.managed.models import ManagedError
 
 FolderState = Literal["ok", "read_only", "missing", "not_a_directory", "unreadable"]
 
@@ -392,3 +394,48 @@ def read_file_nofollow(path: Path) -> bytes:
 def copy_file_atomic(root: Path, source: Path, destination: Path) -> None:
     """Copy the bytes of *source* to *destination* below *root* through ``write_file_atomic``."""
     write_file_atomic(root, destination, read_file_nofollow(source))
+
+
+class CacheFolderRootError(ManagedError):
+    """The root of a shared cache folder cannot be created by ``setup``."""
+
+
+def cache_folder_entries(paths: Sequence[Path]) -> list[str]:
+    """Return *paths* as the ``cache_folders`` entries ``setup`` stores.
+
+    Each path is made absolute from the home and the current directory.
+    Symlinks are not resolved, so a folder keeps the spelling the team
+    configured, and a trailing slash is dropped. An invalid list raises
+    ``Cveta2Error`` that names the flag and no value.
+    """
+    try:
+        return validate_cache_folders([str(path.expanduser().absolute()) for path in paths])
+    except (ValueError, RuntimeError):
+        # RuntimeError: a "~user" whose home directory is unknown.
+        raise Cveta2Error(
+            "Invalid --cache-folder list: folders must be absolute paths without '~', '.' or '..' components, "
+            "distinct, and not inside one another"
+        ) from None
+
+
+def create_cache_folder_root(root: Path) -> None:
+    """Create the root of a shared cache folder that ``setup`` was asked to configure.
+
+    This is the one place that creates a root, and only its last component:
+    a missing parent usually means the disk is not mounted. An existing
+    directory, or a symlink to one, is accepted as it is. A new root gets
+    ``0o2775`` so every user of the folder can write beside the others.
+    """
+    if root.is_dir():
+        return
+    if root.exists() or root.is_symlink():
+        raise CacheFolderRootError(f"Shared cache folder {root} exists and is not a directory")
+    if not root.parent.is_dir():
+        raise CacheFolderRootError(f"Cannot create shared cache folder {root}: its parent directory does not exist")
+    try:
+        root.mkdir()
+    except OSError as error:
+        raise CacheFolderRootError(f"Cannot create shared cache folder {root}: {type(error).__name__}") from error
+    with _quietly(root):
+        root.chmod(_DIR_MODE)
+    logger.info(f"Создан общий каталог кэша {root}")

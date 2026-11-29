@@ -39,6 +39,7 @@ from cveta2.composition.configuration import (
     write_local_overrides,
     write_shared_project_fields,
 )
+from cveta2.composition.files import cache_folder_entries, create_cache_folder_root
 from cveta2.domain.errors import Cveta2Error, ProjectNotFoundError
 from cveta2.domain.managed.models import CvatIdentity, ManagedError, ProjectDefinition
 from cveta2.domain.models import ProjectInfo
@@ -56,7 +57,7 @@ if TYPE_CHECKING:
     from cveta2.domain.managed.models import ProjectConfig
 
 
-Scope = Literal["personal", "identity", "switch", "team", "publication"]
+Scope = Literal["personal", "identity", "switch", "team", "publication", "folders"]
 
 
 @dataclass(frozen=True)
@@ -65,9 +66,10 @@ class SetupOption:
 
     ``scope`` decides the file: ``personal`` values go to the personal file;
     ``identity`` (CVAT host and organization) to the global file, or to the
-    personal file when no global file is attached; ``switch`` and ``team`` to
-    the global file only; ``publication`` to the global file, or to a local
-    override without ``--global``. ``key`` is dotted: a personal key, a
+    personal file when no global file is attached; ``switch``, ``team`` and
+    ``folders`` (the shared cache folder list) to the global file only;
+    ``publication`` to the global file, or to a local override without
+    ``--global``. ``key`` is dotted: a personal key, a
     top-level global key, or a path under ``projects.<key>``.
     """
 
@@ -101,6 +103,7 @@ SETUP_OPTIONS: tuple[SetupOption, ...] = (
     SetupOption("api-url", "api_url", "publication", "publication.api_url", needs_project=True),
     SetupOption("empty-class", "empty_classes", "publication", "publication.empty_classes", needs_project=True),
     SetupOption("s3-root", "s3_roots", "publication", "publication.s3_roots", needs_project=True),
+    SetupOption("cache-folder", "cache_folders", "folders", "cache_folders", needs_project=False),
 )
 # ``--unset publication`` removes a project's whole publication block; it is no option flag.
 _WHOLE_PUBLICATION = SetupOption("publication", "unset", "publication", "publication", needs_project=True)
@@ -194,6 +197,13 @@ def _add_option_flags(parser: "argparse.ArgumentParser") -> None:
         action="append",
         help="S3-корень изображений публикации; повторяется, заменяет весь список.",
     )
+    options.add_argument(
+        "--cache-folder",
+        dest="cache_folders",
+        type=Path,
+        action="append",
+        help="Общий каталог кэша команды (cache_folders); повторяется, заменяет весь список (с --global).",
+    )
 
 
 def _given(args: "argparse.Namespace") -> list[_Change]:
@@ -240,7 +250,7 @@ def _first(requested: list[SetupOption], scopes: tuple[str, ...]) -> SetupOption
     return next((option for option in requested if option.scope in scopes), None)
 
 
-def validate_setup_request(args: "argparse.Namespace", *, attached: bool) -> None:  # noqa: C901 - one check per row of the documented error table
+def validate_setup_request(args: "argparse.Namespace", *, attached: bool) -> None:  # noqa: C901, PLR0912 - one check per row of the documented error table
     """Refuse option combinations ``setup`` cannot write, before anything is written.
 
     *attached* says whether a global file is selected, or will be once this
@@ -267,6 +277,10 @@ def validate_setup_request(args: "argparse.Namespace", *, attached: bool) -> Non
             f"{option.flag} задаётся только в общей конфигурации, локально не переопределяется: "
             f"cveta2 setup --global --project P {option.flag} …"
         )
+    if not global_scope and (option := _first(requested, ("folders",))):
+        raise Cveta2Error(
+            f"{option.flag} задаётся только в общей конфигурации: cveta2 setup --global {option.flag} DIR"
+        )
     if not global_scope and not attached and _first(requested, ("publication",)):
         raise Cveta2Error(
             "Настройки публикации хранятся только в общей конфигурации, а она не выбрана; "
@@ -286,6 +300,9 @@ def validate_setup_request(args: "argparse.Namespace", *, attached: bool) -> Non
         raise Cveta2Error(f"Файла общей конфигурации {selected} нет; создайте его: {_CREATION_FORM}")
     if global_scope and selected is None:
         _check_saved_global_file(args)
+    if (folders := getattr(args, "cache_folders", None)) is not None:
+        # An invalid folder list is refused here, before anything is written.
+        cache_folder_entries(folders)
 
 
 def _check_saved_global_file(args: "argparse.Namespace") -> None:
@@ -441,11 +458,15 @@ def _write_global(
 ) -> None:
     settings: dict[str, object] = {}
     fields: dict[str, object] = {}
+    roots: list[str] = []
     for option, value in changes:
         if option.scope == "switch":
             settings[option.key] = None if value is None else value == "on"
         elif option.scope == "identity":
             settings[option.key] = value
+        elif option.scope == "folders":
+            roots = [] if value is None else cache_folder_entries(cast("list[Path]", value))
+            settings[option.key] = roots or None
         else:
             fields[option.key] = value
     project_changes: dict[str, dict[str, object]] = {}
@@ -455,6 +476,9 @@ def _write_global(
         key, new_projects = _global_project_key(args, config_path, global_path, fields)
         project_changes = {key: fields}
         names += [f"projects.{key}.{field}" for field in fields]
+    for root in roots:
+        # Just before the one write: a root that cannot be created leaves the global file as it was.
+        create_cache_folder_root(Path(root))
     written = write_shared_project_fields(
         config_path, project_changes, settings=settings, new_projects=new_projects, global_path=global_path
     )

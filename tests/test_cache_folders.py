@@ -20,7 +20,9 @@ from cveta2.adapters.files.cache_folders import (
     read_file_nofollow,
     write_file_atomic,
 )
-from cveta2.domain.errors import CacheFoldersUnavailableError
+from cveta2.composition.files import CacheFolderRootError, cache_folder_entries, create_cache_folder_root
+from cveta2.domain.errors import CacheFoldersUnavailableError, Cveta2Error
+from cveta2.domain.managed.models import ManagedError
 
 _SKIP_ROOT = pytest.mark.skipif(not hasattr(os, "getuid") or os.getuid() == 0, reason="root ignores permissions")
 _NEEDS_DIR_FD = pytest.mark.skipif(
@@ -466,3 +468,57 @@ def test_copy_file_atomic_writes_the_source_bytes(tmp_path: Path) -> None:
     copy_file_atomic(root, source, root / "images" / "x.jpg")
     assert (root / "images" / "x.jpg").read_bytes() == b"image-bytes"
     assert sorted(p.name for p in (root / "images").iterdir()) == ["x.jpg"]
+
+
+def test_create_cache_folder_root_creates_last_component_only(tmp_path: Path, capture_info_logs: list[str]) -> None:
+    root = tmp_path / "cache"
+    create_cache_folder_root(root)
+    assert stat.S_IMODE(root.stat().st_mode) == 0o2775
+    create_cache_folder_root(root)
+    assert len([m for m in capture_info_logs if str(root) in m]) == 1
+
+
+def test_create_cache_folder_root_refuses_missing_parent(tmp_path: Path) -> None:
+    with pytest.raises(CacheFolderRootError) as caught:
+        create_cache_folder_root(tmp_path / "absent" / "cache")
+    assert isinstance(caught.value, ManagedError)
+    assert not (tmp_path / "absent").exists()
+
+
+def test_create_cache_folder_root_refuses_a_file_in_its_place(tmp_path: Path) -> None:
+    root = tmp_path / "cache"
+    root.write_bytes(b"x")
+    with pytest.raises(CacheFolderRootError):
+        create_cache_folder_root(root)
+    assert root.read_bytes() == b"x"
+
+
+def test_create_cache_folder_root_accepts_a_symlinked_directory(tmp_path: Path, capture_info_logs: list[str]) -> None:
+    (tmp_path / "real").mkdir()
+    root = tmp_path / "link"
+    root.symlink_to(tmp_path / "real", target_is_directory=True)
+    create_cache_folder_root(root)
+    assert root.is_symlink()
+    assert [m for m in capture_info_logs if str(root) in m] == []
+
+
+def test_cache_folder_entries_make_paths_absolute_without_resolving(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "real").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "real", target_is_directory=True)
+    relative = (tmp_path / "x").relative_to(tmp_path)
+    assert cache_folder_entries([relative, tmp_path / "link"]) == [str(tmp_path / "x"), str(tmp_path / "link")]
+
+
+def test_cache_folder_entries_drop_a_trailing_slash(tmp_path: Path) -> None:
+    assert cache_folder_entries([tmp_path / "c" / ""]) == [str(tmp_path / "c")]
+
+
+def test_cache_folder_entries_refuse_nested_and_name_no_value(tmp_path: Path) -> None:
+    for paths in ([tmp_path / "c", tmp_path / "c" / "sub"], [tmp_path / "c", tmp_path / "c" / ".." / "c"]):
+        with pytest.raises(Cveta2Error) as caught:
+            cache_folder_entries(paths)
+        assert "--cache-folder" in str(caught.value)
+        assert str(tmp_path) not in str(caught.value)
