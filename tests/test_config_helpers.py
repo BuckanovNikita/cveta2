@@ -13,6 +13,7 @@ name cannot tell an explicitly passed path apart from the env fallback.
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -28,11 +29,11 @@ from cveta2.adapters.config.settings import (
     get_projects_cache_path,
     is_cache_disabled,
     is_interactive_disabled,
-    resolve_images_cache_dir,
     should_raise_on_fetch_failure,
 )
+from cveta2.config import resolve_images_cache_dir, resolve_images_cache_dirs
 from cveta2.domain.errors import Cveta2Error, MissingCredentialsError
-from tests.helpers import write_config_yaml
+from tests.helpers import write_config_yaml, write_split_config_yaml, write_test_config
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -171,6 +172,85 @@ def test_image_cache_unconfigured_project_resolves_to_none(tmp_path: Path) -> No
     config_path = write_config_yaml(tmp_path / "custom.yaml", cvat={"host": "http://localhost:8080"})
 
     assert resolve_images_cache_dir("proj", config_path) is None
+
+
+# ---------------------------------------------------------------------------
+# image directories in the shared cache folders
+# ---------------------------------------------------------------------------
+
+
+def _two_folders(tmp_path: Path, config_path: Path) -> tuple[Path, Path]:
+    """Attach *config_path* to a global file listing folder ``a`` (created) and folder ``b`` (missing)."""
+    a = tmp_path / "a"
+    a.mkdir()
+    b = tmp_path / "b"
+    write_split_config_yaml(
+        config_path,
+        project_ids={"proj": 5},
+        cvat={"organization": "my-team"},
+        global_sections={"cache_folders": [str(a), str(b)]},
+    )
+    return a, b
+
+
+@pytest.mark.parametrize("resolver", [resolve_images_cache_dir, resolve_images_cache_dirs])
+def test_resolver_with_folders_requires_project_id(
+    tmp_path: Path, isolated_config_path: Path, resolver: Callable[[str], object]
+) -> None:
+    _two_folders(tmp_path, isolated_config_path)
+    with pytest.raises(Cveta2Error, match="project_id") as caught:
+        resolver("proj")
+    assert str(tmp_path) not in str(caught.value)
+
+
+def test_resolver_with_folders_returns_the_first_folder_directory(tmp_path: Path, isolated_config_path: Path) -> None:
+    a, _b = _two_folders(tmp_path, isolated_config_path)
+    assert resolve_images_cache_dir("proj", project_id=5) == a / "images" / "my-team" / "proj.5"
+    assert resolve_images_cache_dir("proj", isolated_config_path, 5) == a / "images" / "my-team" / "proj.5"
+
+
+def test_resolver_with_folders_ignores_the_personal_cache_paths(tmp_path: Path, isolated_config_path: Path) -> None:
+    a = tmp_path / "a"
+    write_split_config_yaml(
+        isolated_config_path,
+        project_ids={"proj": 5},
+        global_sections={"cache_folders": [str(a)]},
+        image_cache={"proj": "/explicit/dir"},
+        cache={"images_root": "/fallback"},
+    )
+    assert resolve_images_cache_dir("proj", project_id=5) == a / "images" / "%empty" / "proj.5"
+
+
+def test_resolver_organization_argument_overrides_the_global_one(tmp_path: Path, isolated_config_path: Path) -> None:
+    a, _b = _two_folders(tmp_path, isolated_config_path)
+    assert resolve_images_cache_dir("proj", project_id=5, organization="") == a / "images" / "%empty" / "proj.5"
+    assert resolve_images_cache_dir("proj", project_id=5, organization="o") == a / "images" / "o" / "proj.5"
+    assert resolve_images_cache_dirs("proj", project_id=5, organization="o") == [a / "images" / "o" / "proj.5"]
+
+
+def test_resolve_images_cache_dirs_returns_every_readable_folder(tmp_path: Path, isolated_config_path: Path) -> None:
+    a, b = _two_folders(tmp_path, isolated_config_path)
+    assert resolve_images_cache_dirs("proj", project_id=5) == [a / "images" / "my-team" / "proj.5"]
+    b.mkdir()
+    assert resolve_images_cache_dirs("proj", project_id=5) == [
+        a / "images" / "my-team" / "proj.5",
+        b / "images" / "my-team" / "proj.5",
+    ]
+    assert list(a.iterdir()) == []
+    assert list(b.iterdir()) == []
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid") or os.getuid() == 0, reason="root ignores permissions")
+def test_resolve_images_cache_dirs_keeps_a_read_only_folder(tmp_path: Path, isolated_config_path: Path) -> None:
+    a, _b = _two_folders(tmp_path, isolated_config_path)
+    a.chmod(0o555)
+    assert resolve_images_cache_dirs("proj", project_id=5) == [a / "images" / "my-team" / "proj.5"]
+
+
+def test_resolve_images_cache_dirs_without_folders_wraps_the_single_directory(tmp_path: Path) -> None:
+    write_test_config(tmp_path / "custom.yaml", image_cache={"proj": str(tmp_path / "img")})
+    assert resolve_images_cache_dirs("proj", tmp_path / "custom.yaml") == [tmp_path / "img"]
+    assert resolve_images_cache_dirs("other", tmp_path / "custom.yaml") == []
 
 
 # ---------------------------------------------------------------------------

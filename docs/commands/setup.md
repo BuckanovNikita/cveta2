@@ -404,12 +404,19 @@ print(cfg.host, cfg.organization)
 
 `CvatConfig.load(config_path=None, *, project_path=None)` возвращает `CvatConfig`. Ошибки в файлах приводят к `cveta2.Cveta2Error`.
 
-Куда попадут изображения проекта, показывает `cveta2.config.resolve_images_cache_dir(project_name: str, config_path: Path | None = None, project_id: int | None = None) -> Path | None`: путь из `image_cache.<проект>` (с `project_id` — также по ключу общего файла для этого ID), иначе `<images_root>/<имя проекта>` (сначала `cache.projects.<проект>.images_root`, потом `cache.images_root`; имя кодируется, как в мастере), иначе `None`.
+Куда попадут изображения проекта, показывает `cveta2.config.resolve_images_cache_dir(project_name: str, config_path: Path | None = None, project_id: int | None = None, *, organization: str | None = None) -> Path | None`:
+
+- Общий файл задаёт общие каталоги кэша (`cache_folders`): каталог проекта в первом каталоге списка, `<каталог>/images/<организация>/<имя проекта>.<ID>`, даже если его ещё нет на диске. Имя каталога содержит ID проекта в CVAT, поэтому `project_id` обязателен: без него функция завершается ошибкой `cveta2.Cveta2Error` с текстом `resolve_images_cache_dir: with cache_folders configured, pass project_id: the image directory name contains the CVAT project ID`. `organization=None` означает организацию общего файла, `organization=""` — личное пространство (каталог `%empty`). Личные пути кэша не учитываются.
+- Общих каталогов кэша нет: путь из `image_cache.<проект>` (с `project_id` — также по ключу общего файла для этого ID), иначе `<images_root>/<имя проекта>` (сначала `cache.projects.<проект>.images_root`, потом `cache.images_root`; имя кодируется, как в мастере), иначе `None`. `organization` не используется.
+
+`cveta2.config.resolve_images_cache_dirs(...)` принимает те же аргументы и возвращает `list[Path]` — все каталоги, где могут лежать изображения проекта. С общими каталогами кэша это каталог проекта в каждом каталоге списка, который сейчас доступен для чтения, в порядке списка; недоступный каталог (например, диск не подключён) пропускается. `project_id` так же обязателен. Без общих каталогов кэша это список из одного каталога `resolve_images_cache_dir` или пустой список.
 
 ```python
-from cveta2.config import resolve_images_cache_dir
+from cveta2.config import resolve_images_cache_dir, resolve_images_cache_dirs
 
-print(resolve_images_cache_dir("Retail shelves"))
+print(resolve_images_cache_dir("Retail shelves", project_id=123))
+for directory in resolve_images_cache_dirs("Retail shelves", project_id=123):
+    print(directory)
 ```
 
 Как передать подключение в функции API — на странице [Python API](../python-api.md).

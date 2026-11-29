@@ -63,6 +63,7 @@ from cveta2.adapters.config.settings import (
     prompts_available,
     require_interactive,
     resolve_images_cache_dir,
+    resolve_images_cache_dirs,
     should_raise_on_fetch_failure,
     stdin_is_terminal,
 )
@@ -144,6 +145,7 @@ __all__ = [
     "require_interactive",
     "resolve_cache_locations",
     "resolve_images_cache_dir",
+    "resolve_images_cache_dirs",
     "save_orgs_cache",
     "should_raise_on_fetch_failure",
     "stdin_is_terminal",

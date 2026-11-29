@@ -11,6 +11,7 @@ import yaml
 from loguru import logger
 from pydantic import BaseModel, Field, PrivateAttr, field_validator
 
+from cveta2.adapters.config.cache_locations import resolve_cache_locations
 from cveta2.adapters.config.project import (
     config_yaml_bytes,
     optional_global_config,
@@ -19,6 +20,7 @@ from cveta2.adapters.config.project import (
     write_personal_file,
     write_shared_project_fields,
 )
+from cveta2.adapters.files.cache_folders import folder_state
 from cveta2.application.settings import (
     CacheProjectSettings,
     IgnoredTask,
@@ -697,11 +699,7 @@ def images_cache_dir_from(
     return None
 
 
-def resolve_images_cache_dir(
-    project_name: str,
-    config_path: Path | None = None,
-    project_id: int | None = None,
-) -> Path | None:
+def _personal_images_cache_dir(project_name: str, config_path: Path | None, project_id: int | None) -> Path | None:
     """Load the ``image_cache`` and ``cache`` sections and resolve the dir."""
     return images_cache_dir_from(
         ImageCacheConfig.load(config_path),
@@ -709,6 +707,70 @@ def resolve_images_cache_dir(
         project_name,
         project_id,
     )
+
+
+def resolve_images_cache_dir(
+    project_name: str,
+    config_path: Path | None = None,
+    project_id: int | None = None,
+    *,
+    organization: str | None = None,
+) -> Path | None:
+    """Return the directory that holds the images of a project.
+
+    When the global file lists shared cache folders, this is the project's
+    directory in the first folder, whether or not it exists; its name
+    contains the CVAT project ID, so *project_id* is required
+    (``Cveta2Error`` without it). *organization* ``None`` means the global
+    file's organization and ``""`` the personal workspace.
+
+    Without shared cache folders the ``image_cache`` and ``cache`` sections
+    of the personal file decide, *organization* is not used, and the result
+    is ``None`` when neither names a directory.
+    """
+    locations = resolve_cache_locations(get_config_path(config_path))
+    if not locations.configured:
+        return _personal_images_cache_dir(project_name, config_path, project_id)
+    if project_id is None:
+        raise Cveta2Error(
+            "resolve_images_cache_dir: with cache_folders configured, pass project_id: "
+            "the image directory name contains the CVAT project ID"
+        )
+    return locations.project_image_dirs(project_name, project_id, organization)[0]
+
+
+def resolve_images_cache_dirs(
+    project_name: str,
+    config_path: Path | None = None,
+    project_id: int | None = None,
+    *,
+    organization: str | None = None,
+) -> list[Path]:
+    """Return every directory that may hold the images of a project, in the order they are searched.
+
+    When the global file lists shared cache folders, this is the project's
+    directory in each folder that can be read right now, in list order; a
+    folder that is missing or unreadable is left out. *project_id* and
+    *organization* are as in :func:`resolve_images_cache_dir`.
+
+    Without shared cache folders the result is the single directory of
+    :func:`resolve_images_cache_dir`, or an empty list when none is configured.
+    """
+    locations = resolve_cache_locations(get_config_path(config_path))
+    if not locations.configured:
+        single = _personal_images_cache_dir(project_name, config_path, project_id)
+        return [] if single is None else [single]
+    if project_id is None:
+        raise Cveta2Error(
+            "resolve_images_cache_dirs: with cache_folders configured, pass project_id: "
+            "the image directory name contains the CVAT project ID"
+        )
+    directories = locations.project_image_dirs(project_name, project_id, organization)
+    return [
+        directory
+        for folder, directory in zip(locations.folders, directories, strict=True)
+        if folder_state(folder) in {"ok", "read_only"}
+    ]
 
 
 class SyncRootsConfig(_ProjectsSection):
