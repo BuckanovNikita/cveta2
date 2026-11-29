@@ -972,9 +972,10 @@ class _FilledMeanwhileS3Client(FakeS3Client):
 
     @override
     def get_object(self, *, Bucket: str, Key: str) -> dict[str, Any]:
-        """Put the other machine's copy into every folder, then serve the object."""
+        """Put the other machine's copy of every object into every folder, then serve the object."""
         for root in self._roots:
-            _put(root, Key.removeprefix("data/"), b"theirs")
+            for key in self.objects:
+                _put(root, key.removeprefix("data/"), b"theirs")
         return super().get_object(Bucket=Bucket, Key=Key)
 
 
@@ -1204,6 +1205,25 @@ class TestFolderDownloads:
         assert stats == DownloadStats(failed=2, total=2)
         assert len(s3.get_calls) <= 1
         assert not b.exists()
+
+    @_SKIP_ROOT
+    def test_image_a_read_only_folder_holds_is_not_failed_before_the_request(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        a, b = tmp_path / "a", tmp_path / "b"
+        a.mkdir()
+        (b / _REL).mkdir(parents=True)
+        b.chmod(0o555)
+        store = _folder_store(a, b)
+        # Another machine fills the read-only folder during the first request,
+        # and the first write switches the only writable folder off.
+        s3 = _FilledMeanwhileS3Client(_FOLDER_OBJECTS, roots=(b,))
+        patch_recording_s3(monkeypatch, "cveta2.adapters.s3.download", s3)
+        _fail_writes_below(monkeypatch, a)
+        stats = ImageDownloader.for_folders(store).download(_named("1.jpg", "2.jpg"), project_cloud_storage=_FOLDER_CS)
+        assert store.folders.writable() == ()
+        assert stats == DownloadStats(downloaded=2, total=2)
+        assert (b / _REL / "2.jpg").read_bytes() == b"theirs"
 
     def test_everything_held_reports_the_folders_and_creates_nothing(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_info_logs: list[str]
