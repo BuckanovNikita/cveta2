@@ -1004,6 +1004,17 @@ class TestFolderDownloads:
         assert (b / _REL / "2.jpg").read_bytes() == b"local-two"
         assert s3.get_calls == []
 
+    def test_copy_that_no_target_takes_counts_cached(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        a, b, store = _two_folders(tmp_path)
+        s3 = _folder_bucket(monkeypatch, _FOLDER_OBJECTS)
+        _put(a, "1.jpg", b"local-one")
+        _fail_writes_below(monkeypatch, b, code=errno.EACCES)
+        stats = ImageDownloader.for_folders(store).download(_named("1.jpg"), project_cloud_storage=_FOLDER_CS)
+        assert stats == DownloadStats(cached=1, total=1)
+        assert s3.get_calls == []
+        assert store.folders.writable() == (a, b)
+        assert not (b / _REL / "1.jpg").exists()
+
     @_SKIP_ROOT
     def test_unreadable_source_falls_back_to_next_folder_then_s3(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

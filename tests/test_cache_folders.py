@@ -565,6 +565,29 @@ def test_store_treats_a_symlinked_file_as_neither_held_nor_lacking(tmp_path: Pat
     assert len([m for m in capture_logs if str(directory) in m]) == 1
 
 
+@pytest.mark.usefixtures("walk")
+def test_store_treats_a_symlinked_level_as_neither_held_nor_lacking(tmp_path: Path, capture_logs: list[str]) -> None:
+    from pathlib import PurePosixPath
+
+    from cveta2.adapters.files.cache_folders import FolderImageStore
+
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / "o" / "p.1").mkdir(parents=True)
+    (elsewhere / "o" / "p.1" / "x.jpg").write_bytes(b"x")
+    (a / "images").symlink_to(elsewhere, target_is_directory=True)
+    folders = SharedCacheFolders([a, b])
+    store = FolderImageStore(folders, PurePosixPath("images/o/p.1"))
+    assert store.presence("x.jpg") == ((), (b,))
+    assert store.holders("x.jpg") == ()
+    assert store.lacking("x.jpg") == (b,)
+    assert folders.writable() == (a, b)
+    assert len([m for m in capture_logs if str(a) in m]) == 1
+    assert len([m for m in capture_logs if str(a / "images" / "o" / "p.1") in m]) == 1
+
+
 def test_store_copy_reports_held_when_no_target_takes_the_file(tmp_path: Path) -> None:
     from pathlib import PurePosixPath
 
