@@ -239,7 +239,9 @@ def test_from_cvat_defines_every_organization_project_then_only_adds(  # noqa: P
     attached = _read(personal)
     assert attached["schema_version"] == 1
     assert attached["global_config"] == str(target.resolve())
-    assert attached["cvat"] == _credentials()
+    # Compared outside the assert, so a failure does not print the session password.
+    kept = attached["cvat"] == _credentials()
+    assert kept, "the personal file must keep its credentials"
     cache_path = get_projects_cache_path(personal)
     assert cache_path.parent == personal.parent
     cache = _read(cache_path)
@@ -255,8 +257,9 @@ def test_from_cvat_defines_every_organization_project_then_only_adds(  # noqa: P
     assert "Общие каталоги кэша (cache_folders) записаны: 2" in shown
     host_port = cfg.host.split("://", 1)[1].rstrip("/")
     secrets = {host_port, organization, cfg.username or "", cfg.password or "", *(p.name for p in listing)}
-    leaked = sorted(value for value in secrets if value and value in shown)
-    assert not leaked, f"the output must hold counts and paths only; {len(leaked)} values leaked"
+    # A count, not the values: a failure must not print what it found.
+    leaked = sum(1 for value in secrets if value and value in shown)
+    assert leaked == 0, f"the output must hold counts and paths only; {leaked} values leaked"
 
     before, inode = target.read_bytes(), target.stat().st_ino
     log_lines.clear()
@@ -398,7 +401,7 @@ _NO_ORGANIZATION_HEADER = (
 )
 
 
-@pytest.mark.xfail(strict=True, reason=_NO_ORGANIZATION_HEADER)
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason=_NO_ORGANIZATION_HEADER)
 def test_a_personal_global_file_lists_the_projects_it_defines(
     tmp_path: Path, isolated_config_path: Path, personal_project: tuple[int, str]
 ) -> None:
@@ -411,7 +414,8 @@ def test_a_personal_global_file_lists_the_projects_it_defines(
     personal_id, _name = personal_project
     _personal, target = _personal_target(tmp_path, isolated_config_path)
     defined = set(_definitions(target).values())
-    assert personal_id in defined
+    if personal_id not in defined:
+        pytest.fail("--from-cvat did not define the personal project")
 
     with open_client() as client:
         seen = {p.id for p in client.list_projects()}
@@ -422,7 +426,7 @@ def test_a_personal_global_file_lists_the_projects_it_defines(
     )
 
 
-@pytest.mark.xfail(strict=True, reason=_NO_ORGANIZATION_HEADER)
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason=_NO_ORGANIZATION_HEADER)
 def test_a_personal_global_file_does_not_reach_an_organization_project(
     tmp_path: Path, isolated_config_path: Path, personal_project: tuple[int, str]
 ) -> None:
@@ -431,8 +435,16 @@ def test_a_personal_global_file_does_not_reach_an_organization_project(
     _personal, target = _personal_target(tmp_path, isolated_config_path)
     seeded = seeded_project_name()
     organization_ids = {p.id for p in _listing(make_integration_config().organization)}
-    assert not organization_ids & set(_definitions(target).values()), "the new file defines no organization project"
+    # Broken preconditions end in pytest.fail, not AssertionError, so they fail the test instead of counting as
+    # the expected failure; only the missing refusal below is the defect.
+    if organization_ids & set(_definitions(target).values()):
+        pytest.fail("the new file defines an organization project")
     out = tmp_path / "out"
-    with pytest.raises(SystemExit):
+    try:
         _run("fetch-task", "-p", seeded, "-t", "normal", "--no-images", "--no-cache", "-o", str(out))
+    except SystemExit:
+        refused = True
+    else:
+        refused = False
+    assert refused, "a personal global file must not reach an organization project"
     assert not out.exists()

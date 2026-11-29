@@ -47,7 +47,8 @@ if TYPE_CHECKING:
     from cveta2.adapters.config.settings import CvatConfig
     from cveta2.domain.storage import CloudStorageInfo
 
-_ANNOTATION_READS = ("get_task_annotations", "get_job_annotations", "get_task_data_meta", "get_task_issues")
+_TASK_READS = ("get_task_annotations", "get_task_data_meta", "get_task_issues")
+_ANNOTATION_READS = (*_TASK_READS, "get_job_annotations")
 _SPIED = (*_ANNOTATION_READS, "get_task_jobs", "update_job")
 _COUNTERS = re.compile(r"из кэша: (\d+), загружено с CVAT: (\d+)")
 
@@ -135,7 +136,20 @@ class _Recorder:
         return [argument for name, argument in self.cvat if name in names]
 
     def s3_operations(self, operation: str) -> list[str]:
+        """Return the object key of every request of *operation*, in order."""
         return [key for name, key in self.s3 if name == operation]
+
+
+def _reads_of(recorder: _Recorder, task: int, jobs: set[int]) -> list[str]:
+    """Return the annotation reads of one task: task reads by its ID, job reads by its job IDs.
+
+    CVAT numbers tasks and jobs separately, so a task ID may equal a job ID of another task.
+    """
+    return [
+        name
+        for name, argument in recorder.cvat
+        if (name in _TASK_READS and argument == task) or (name == "get_job_annotations" and argument in jobs)
+    ]
 
 
 @pytest.fixture
@@ -157,6 +171,7 @@ def recorder(monkeypatch: pytest.MonkeyPatch) -> _Recorder:
         monkeypatch.setattr(SdkCvatApiAdapter, name, spy)
 
     def record(model: Any, params: dict[str, Any], **_kwargs: Any) -> None:
+        # before-parameter-build passes the API parameters, so ``Key`` is the object key.
         calls.s3.append((str(model.name), str(params.get("Key", ""))))
 
     for module in (s3_download, s3_task_cache, s3_upload):
@@ -164,7 +179,7 @@ def recorder(monkeypatch: pytest.MonkeyPatch) -> _Recorder:
 
         def counting(endpoint_url: str | None = None, _made: Any = made) -> Any:
             client = _made(endpoint_url)
-            client.meta.events.register("before-call.s3", record)
+            client.meta.events.register("before-parameter-build.s3", record)
             return client
 
         monkeypatch.setattr(module, "make_s3_client", counting)
@@ -324,6 +339,8 @@ def test_fetch_task_keeps_images_and_entries_in_both_folders(  # noqa: PLR0915 -
             return tmp_path / out
 
         out = fetch("out1")
+        # Positive control for the zero-request checks below: the spy sees the first run's downloads.
+        assert set(frames) <= set(recorder.s3_operations("GetObject")), "the first run downloads every frame from S3"
         for frame in frames:
             body = _object(s3, cs_info.bucket, frame)
             for root in (d1, d2):
@@ -362,9 +379,8 @@ def test_fetch_task_keeps_images_and_entries_in_both_folders(  # noqa: PLR0915 -
         assert _mirror(s3, cs_info.bucket, first) == {}
         assert _mirror(s3, cs_info.bucket, second) == kept_mirror
         fetch("out4")
-        read = set(recorder.cvat_args(*_ANNOTATION_READS))
-        assert read & ({first} | jobs[first]), "the changed task must be read from CVAT"
-        assert not read & ({second} | jobs[second]), "the unchanged task must come from the folders"
+        assert _reads_of(recorder, first, jobs[first]), "the changed task must be read from CVAT"
+        assert _reads_of(recorder, second, jobs[second]) == [], "the unchanged task must come from the folders"
         assert _counters(log_lines) == (1, 1)
 
         # d1 is gone (an unmounted disk): the run warns, leaves it absent and serves everything from d2.
@@ -373,15 +389,26 @@ def test_fetch_task_keeps_images_and_entries_in_both_folders(  # noqa: PLR0915 -
         assert any(f"Общий каталог кэша {d1} недоступен (нет каталога)" in line for line in log_lines)
         assert not d1.exists()
         assert recorder.s3_operations("GetObject") == []
-        assert not set(recorder.cvat_args(*_ANNOTATION_READS)) & ({second} | jobs[second])
+        assert _reads_of(recorder, second, jobs[second]) == []
         paths = _image_paths(out)
         assert paths
         assert all(path.startswith(f"{d2 / images}/") for path in paths)
     finally:
-        with CvatClient(cfg) as client:
-            for task in tasks:
-                client.delete_task(task)
-        _drop_mirrors(s3, cs_info.bucket, tasks)
+        # A task whose creation failed after the task existed is found by its name.
+        owned = set(tasks)
+        errors: list[str] = []
+        try:
+            with CvatClient(cfg) as client:
+                prefix = f"{_tag()} shared-cache-"
+                owned |= {task.id for task in client.list_project_tasks(project_id) if task.name.startswith(prefix)}
+                for task in sorted(owned):
+                    try:
+                        client.delete_task(task)
+                    except Exception as error:  # noqa: BLE001 - every owned task must get its removal attempt
+                        errors.append(f"{task}: {type(error).__name__}")
+        finally:
+            _drop_mirrors(s3, cs_info.bucket, sorted(owned))
+        assert not errors, f"tasks not removed from the seeded project: {errors}"
 
 
 def test_skip_validation_clears_entries_before_the_first_job_change(
@@ -408,6 +435,7 @@ def test_skip_validation_clears_entries_before_the_first_job_change(
         old = _entries(d1 / directory)
         assert old
         assert _entries(d2 / directory) == old
+        assert _mirror(s3, cs_info.bucket, task) == old, "the first fetch mirrors the entries to S3"
 
         # Another client moves the jobs back: the entries stay, and cveta2 never invalidated them.
         _set_jobs(task, stage="annotation", state="completed")
@@ -418,7 +446,9 @@ def test_skip_validation_clears_entries_before_the_first_job_change(
         )
         recorder.clear()
         _run("fetch", "-p", str(project_id), "--skip-validation", "-o", str(tmp_path / "out2"))
-        assert len(recorder.cvat_args("update_job")) == len(_job_ids(cfg, task))
+        # Counted outside the assert: a failure would print ``cfg`` and its password.
+        expected_jobs = len(_job_ids(cfg, task))
+        assert len(recorder.cvat_args("update_job")) == expected_jobs
         assert seen
         assert seen[0] == (False, False, 0), "the old entries must be gone before the first job change"
         new = _entries(d1 / directory)
@@ -442,14 +472,13 @@ def test_upload_finds_images_in_a_folder_and_s3_sync_fills_both(
     tag = _tag()
     name = f"{tag} upload-cache"
     project_id = own_projects.create(name)
-    uploaded: list[str] = []
+    sources = {f"{tag}-upload-{index}.jpg": COCO8_IMAGES_DIR / "train" / IMAGE_NAMES[index] for index in (0, 1)}
     created: list[int] = []
     try:
         d1, d2 = _configure(tmp_path, isolated_config_path, {name: project_id})
         images = project_images_relpath(cfg.organization or "", name, project_id)
-        local = {f"{tag}-upload-{index}.jpg": COCO8_IMAGES_DIR / "train" / IMAGE_NAMES[index] for index in (0, 1)}
         (d1 / images).mkdir(parents=True)
-        for image_name, source in local.items():
+        for image_name, source in sources.items():
             shutil.copyfile(source, d1 / images / image_name)
         dataset = tmp_path / "dataset.csv"
         pd.DataFrame(
@@ -463,7 +492,7 @@ def test_upload_finds_images_in_a_folder_and_s3_sync_fills_both(
                     "bbox_x_br": 110.0,
                     "bbox_y_br": 120.0,
                 }
-                for image_name in local
+                for image_name in sources
             ]
         ).to_csv(dataset, index=False, encoding="utf-8")
         task_name = f"{tag} uploaded"
@@ -473,8 +502,7 @@ def test_upload_finds_images_in_a_folder_and_s3_sync_fills_both(
             created.extend(task.id for task in client.list_project_tasks(project_id) if task.name == task_name)
         assert len(created) == 1
         listed = _keys(s3, cs_info.bucket)
-        keys = {image_name: [key for key in listed if key.endswith(f"/{image_name}")] for image_name in local}
-        uploaded.extend(key for found in keys.values() for key in found)
+        keys = {image_name: [key for key in listed if key.endswith(f"/{image_name}")] for image_name in sources}
         for image_name, found in keys.items():
             assert len(found) == 1, f"{image_name} must be uploaded once, under a month folder"
             assert _object(s3, cs_info.bucket, found[0]) == (d1 / images / image_name).read_bytes()
@@ -498,7 +526,9 @@ def test_upload_finds_images_in_a_folder_and_s3_sync_fills_both(
         assert "--project" in str(refused.value.code)
         assert logins == [], "s3-sync without --project stops before it opens a client"
     finally:
-        _drop_objects(s3, cs_info.bucket, uploaded)
+        # Found by name in the bucket, so the objects go even when the upload failed after storing them.
+        mine = [key for key in _keys(s3, cs_info.bucket) if key.rsplit("/", 1)[-1] in sources]
+        _drop_objects(s3, cs_info.bucket, mine)
         _drop_mirrors(s3, cs_info.bucket, created)
 
 
@@ -521,7 +551,9 @@ def test_a_renamed_project_gets_a_new_directory(
         old = project_images_relpath(organization, before, project_id)
         new = project_images_relpath(organization, after, project_id)
         assert old.parts[1] == new.parts[1] == organization
-        assert "%2F" in new.parts[2]
+        # Independent of the product's encoder: only %, /, \ and NUL are encoded, then ``.<ID>`` follows.
+        assert old.parts[2] == f"{before}.{project_id}"
+        assert new.parts[2] == f"{after.replace('/', '%2F')}.{project_id}"
         frames = IMAGE_NAMES[:4]
         _run("fetch", "-p", str(project_id), "-o", str(tmp_path / "out1"))
         for root in (d1, d2):
