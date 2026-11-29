@@ -22,8 +22,8 @@ directory is reached is refused and the rest works by path.
 import errno
 import os
 import shutil
-from collections.abc import Callable, Mapping, Sequence
-from contextlib import suppress
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final, Literal
@@ -67,6 +67,24 @@ def _is_refused_level(error: OSError) -> bool:
     return isinstance(error, NotADirectoryError) or error.errno == errno.ELOOP
 
 
+@contextmanager
+def _naming(directory: Path) -> Iterator[None]:
+    """Make an ``OSError`` raised while working in *directory* name it, as a call by path would.
+
+    A call beside a descriptor reports only the name it was given, such as
+    ``v6``, and strict invalidation shows the error text to the user, who
+    must learn which folder failed. The class and ``errno`` stay as they
+    are: the callers decide by them.
+    """
+    try:
+        yield
+    except OSError as error:
+        named = isinstance(error.filename, str) and Path(error.filename).is_absolute()
+        if error.errno is not None and not named:
+            error.filename = str(directory)
+        raise
+
+
 def _real_dirs(root: Path, directory: Path, wanted: Callable[[str], bool]) -> list[Path]:
     """Return the real subdirectories of *directory* below *root* with a wanted name; a symlink is never one.
 
@@ -75,6 +93,7 @@ def _real_dirs(root: Path, directory: Path, wanted: Callable[[str], bool]) -> li
     """
     try:
         with (
+            _naming(directory),
             open_directory_below(root, directory) as descriptor,
             os.scandir(directory if descriptor is None else descriptor) as listing,
         ):
@@ -87,7 +106,7 @@ def _real_dirs(root: Path, directory: Path, wanted: Callable[[str], bool]) -> li
 
 def _remove_tree(root: Path, directory: Path) -> None:
     """Remove *directory* below *root* with everything in it, never through a link at a level above it."""
-    with open_directory_below(root, directory.parent) as parent:
+    with _naming(directory), open_directory_below(root, directory.parent) as parent:
         # ``rmtree`` removes relative to a descriptor only where it walks by descriptors itself.
         # One that does not say it does is given the path, the form every ``rmtree`` takes.
         if parent is None or not getattr(shutil.rmtree, "avoids_symlink_attacks", False):

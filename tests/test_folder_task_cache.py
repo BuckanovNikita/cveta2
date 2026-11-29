@@ -536,13 +536,33 @@ def test_strict_invalidation_stops_when_a_version_level_cannot_be_listed(
     level.chmod(mode)
 
     try:
-        with pytest.raises(PermissionError):
+        with pytest.raises(PermissionError) as caught:
             cache.invalidate(1, strict=True)
     finally:
         level.chmod(0o755)
 
+    assert str(level) in str(caught.value)
     assert entry(a, 1).exists()
     assert entry(a, 1, version=5).exists()
+
+
+@_SKIP_ROOT
+def test_strict_invalidation_names_the_task_directory_it_could_not_remove(tmp_path: Path) -> None:
+    (a,) = _roots(tmp_path, "a")
+    _seed(entry(a, 1), b"{}")
+    cache = _cache(a)
+    task_dir = entry(a, 1).parent
+    task_dir.chmod(0o555)
+
+    try:
+        with pytest.raises(PermissionError) as caught:
+            cache.invalidate(1, strict=True)
+    finally:
+        task_dir.chmod(0o755)
+
+    assert caught.value.errno == errno.EACCES
+    assert str(task_dir) in str(caught.value)
+    assert entry(a, 1).exists()
 
 
 def test_invalidate_disables_a_folder_whose_root_is_gone(tmp_path: Path, capture_logs: list[str]) -> None:
