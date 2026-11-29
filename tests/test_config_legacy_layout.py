@@ -132,3 +132,13 @@ def test_current_layout_errors_are_unchanged(tmp_path: Path, name: str, fragment
     with pytest.raises(ManagedError, match=fragment) as caught:
         cveta2.list_datasets(config_path=path)
     assert not isinstance(caught.value, MigrationRequired)
+
+
+def test_python_api_does_not_refuse_an_m3_file(tmp_path: Path) -> None:
+    path = write_layout(tmp_path, CURRENT_LAYOUTS["v0.17-attached"])
+    team = tmp_path / TEAM_FILE
+    team.write_text(team.read_text(encoding="utf-8") + f"cache_folders: [{tmp_path / 'f'}]\n", encoding="utf-8")
+    before = path.read_bytes()
+    assert legacy_layout(before) is None
+    cveta2.list_datasets(config_path=path)
+    assert path.read_bytes() == before

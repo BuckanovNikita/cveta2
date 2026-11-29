@@ -1,6 +1,7 @@
 """The CLI pre-flight: an old personal file is migrated before every command."""
 
 import json
+import os
 import stat
 from pathlib import Path
 from typing import cast
@@ -9,7 +10,7 @@ import pytest
 
 from cveta2.adapters.config.project import read_config
 from cveta2.interfaces.cli import CliApp
-from tests.helpers import csv_row, write_dataset_csv
+from tests.helpers import csv_row, detach_to_environment, write_dataset_csv, write_split_config_yaml
 from tests.legacy_layouts import (
     CURRENT_LAYOUTS,
     GLOBAL_AS_PERSONAL,
@@ -17,9 +18,12 @@ from tests.legacy_layouts import (
     OLD_LAYOUTS,
     SENTINELS,
     TEAM,
+    TEAM_FILE,
     write_layout,
     write_team,
 )
+
+_SKIP_ROOT = pytest.mark.skipif(not hasattr(os, "getuid") or os.getuid() == 0, reason="root ignores permissions")
 
 
 def _summaries(messages: list[str], path: Path) -> list[str]:
@@ -220,3 +224,90 @@ def test_a_personal_file_yaml_cannot_load_leaves_merge_running(
     assert (tmp_path / "merged.csv").exists()
     assert isolated_config_path.read_bytes() == content
     assert list(tmp_path.glob("config.yaml.pre-migration*.bak")) == []
+
+
+def _m3_files(directory: Path) -> Path:
+    """Write an attached current personal file with a cache path, whose own global file lists a folder."""
+    path = write_layout(directory, CURRENT_LAYOUTS["v0.17-attached"])
+    team = directory / TEAM_FILE
+    team.write_text(team.read_text(encoding="utf-8") + f"cache_folders: [{directory / 'f'}]\n", encoding="utf-8")
+    return path
+
+
+def test_m3_summary_names_no_path_values(tmp_path: Path, capture_logs: list[str]) -> None:
+    path = _m3_files(tmp_path)
+    CliApp().run(["setup", "--list"])
+    summaries = [m for m in capture_logs if "удалены личные пути кэша" in m]
+    assert len(summaries) == 1
+    assert "cache_folders" in summaries[0]
+    assert not any(sentinel in summaries[0] for sentinel in SENTINELS)
+    assert "cache" not in read_config(path)
+
+
+@_SKIP_ROOT
+def test_m3_write_obstacle_only_warns_for_every_command(tmp_path: Path, capture_logs: list[str]) -> None:
+    path = _m3_files(tmp_path)
+    path.chmod(0o444)
+    before = path.read_bytes()
+    CliApp().run(["setup", "--list"])
+    with pytest.raises(SystemExit):  # dataset prepare fails in its own handler: the dataset "ds" is unknown
+        CliApp().run(
+            [
+                "dataset",
+                "prepare",
+                "ds",
+                str(tmp_path / "t.csv"),
+                "--source",
+                str(tmp_path / "src"),
+                "--output-dir",
+                str(tmp_path / "out"),
+            ]
+        )
+    assert len([m for m in capture_logs if "остаются в файле" in m]) == 2
+    assert not any("cannot be migrated" in m for m in capture_logs)
+    assert not any("(cache_folders):" in m for m in capture_logs)
+    assert path.read_bytes() == before
+
+
+def test_m3_does_nothing_when_an_environment_variable_selects_another_global_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _m3_files(tmp_path)
+    other = tmp_path / "other"
+    other.mkdir()
+    monkeypatch.setenv("CVETA2_GLOBAL_CONFIG", str(_m3_files(other).with_name(TEAM_FILE)))
+    before = path.read_bytes()
+    CliApp().run(["setup", "--list"])
+    assert path.read_bytes() == before
+
+
+def test_leftover_personal_paths_warn_once_per_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_logs: list[str]
+) -> None:
+    personal = write_split_config_yaml(
+        tmp_path / "config.yaml",
+        project_ids={"proj": 5},
+        global_sections={"cache_folders": [str(tmp_path / "f")]},
+        cache={"images_root": "/sentinel-root/images"},
+    )
+    detach_to_environment(personal, monkeypatch)
+    CliApp().run(["setup", "--list"])
+    leftovers = [m for m in capture_logs if "(cache_folders):" in m]
+    assert len(leftovers) == 1
+    assert "cache.images_root" in leftovers[0]
+    assert "/sentinel-root" not in leftovers[0]
+
+
+def test_doctor_gets_no_leftover_warning_from_the_pre_flight(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_logs: list[str]
+) -> None:
+    personal = write_split_config_yaml(
+        tmp_path / "config.yaml",
+        project_ids={"proj": 5},
+        global_sections={"cache_folders": [str(tmp_path / "f")]},
+        cache={"images_root": "/sentinel-root/images"},
+    )
+    detach_to_environment(personal, monkeypatch)
+    monkeypatch.setattr("cveta2.interfaces.cli.run_doctor", lambda _args: None)
+    CliApp().run(["doctor"])
+    assert not any("(cache_folders):" in m for m in capture_logs)

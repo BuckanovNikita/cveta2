@@ -9,7 +9,7 @@ import pytest
 from cveta2.composition.configuration import read_config
 from cveta2.interfaces.cli import CliApp
 from tests.helpers import write_config_yaml
-from tests.legacy_layouts import OLD_LAYOUTS, TEAM, write_layout, write_team
+from tests.legacy_layouts import CURRENT_LAYOUTS, OLD_LAYOUTS, TEAM, TEAM_FILE, write_layout, write_team
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -59,3 +59,20 @@ def test_migrate_config_on_a_current_file_attaches_like_global_config(
         "schema_version": 1,
         "global_config": str(team.resolve()),
     }
+
+
+@pytest.mark.usefixtures("isolated_config_path")
+def test_migrate_config_reports_the_m3_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_info_logs: list[str]
+) -> None:
+    monkeypatch.setenv("CVETA2_NO_INTERACTIVE", "true")
+    path = write_layout(tmp_path, CURRENT_LAYOUTS["v0.17-attached"])
+    team = tmp_path / TEAM_FILE
+    team.write_text(team.read_text(encoding="utf-8") + f"cache_folders: [{tmp_path / 'f'}]\n", encoding="utf-8")
+    CliApp().run(["setup", "--migrate-config"])
+    # The pre-flight summary shares the fragment but names the backup; the report does not.
+    reports = [m for m in capture_info_logs if "удалены личные пути кэша" in m and "pre-migration" not in m]
+    assert len(reports) == 1
+    assert str(path.resolve()) in reports[0]
+    assert not any("переведена в текущий формат" in m for m in capture_info_logs)
+    assert "cache" not in read_config(path)

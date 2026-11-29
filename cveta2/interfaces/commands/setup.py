@@ -381,7 +381,10 @@ def _report_cache_folders(folders: tuple[Path, ...]) -> None:
 def _report_migration(args: "argparse.Namespace", config_path: Path) -> None:
     """Report the outcome of the pre-flight migration, which already ran."""
     result = getattr(args, "personal_migration", None)
-    if isinstance(result, PersonalMigration):
+    if isinstance(result, PersonalMigration) and result.report.cache_cleanup:
+        # The file was current already: only its personal cache paths were removed.
+        logger.info(f"Из личной конфигурации {result.path} удалены личные пути кэша (cache, image_cache).")
+    elif isinstance(result, PersonalMigration):
         logger.info(f"Личная конфигурация {result.path} переведена в текущий формат.")
     else:
         logger.info(f"Личная конфигурация {config_path} уже в текущем формате: переводить нечего.")

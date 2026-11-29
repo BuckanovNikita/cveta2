@@ -271,6 +271,21 @@ def add_cache_folders(global_path: Path, folders: Sequence[Path]) -> None:
     write_config_yaml(global_path, **data)
 
 
+def detach_to_environment(personal: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Select the global file of *personal* by ``CVETA2_GLOBAL_CONFIG`` instead of its own key.
+
+    *personal* is a file written by ``write_split_config_yaml``; it is rewritten without
+    ``schema_version`` and ``global_config``, so the pre-flight never removes its cache paths.
+    Returns the global file.
+    """
+    raw = yaml.safe_load(personal.read_text(encoding="utf-8"))
+    del raw["schema_version"]
+    shared: Path = personal.parent / raw.pop("global_config")
+    write_config_yaml(personal, **raw)
+    monkeypatch.setenv("CVETA2_GLOBAL_CONFIG", str(shared))
+    return shared
+
+
 def make_image(path: Path, width: int = 640, height: int = 480) -> Path:
     """Create a real RGB image file for conversion tests."""
     from PIL import Image

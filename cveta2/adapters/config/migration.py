@@ -1,5 +1,8 @@
 """One-way migration of an older personal configuration: a fixed keep-list, a private backup and one atomic replace.
 
+A current personal file gets one cleanup the same way: its cache sections are removed
+once the global file it references lists shared cache folders.
+
 Never touches a global configuration.
 """
 
@@ -14,15 +17,19 @@ from typing import Final, Literal, cast
 import yaml
 from pydantic import BaseModel, ValidationError
 
+from cveta2.adapters.config.cache_locations import personal_cache_paths
 from cveta2.adapters.config.project import (
     LegacyLayout,
+    _global_shaped,
     _stage_bytes,
     config_yaml_bytes,
     legacy_layout,
+    read_config,
     write_personal_file,
 )
 from cveta2.adapters.config.settings import CacheConfig, CvatConfig, NetworkConfig, UploadConfig
-from cveta2.domain.managed.models import ManagedError
+from cveta2.domain.errors import Cveta2Error
+from cveta2.domain.managed.models import ManagedError, ProjectConfig
 
 _SCHEMA_VERSION: Final = 1
 
@@ -35,6 +42,8 @@ _KEPT: Final[tuple[tuple[str, type[BaseModel], tuple[str, ...]], ...]] = (
     ("upload", UploadConfig, ("images_per_job", "image_quality")),
 )
 _PATH_KEYS: Final = ("images_root", "tasks_root")
+# The personal sections that hold cache paths; shared cache folders replace both.
+_CACHE_SECTIONS: Final = ("cache", "image_cache")
 # Dropped sections reported by count, in report order.
 _DROPPED: Final = (
     "sync_roots",
@@ -79,6 +88,10 @@ class MigrationReport:
     invalid: tuple[str, ...]
     address_dropped: bool
     reference_dropped: bool
+    # The result has no cache roots although the old file had some.
+    cache_paths_removed: bool = False
+    # Only the cache sections of a current file were removed (marker M3).
+    cache_cleanup: bool = False
 
 
 @dataclass(frozen=True)
@@ -154,10 +167,14 @@ def _build_section(
     return written, invalid
 
 
-def build_migrated(raw: Mapping[object, object], *, global_config: str | None) -> MigratedPersonal:
+def build_migrated(
+    raw: Mapping[object, object], *, global_config: str | None, drop_cache_roots: bool = False
+) -> MigratedPersonal:
     """Build a current personal mapping from an older one.
 
     ``global_config`` is the reference to write, chosen by the caller; ``None`` builds a standalone file.
+    ``drop_cache_roots`` leaves the ``cache`` section out: the referenced global file lists shared
+    cache folders, so the personal cache roots would never be used.
     """
     attached = global_config is not None
     document: dict[str, object] = {}
@@ -166,6 +183,7 @@ def build_migrated(raw: Mapping[object, object], *, global_config: str | None) -
         document["global_config"] = global_config
     kept: list[str] = []
     invalid: list[str] = []
+    cache_paths_removed = False
     for section, model, keys in _KEPT:
         body = raw.get(section)
         if body is None:
@@ -175,9 +193,13 @@ def build_migrated(raw: Mapping[object, object], *, global_config: str | None) -
             continue
         written, rejected = _build_section(body, section, model, keys, attached=attached)
         invalid.extend(rejected)
-        if written:
-            document[section] = written
-            kept.append(section)
+        if not written:
+            continue
+        if drop_cache_roots and section == "cache":
+            cache_paths_removed = True
+            continue
+        document[section] = written
+        kept.append(section)
     cvat = raw.get("cvat")
     address_dropped = attached and isinstance(cvat, Mapping) and any(_has_text(cvat.get(key)) for key in _ADDRESS_KEYS)
     reference_dropped = not attached and (raw.get("global_config") is not None or raw.get("project_config") is not None)
@@ -189,10 +211,33 @@ def build_migrated(raw: Mapping[object, object], *, global_config: str | None) -
         invalid=tuple(invalid),
         address_dropped=address_dropped,
         reference_dropped=reference_dropped,
+        cache_paths_removed=cache_paths_removed,
     )
     return MigratedPersonal(document=document, report=report)
 
 
+def remove_personal_cache_sections(raw: Mapping[object, object]) -> MigratedPersonal:
+    """Build a current personal mapping from a current one by leaving out its cache sections.
+
+    Nothing else is touched and the key order is kept: the file was current already.
+    """
+    document = cast("dict[str, object]", {key: value for key, value in raw.items() if key not in _CACHE_SECTIONS})
+    report = MigrationReport(
+        attached=True,
+        kept=tuple(key for key in document if key not in ("schema_version", "global_config")),
+        dropped=(),
+        unknown=0,
+        invalid=(),
+        address_dropped=False,
+        reference_dropped=False,
+        cache_paths_removed=True,
+        cache_cleanup=True,
+    )
+    return MigratedPersonal(document=document, report=report)
+
+
+# What the pre-flight does to a personal file: an older layout, or the cache cleanup of a current file (M3).
+MigrationKind = LegacyLayout | Literal["cache_cleanup"]
 MigrationObstacle = Literal["foreign_owner", "read_only_file", "read_only_directory", "write_failed", "changing"]
 
 _OBSTACLE_REASONS: Final[dict[MigrationObstacle, str]] = {
@@ -211,10 +256,16 @@ _UNSYNCABLE: Final = frozenset({errno.EINVAL, errno.ENOTSUP, errno.EBADF})
 class PersonalMigrationBlockedError(ManagedError):
     """An older personal file cannot be rewritten; names the file and the kind of obstacle."""
 
-    def __init__(self, path: Path, obstacle: MigrationObstacle, detail: str = "") -> None:
-        """Name *path* and the fixed reason for *obstacle*; *detail* is an exception class name only."""
+    def __init__(
+        self, path: Path, obstacle: MigrationObstacle, detail: str = "", *, cache_cleanup: bool = False
+    ) -> None:
+        """Name *path* and the fixed reason for *obstacle*; *detail* is an exception class name only.
+
+        *cache_cleanup* marks a blocked cache cleanup of a current file, which no command needs.
+        """
         self.path = path
         self.obstacle = obstacle
+        self.cache_cleanup = cache_cleanup
         reason = _OBSTACLE_REASONS[obstacle]
         if obstacle == "write_failed" and detail:
             reason = f"{reason} ({detail})"
@@ -246,10 +297,53 @@ def _read_regular(target: Path) -> tuple[os.stat_result, bytes] | None:
         return None
 
 
-def _detect(content: bytes, target: Path, selected_global: Path | None) -> LegacyLayout | None:
-    """Decide whether *content* at *target* is an older personal layout to migrate.
+def _joined(reference: str, personal: Path) -> Path:
+    """Join a saved reference like the reader does: relative to the personal file, ``~`` not expanded."""
+    candidate = Path(reference)
+    return candidate if candidate.is_absolute() else personal.parent / candidate
+
+
+def _global_lists_cache_folders(path: Path) -> bool:
+    """Tell whether the global file at *path* loads and lists a shared cache folder.
+
+    A file that is missing or does not load lists none: the command reports it itself.
+    """
+    try:
+        return path.is_file() and bool(ProjectConfig.model_validate(read_config(path)).cache_folders)
+    except (Cveta2Error, OSError, ValueError, RecursionError):
+        # ValueError covers pydantic's ValidationError and a YAML scalar that cannot be built.
+        return False
+
+
+def _cache_cleanup_applies(content: bytes, selected_global: Path | None, personal: Path) -> bool:
+    """Tell whether *content* is a current personal file whose cache sections are to be removed (M3).
+
+    It is when the global file the personal file itself references lists shared cache folders, that
+    file is the one this command selected, and the personal file holds a cache path.
+    """
+    try:
+        raw: object = yaml.safe_load(content)
+    except (yaml.YAMLError, ValueError, RecursionError):
+        return False  # a current file with a typo is left to the command
+    if not isinstance(raw, dict) or _global_shaped(cast("dict[str, object]", raw)):
+        return False
+    reference = raw.get("global_config")
+    if raw.get("schema_version") != _SCHEMA_VERSION or not isinstance(reference, str) or not reference.strip():
+        return False
+    try:
+        own = _joined(reference, personal).resolve()
+        if selected_global is not None and selected_global.expanduser().resolve() != own:
+            return False
+    except (OSError, RuntimeError):
+        return False
+    return _global_lists_cache_folders(own) and bool(personal_cache_paths(cast("Mapping[object, object]", raw)))
+
+
+def _detect(content: bytes, target: Path, selected_global: Path | None, *, personal: Path) -> MigrationKind | None:
+    """Decide whether *content* at *target* is to be rewritten: an older layout, or a cache cleanup.
 
     The global file selected for this command is never migrated as a personal file.
+    *personal* is the path the file was named by; a relative reference is joined to its directory.
     """
     if selected_global is not None:
         try:
@@ -257,7 +351,10 @@ def _detect(content: bytes, target: Path, selected_global: Path | None) -> Legac
                 return None
         except (OSError, RuntimeError):
             pass  # an unresolvable selection cannot be this file
-    return legacy_layout(content)
+    layout = legacy_layout(content)
+    if layout is not None:
+        return layout
+    return "cache_cleanup" if _cache_cleanup_applies(content, selected_global, personal) else None
 
 
 def _exists(path: Path) -> bool:
@@ -290,11 +387,7 @@ def _reference(raw: Mapping[object, object], personal: Path, selected_global: Pa
         value = raw.get("project_config")
     if not isinstance(value, str) or not value.strip():
         return None
-    # Joined like the reader joins a saved reference; `~` is not expanded.
-    candidate = Path(value)
-    if not candidate.is_absolute():
-        candidate = personal.parent / candidate
-    return value if _is_file(candidate) else None
+    return value if _is_file(_joined(value, personal)) else None
 
 
 def _obstacle(target: Path, status: os.stat_result) -> MigrationObstacle | None:
@@ -375,46 +468,67 @@ def _write_backup(target: Path, content: bytes) -> Path:
         number += 1
 
 
+def _build(
+    kind: MigrationKind, raw: Mapping[object, object], personal: Path, selected_global: Path | None
+) -> MigratedPersonal:
+    """Build the file to write for *kind*: a cache cleanup, or an older layout brought to the current one."""
+    if kind == "cache_cleanup":
+        return remove_personal_cache_sections(raw)
+    reference = _reference(raw, personal, selected_global)
+    drop = reference is not None and _global_lists_cache_folders(_joined(reference, personal))
+    return build_migrated(raw, global_config=reference, drop_cache_roots=drop)
+
+
 def migrate_personal_file(personal: Path, *, selected_global: Path | None) -> PersonalMigration | None:
     """Rewrite an older personal file in place as a current one, keeping a private backup of its bytes.
 
-    *selected_global* is the global file selected for this command, never the file's own reference.
-    Returns ``None`` when there is nothing to migrate: a current file, the selected global file, or a
-    file that is missing, not regular or unreadable. A file that is rewritten meanwhile is examined
-    again; one that is current by then is not replaced.
+    A current file is rewritten the same way without its cache sections when the global file it
+    references lists shared cache folders. *selected_global* is the global file selected for this
+    command, never the file's own reference. Returns ``None`` when there is nothing to migrate: a
+    current file with nothing to clean up, the selected global file, or a file that is missing, not
+    regular or unreadable. A file that is rewritten meanwhile is examined again; one that needs
+    nothing by then is not replaced.
     """
     try:
         target = personal.resolve()
     except (OSError, RuntimeError):
         return None
     current = _read_regular(target)
+    cleanup = False
     for _ in range(_PASSES):
         if current is None:
             return None
         status, content = current
-        if _detect(content, target, selected_global) is None:
+        kind = _detect(content, target, selected_global, personal=personal)
+        if kind is None:
             return None
+        cleanup = kind == "cache_cleanup"
         if (obstacle := _obstacle(target, status)) is not None:
-            raise PersonalMigrationBlockedError(target, obstacle)
+            raise PersonalMigrationBlockedError(target, obstacle, cache_cleanup=cleanup)
         raw = cast("Mapping[object, object]", yaml.safe_load(content))
-        migrated = build_migrated(raw, global_config=_reference(raw, personal, selected_global))
+        migrated = _build(kind, raw, personal, selected_global)
         payload = config_yaml_bytes(migrated.document)
         try:
             backup = _write_backup(target, content)
             _sync_directory(backup.parent)
         except OSError as error:
-            raise PersonalMigrationBlockedError(target, "write_failed", type(error).__name__) from error
+            raise PersonalMigrationBlockedError(
+                target, "write_failed", type(error).__name__, cache_cleanup=cleanup
+            ) from error
         current = _read_regular(target)
         if current is not None and current[1] == content:
             break
     else:
-        # The last re-read differed: a file that became current is left alone, an older one keeps changing.
-        if current is None or _detect(current[1], target, selected_global) is None:
+        # The last re-read differed: a file that needs nothing now is left alone, another keeps changing.
+        latest = None if current is None else _detect(current[1], target, selected_global, personal=personal)
+        if latest is None:
             return None
-        raise PersonalMigrationBlockedError(target, "changing")
+        raise PersonalMigrationBlockedError(target, "changing", cache_cleanup=latest == "cache_cleanup")
     try:
         write_personal_file(target, payload)
     except OSError as error:
-        raise PersonalMigrationBlockedError(target, "write_failed", type(error).__name__) from error
+        raise PersonalMigrationBlockedError(
+            target, "write_failed", type(error).__name__, cache_cleanup=cleanup
+        ) from error
     journal = target.with_name(f"{target.name}.migration.json")
     return PersonalMigration(target, backup, migrated.report, leftover_journal=_exists(journal))

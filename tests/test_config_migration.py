@@ -20,9 +20,10 @@ from cveta2.adapters.config.migration import (
 )
 from cveta2.adapters.config.project import load_project_config, read_config
 from cveta2.adapters.config.settings import CacheConfig, CvatConfig, NetworkConfig, UploadConfig
-from tests.helpers import write_config_yaml
+from tests.helpers import output_tree, write_config_yaml
 from tests.legacy_layouts import (
     CURRENT_LAYOUTS,
+    GLOBAL_AS_PERSONAL,
     OLD_LAYOUTS,
     SENTINELS,
     TEAM,
@@ -674,3 +675,151 @@ def test_a_failed_backup_stops_the_migration_and_keeps_the_file(
         migrate_personal_file(path, selected_global=None)
     assert caught.value.obstacle == "write_failed"
     assert path.read_bytes() == original
+
+
+def _folders_team(directory: Path) -> Path:
+    """Write the team file with one shared cache folder into *directory*."""
+    path = directory / TEAM_FILE
+    path.write_text(TEAM + "cache_folders: [/mnt/disk01/cveta2-cache]\n", encoding="utf-8")
+    return path
+
+
+def _current(directory: Path, **extra: str) -> Path:
+    """Write a current attached personal file with the given sections, each as YAML text."""
+    path = directory / "config.yaml"
+    lines = [
+        "schema_version: 1",
+        f"global_config: {TEAM_FILE}",
+        "cvat: {username: SENTINEL_LOGIN, password: SENTINEL_PASSWORD}",
+        *(f"{name}: {text}" for name, text in extra.items()),
+    ]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def test_m3_removes_cache_sections_when_the_referenced_global_lists_folders(tmp_path: Path) -> None:
+    _folders_team(tmp_path)
+    path = _current(
+        tmp_path,
+        cache="{images_root: /sentinel-root/images}",
+        image_cache="{p: /sentinel-root/p}",
+        overrides="{projects: {}}",
+        network="{s3_workers: 8}",
+        upload="{images_per_job: 50}",
+    )
+    original = path.read_bytes()
+    result = migrate_personal_file(path, selected_global=None)
+    assert result is not None
+    assert result.report.cache_paths_removed is True
+    assert result.report.cache_cleanup is True
+    raw = read_config(path)
+    assert "cache" not in raw
+    assert "image_cache" not in raw
+    assert {k: raw[k] for k in ("overrides", "network", "upload")} == {
+        k: yaml.safe_load(original)[k] for k in ("overrides", "network", "upload")
+    }
+    assert result.backup.read_bytes() == original
+    assert stat.S_IMODE(result.backup.stat().st_mode) == 0o600
+
+
+def test_m3_runs_when_the_flag_selects_the_referenced_file(tmp_path: Path) -> None:
+    team = _folders_team(tmp_path)
+    path = _current(tmp_path, cache="{images_root: /sentinel-root/images}")
+    assert migrate_personal_file(path, selected_global=team) is not None
+
+
+def test_m3_does_nothing_when_another_global_file_is_selected(tmp_path: Path) -> None:
+    _folders_team(tmp_path)
+    other = tmp_path / "other"
+    other.mkdir()
+    path = _current(tmp_path, cache="{images_root: /sentinel-root/images}")
+    before = path.read_bytes()
+    assert migrate_personal_file(path, selected_global=_folders_team(other)) is None
+    assert path.read_bytes() == before
+    assert _backups(tmp_path) == []
+
+
+def test_m3_ignores_empty_cache_sections(tmp_path: Path) -> None:
+    _folders_team(tmp_path)
+    path = _current(tmp_path, cache="{images_root: ''}", image_cache="{}")
+    assert migrate_personal_file(path, selected_global=None) is None
+
+
+def test_m3_does_nothing_when_the_global_file_does_not_load(tmp_path: Path) -> None:
+    (tmp_path / TEAM_FILE).write_text("cache_folders: [\n", encoding="utf-8")
+    path = _current(tmp_path, cache="{images_root: /sentinel-root/images}")
+    assert migrate_personal_file(path, selected_global=None) is None
+
+
+def test_m3_leaves_a_personal_file_with_a_yaml_error_alone(tmp_path: Path) -> None:
+    _folders_team(tmp_path)
+    path = tmp_path / "config.yaml"
+    path.write_bytes(b"schema_version: 1\nglobal_config: sentinel-team.yaml\ncache: [\n")
+    assert migrate_personal_file(path, selected_global=None) is None
+    assert _backups(tmp_path) == []
+
+
+@pytest.mark.parametrize("name", GLOBAL_AS_PERSONAL)
+def test_m3_never_migrates_a_global_shaped_file(tmp_path: Path, name: str) -> None:
+    team = _folders_team(tmp_path)
+    path = write_layout(tmp_path, CURRENT_LAYOUTS[name])
+    assert migrate_personal_file(path, selected_global=team) is None
+
+
+def test_m3_never_touches_cache_directories_on_disk(tmp_path: Path) -> None:
+    _folders_team(tmp_path)
+    old = tmp_path / "old"
+    old.mkdir()
+    (old / "x.jpg").write_bytes(b"x")
+    path = _current(tmp_path, cache=f"{{images_root: {old}}}")
+    before = output_tree(old)
+    assert migrate_personal_file(path, selected_global=None) is not None
+    assert output_tree(old) == before
+
+
+def test_m3_second_run_changes_nothing(tmp_path: Path) -> None:
+    _folders_team(tmp_path)
+    path = _current(tmp_path, cache="{images_root: /sentinel-root/images}")
+    assert migrate_personal_file(path, selected_global=None) is not None
+    assert migrate_personal_file(path, selected_global=None) is None
+    assert len(_backups(tmp_path)) == 1
+
+
+@_SKIP_ROOT
+def test_m3_write_obstacle_is_marked_cache_cleanup(tmp_path: Path) -> None:
+    _folders_team(tmp_path)
+    path = _current(tmp_path, cache="{images_root: /sentinel-root/images}")
+    path.chmod(0o444)
+    with pytest.raises(PersonalMigrationBlockedError) as caught:
+        migrate_personal_file(path, selected_global=None)
+    assert caught.value.obstacle == "read_only_file"
+    assert caught.value.cache_cleanup is True
+
+
+def test_keep_list_drops_cache_roots_when_attached_global_lists_folders() -> None:
+    migrated = build_migrated(_raw("v0.2.0"), global_config="team.yaml", drop_cache_roots=True)
+    assert "cache" not in migrated.document
+    assert "cache" not in migrated.report.kept
+    assert migrated.report.cache_paths_removed is True
+
+
+def test_keep_list_keeps_cache_roots_for_a_global_without_folders() -> None:
+    migrated = build_migrated(_raw("v0.2.0"), global_config="team.yaml")
+    assert migrated.document["cache"] == {"images_root": "/sentinel-root/images", "tasks_root": "/sentinel-root/tasks"}
+    assert migrated.report.cache_paths_removed is False
+
+
+@pytest.mark.parametrize(
+    ("team_text", "kept"),
+    [(TEAM + "cache_folders: [/mnt/disk01/cveta2-cache]\n", False), (TEAM, True), ("cvat: [\n", True)],
+)
+def test_old_file_attached_to_a_selected_global_file(
+    tmp_path: Path,
+    team_text: str,
+    kept: bool,  # noqa: FBT001 - pytest parameter
+) -> None:
+    path = write_layout(tmp_path, OLD_LAYOUTS["v0.2.0"])
+    team = tmp_path / "selected.yaml"
+    team.write_text(team_text, encoding="utf-8")
+    migrate_personal_file(path, selected_global=team)
+    assert ("cache" in read_config(path)) is kept
