@@ -2,6 +2,12 @@
 
 from pathlib import Path
 
+from cveta2.adapters.config.cache_locations import (
+    CacheLocations,
+    leftover_personal_cache_paths,
+    resolve_cache_locations,
+    warn_ignored_personal_paths,
+)
 from cveta2.adapters.config.listing import ListedValue, ValueOrigin, list_configuration
 from cveta2.adapters.config.migration import (
     MigrationObstacle,
@@ -84,6 +90,7 @@ __all__ = [
     "PERSONAL_WORKSPACE_SLUG",
     "PERSONAL_WORKSPACE_TITLE",
     "CacheConfig",
+    "CacheLocations",
     "CacheProjectSettings",
     "ClearMLOverride",
     "CvatConfig",
@@ -118,6 +125,7 @@ __all__ = [
     "images_cache_dir_from",
     "is_cache_disabled",
     "is_interactive_disabled",
+    "leftover_personal_cache_paths",
     "list_configuration",
     "load_global_config",
     "load_orgs_cache",
@@ -134,11 +142,13 @@ __all__ = [
     "read_config",
     "read_local_overrides",
     "require_interactive",
+    "resolve_cache_locations",
     "resolve_images_cache_dir",
     "save_orgs_cache",
     "should_raise_on_fetch_failure",
     "stdin_is_terminal",
     "update_org_projects",
+    "warn_ignored_personal_paths",
     "write_local_overrides",
     "write_shared_project_fields",
 ]
