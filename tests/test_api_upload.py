@@ -21,6 +21,7 @@ from tests.helpers import (
     make_cs_info,
     write_config_yaml,
     write_dataset_csv,
+    write_split_config_yaml,
 )
 
 if TYPE_CHECKING:
@@ -242,6 +243,44 @@ class TestUploadApi:
         assert api.writes.job_updates == [
             (result.task_id, "acceptance", "completed"),
         ]
+
+    def test_api_upload_warns_once_for_ignored_personal_paths(
+        self, normal_fake: "LoadedFixtures", tmp_path: "Path", isolated_config_path: "Path", capture_logs: list[str]
+    ) -> None:
+        a = tmp_path / "a"
+        a.mkdir()
+        write_split_config_yaml(
+            isolated_config_path,
+            project_ids={normal_fake.project.name: normal_fake.project.id},
+            cache={"images_root": "/sentinel-root/images"},
+            global_sections={"cache_folders": [str(a)]},
+        )
+        _api, connection = _scoped(normal_fake, cloud_storage=make_cs_info(cs_id=7, bucket="b", prefix="images"))
+
+        cveta2.upload(self._dataset(tmp_path), project=normal_fake.project.id, name="t", connection=connection)
+
+        leftovers = [m for m in capture_logs if "(cache_folders):" in m]
+        assert len(leftovers) == 1
+        assert "/sentinel-root" not in leftovers[0]
+
+    def test_api_upload_searches_the_project_directory_of_a_shared_cache_folder(
+        self, normal_fake: "LoadedFixtures", tmp_path: "Path", isolated_config_path: "Path"
+    ) -> None:
+        fake = normal_fake
+        a = tmp_path / "a"
+        project_dir = a / "images" / "%empty" / f"{fake.project.name}.{fake.project.id}"
+        project_dir.mkdir(parents=True)
+        (project_dir / "b.jpg").write_bytes(b"jpeg")
+        write_split_config_yaml(
+            isolated_config_path,
+            project_ids={fake.project.name: fake.project.id},
+            global_sections={"cache_folders": [str(a)]},
+        )
+        _api, connection = _scoped(fake, cloud_storage=make_cs_info(cs_id=7, bucket="b", prefix="images"))
+
+        cveta2.upload(self._dataset(tmp_path), project=fake.project.id, name="t", connection=connection)
+
+        assert [sorted(call) for call in _RecordingUploader.calls] == [["b.jpg"]]
 
     def test_image_dirs_are_searched_for_local_files(self, normal_fake: "LoadedFixtures", tmp_path: "Path") -> None:
         """``image_dirs`` only matters through ``build_search_dirs``."""

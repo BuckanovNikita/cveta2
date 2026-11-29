@@ -12,7 +12,7 @@ import pandas as pd
 import pytest
 from botocore.exceptions import ProfileNotFound
 
-from cveta2.domain.errors import Cveta2Error
+from cveta2.domain.errors import CacheFoldersUnavailableError, Cveta2Error
 from cveta2.domain.models import LabelInfo, ProjectInfo
 from cveta2.interfaces.cli import CliApp
 from cveta2.interfaces.commands import upload as upload_command
@@ -25,7 +25,13 @@ from cveta2.interfaces.commands.upload import (
 )
 from tests.fixtures.fake_cvat_api import FakeCvatApi
 from tests.fixtures.fake_cvat_project import LoadedFixtures
-from tests.helpers import assert_clean_s3_exit, client_with_api, make_cs_info, write_config_yaml
+from tests.helpers import (
+    assert_clean_s3_exit,
+    client_with_api,
+    make_cs_info,
+    write_config_yaml,
+    write_split_config_yaml,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -218,6 +224,7 @@ class _UploadRun:
     client: object = None
     resolve_client: object = None
     request: UploadRequest | None = None
+    folders: object = None
 
 
 def _run_upload_capturing(
@@ -241,9 +248,10 @@ def _run_upload_capturing(
             calls.append("project")
         return project if spec == project_spec else (0, "unresolved")
 
-    def fake_upload_cvat_dataset(client: object, request: UploadRequest) -> None:
+    def fake_upload_cvat_dataset(client: object, request: UploadRequest, folders: object = None) -> None:
         run.client = client
         run.request = request
+        run.folders = folders
 
     with (
         patch("cveta2.interfaces.commands.upload.open_client") as open_client,
@@ -527,3 +535,36 @@ def test_upload_reports_a_missing_s3_profile_without_traceback(tmp_path: Path, m
 
     assert_clean_s3_exit(exited, missing, "upload-bucket", "incoming")
     assert api.writes.created_tasks == []
+
+
+def _shared_folders(tmp_path: Path, config_path: Path, *, create_a: bool = True) -> tuple[Path, Path]:
+    """List two shared cache folders for project ``proj``; ``b`` is never created."""
+    a, b = tmp_path / "a", tmp_path / "b"
+    if create_a:
+        a.mkdir()
+    write_split_config_yaml(config_path, project_ids={"proj": 7}, global_sections={"cache_folders": [str(a), str(b)]})
+    return a, b
+
+
+def test_upload_warns_once_and_searches_the_readable_folder(
+    tmp_path: Path, isolated_config_path: Path, capture_logs: list[str]
+) -> None:
+    a, b = _shared_folders(tmp_path, isolated_config_path)
+
+    run = _run_upload_capturing(
+        _upload_args(_write_dataset(tmp_path), project="proj", name="t", labels=["car"]), project_spec="proj"
+    )
+
+    assert run.request is not None
+    assert run.request.options.search_dirs == [a / "images" / "%empty" / "proj.7"]
+    assert len([m for m in capture_logs if str(b) in m]) == 1
+    assert run.folders is not None
+
+
+def test_upload_stops_before_cvat_write_when_no_folder_is_readable(tmp_path: Path, isolated_config_path: Path) -> None:
+    _shared_folders(tmp_path, isolated_config_path, create_a=False)
+
+    with pytest.raises(CacheFoldersUnavailableError):
+        _run_upload_capturing(
+            _upload_args(_write_dataset(tmp_path), project="proj", name="t", labels=["car"]), project_spec="proj"
+        )

@@ -10,6 +10,7 @@ from pathlib import Path
 from loguru import logger
 
 from cveta2.adapters.class_api.http import HttpClassApi
+from cveta2.adapters.config.cache_locations import resolve_cache_locations
 from cveta2.adapters.config.settings import (
     CacheConfig,
     IgnoreConfig,
@@ -30,6 +31,7 @@ from cveta2.application.use_cases import fetch, resolve, task_ops, upload
 from cveta2.application.use_cases.fetch_draft import DraftServices, write_fetch_draft
 from cveta2.composition.configuration import project_publication
 from cveta2.composition.files import open_cache_folders
+from cveta2.domain.cache_folders import project_images_relpath
 from cveta2.domain.errors import CacheFoldersUnavailableError, Cveta2Error
 from cveta2.domain.models import ProjectAnnotations, TaskInfo
 from cveta2.domain.partition import PartitionResult
@@ -205,21 +207,39 @@ def read_exclude_names(in_progress_path: str | None) -> set[str]:
     return upload.read_exclude_names(in_progress_path, files=LocalWorkflowFiles())
 
 
-def build_search_dirs(
+def build_search_dirs(  # noqa: PLR0913 - the search inputs of both configuration forms
     image_dirs: Sequence[str | Path] | str | Path | None,
     project_name: str,
     *,
     project_id: int | None = None,
     config_path: Path | None = None,
+    organization: str | None = None,
+    folders: CacheFolders | None = None,
 ) -> list[Path]:
-    """Resolve explicit and configured local image search roots."""
+    """Resolve explicit and configured local image search roots.
+
+    With *folders* (the command's shared cache folders) the explicit
+    directories are followed by the project's image directory in every
+    readable folder, in list order, and the personal image directories are
+    not searched. *organization* ``""`` is the personal workspace; ``None``
+    takes the organization of the global configuration.
+    """
     if isinstance(image_dirs, (str, Path)):
         image_dirs = [image_dirs]
     resolved = [Path(directory).resolve() for directory in image_dirs or []]
+    if folders is None:
+        return upload.build_search_dirs(
+            resolved,
+            project_name,
+            cache_dir=resolve_images_cache_dir(project_name, config_path, project_id),
+        )
+    if project_id is None:
+        raise ValueError("build_search_dirs: project_id is required with shared cache folders")
+    if organization is None:
+        organization = resolve_cache_locations(config_path).organization
+    relative = project_images_relpath(organization, project_name, project_id)
     return upload.build_search_dirs(
-        resolved,
-        project_name,
-        cache_dir=resolve_images_cache_dir(project_name, config_path, project_id),
+        resolved, project_name, cache_dir=[root.joinpath(*relative.parts) for root in folders.readable()]
     )
 
 

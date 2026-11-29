@@ -1448,7 +1448,10 @@ class TestInvalidationFollowsTheSelectedConfig:
         config_path, _root = self._custom_config(tmp_path)
         seen: list[Path | None] = []
 
-        def record(_client: object, request: UploadRequest, *, config_path: Path | None = None) -> UploadOutcome:
+        def record(
+            _client: object, request: UploadRequest, *, config_path: Path | None = None, folders: object = None
+        ) -> UploadOutcome:
+            del folders
             seen.append(config_path)
             return UploadOutcome(
                 task_id=1, task_name=request.task_name, images=0, deleted=0, annotations=0, issues=0, jobs=0

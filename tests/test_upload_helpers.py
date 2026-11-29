@@ -8,6 +8,7 @@ import pandas as pd
 import pytest
 
 from cveta2.adapters.config.settings import cache_dir_for_project
+from cveta2.adapters.files.cache_folders import SharedCacheFolders
 from cveta2.adapters.files.dataset import enrich_dataframe_paths, populate_record_paths
 from cveta2.application.use_cases.upload import (
     _warn_missing_images,
@@ -18,7 +19,7 @@ from cveta2.application.use_cases.upload import (
 from cveta2.composition.workflows import build_search_dirs, read_exclude_names
 from cveta2.domain.errors import Cveta2Error
 from cveta2.domain.models import ProjectAnnotations
-from tests.helpers import make_bbox, make_cs_info
+from tests.helpers import make_bbox, make_cs_info, write_split_config_yaml
 
 # ---------------------------------------------------------------------------
 # read_exclude_names
@@ -357,6 +358,68 @@ def test_build_search_dirs(  # noqa: PLR0913, PLR0917
 
     assert result == ([] if expected is None else [dirs[expected].resolve()])
     assert any("Не указан --image-dir" in m for m in capture_logs) is warns
+
+
+def test_upload_searches_image_dir_then_every_readable_folder(tmp_path: Path) -> None:
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    folders = SharedCacheFolders([a, b])
+    assert build_search_dirs([tmp_path / "d"], "proj", project_id=7, organization="o", folders=folders) == [
+        (tmp_path / "d").resolve(),
+        a / "images/o/proj.7",
+        b / "images/o/proj.7",
+    ]
+
+
+def test_upload_search_skips_a_missing_folder(tmp_path: Path) -> None:
+    (tmp_path / "a").mkdir()
+    folders = SharedCacheFolders([tmp_path / "a", tmp_path / "b"])
+    assert build_search_dirs(None, "proj", project_id=7, organization="", folders=folders) == [
+        tmp_path / "a" / "images" / "%empty" / "proj.7"
+    ]
+
+
+def test_upload_search_takes_the_global_organization_when_none_is_given(
+    tmp_path: Path, isolated_config_path: Path
+) -> None:
+    a = tmp_path / "a"
+    a.mkdir()
+    write_split_config_yaml(
+        isolated_config_path,
+        project_ids={"proj": 7},
+        cvat={"organization": "my-team"},
+        global_sections={"cache_folders": [str(a)]},
+    )
+    folders = SharedCacheFolders([a])
+    assert build_search_dirs(None, "proj", project_id=7, folders=folders)[0] == a / "images/my-team/proj.7"
+
+
+def test_upload_search_with_folders_ignores_the_personal_image_directories(
+    tmp_path: Path, isolated_config_path: Path, capture_logs: list[str]
+) -> None:
+    a = tmp_path / "a"
+    a.mkdir()
+    personal = tmp_path / "personal"
+    personal.mkdir()
+    write_split_config_yaml(
+        isolated_config_path,
+        project_ids={"proj": 7},
+        image_cache={"proj": str(personal)},
+        cache={"images_root": str(tmp_path / "root")},
+        global_sections={"cache_folders": [str(a)]},
+    )
+    folders = SharedCacheFolders([a])
+    assert build_search_dirs(None, "proj", project_id=7, organization="", folders=folders) == [
+        a / "images" / "%empty" / "proj.7"
+    ]
+    assert capture_logs == []
+
+
+def test_upload_search_with_folders_needs_the_project_id(tmp_path: Path) -> None:
+    folders = SharedCacheFolders([tmp_path])
+    with pytest.raises(ValueError, match="project_id"):
+        build_search_dirs(None, "proj", organization="", folders=folders)
 
 
 # ---------------------------------------------------------------------------

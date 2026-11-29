@@ -92,15 +92,22 @@ def build_search_dirs(
     image_dirs: Sequence[str | Path] | str | Path | None,
     project_name: str,
     *,
-    cache_dir: Path | None,
+    cache_dir: Path | Sequence[Path] | None,
 ) -> list[Path]:
-    """Assemble already resolved local search roots in precedence order."""
+    """Assemble already resolved local search roots in precedence order.
+
+    *cache_dir* is the project's personal image directory, or the project's
+    directory in every readable shared cache folder, in list order.
+    """
     if isinstance(image_dirs, (str, Path)):
         image_dirs = [image_dirs]
     dirs = [Path(d) for d in (image_dirs or [])]
-    if cache_dir is not None:
+    if isinstance(cache_dir, Path):
         dirs.append(cache_dir)
-    if not dirs:
+    elif cache_dir is not None:
+        dirs.extend(cache_dir)
+    # The hint names the personal settings, so it is for a caller that has no cache directory at all.
+    if not dirs and cache_dir is None:
         logger.warning(
             "Не указан --image-dir и не настроены ни image_cache, "
             f"ни cache.images_root для проекта {project_name!r}. "
