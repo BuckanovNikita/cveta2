@@ -87,7 +87,7 @@ with cveta2.CvatClient(cfg) as client:
 Переданный client не готов к работе: войдите в его контекст (with CvatClient(cfg) as client: ...) или создайте его с фейковым api=.
 ```
 
-`config_path` из того же `Connection` по-прежнему используется для чтения конфигурации (кэш изображений ([image cache](../GLOSSARY.md)), список игнорируемых задач ([ignore list](../GLOSSARY.md)) и так далее).
+`config_path` из того же `Connection` по-прежнему используется для чтения конфигурации (кэш изображений ([image cache](../GLOSSARY.md)), общие каталоги кэша, список игнорируемых задач ([ignore list](../GLOSSARY.md)) и так далее).
 
 ### Как указать проект
 
@@ -101,7 +101,7 @@ with cveta2.CvatClient(cfg) as client:
 |---|---|
 | Адрес CVAT | Значение из источников выше. Если адрес нигде не задан, используется встроенный `http://localhost:8080`. |
 | Логин и пароль | `MissingCredentialsError`. |
-| Каталог для изображений | Аргумент `images_dir=` или `download_images=False`. Если ни того, ни другого нет и кэш изображений не настроен, `Cveta2Error`. |
+| Каталог для изображений | Аргумент `images_dir=` или `download_images=False`. Если ни того, ни другого нет и кэш изображений не настроен, `Cveta2Error`. С [общими каталогами кэша](#общие-каталоги-кэша) аргумент не нужен: изображения попадают в них. |
 | Проект или задачи (task) из списка | Аргументы `project` и `tasks`. Не найден проект: `ProjectNotFoundError`. Не найдена задача: `TaskNotFoundError`. Исключение: `fetch_task` без `project` определяет проект по первому числовому ID задачи, и если такой задачи нет, вызывает `CvatApiError`. |
 | Решения при подготовке датасета (проект ClearML, имя датасета, API классов, корни изображений) | Поля `PrepareOptions` или черновик `dataset.yaml` из `fetch`. Если решения не хватает, `MissingDecisions` со списком недостающих решений. О классах ничего не спрашивается. См. [verify](commands/verify.md#из-python). |
 | Подтверждение удаления меток проекта ([project label](../GLOSSARY.md)) или задачи | Подтверждения нет: `update_labels(delete=...)`, `task_delete` и методы `CvatClient` сразу выполняют действие. |
@@ -109,6 +109,31 @@ with cveta2.CvatClient(cfg) as client:
 `InteractiveModeRequiredError` вызывает только CLI. Это происходит, когда команде нужен ответ пользователя, а интерактивный режим выключен (`CVETA2_NO_INTERACTIVE=true`) или стандартный ввод закрыт или не является терминалом. Функции Python его не вызывают.
 
 Функции пишут журнал (сообщения от DEBUG и выше, полосы прогресса) в stderr.
+
+## Общие каталоги кэша
+
+Если общая конфигурация задаёт общие каталоги кэша ([shared cache folder](../GLOSSARY.md), ключ `cache_folders`), функции работают с ними так же, как команды. Раскладка каталогов, правила заполнения и доступности описаны на странице [Изображения и кэши](images-and-cache.md#общие-каталоги-кэша).
+
+| Функция | Что меняется с общими каталогами кэша |
+|---|---|
+| `fetch`, `fetch_task` | Без `images_dir` изображения попадают в каталог проекта `<каталог>/images/<организация>/<имя проекта>.<ID>/` каждого общего каталога кэша, а `image_path` называет файл в первом по списку каталоге, где он есть. `images_dir=` заменяет общие каталоги на один вызов: изображения скачиваются только в него. `download_images=False` работает как раньше. Записи кэша аннотаций хранятся в общих каталогах. |
+| `s3_sync(project, target_dir=None, *, root=None, connection=None)` | `target_dir` стал необязательным. Без него файлы попадают в каталог проекта каждого общего каталога кэша; с ним — только в `target_dir`, общие каталоги не используются. Без `target_dir` и без `cache_folders` функция вызывает `Cveta2Error` с текстом `s3_sync: передайте target_dir= или задайте cache_folders в общей конфигурации.` Если записать нельзя ни в один общий каталог кэша — `Cveta2Error` с текстом `No shared cache folder in cache_folders can be written; check permissions and free space: cveta2 doctor`. См. [s3-sync](commands/s3-sync.md#из-python). |
+| `upload` | Изображения ищутся в `image_dirs`, затем в каталоге проекта каждого общего каталога кэша, доступного для чтения. См. [upload](commands/upload.md#из-python). |
+| `upload`, `task_set_status`, `task_delete`, `task_drop_label`, `task_mark_deleted`, `fetch(skip_validation=True)` | До первого изменения в CVAT проверяют общие каталоги кэша. Если ни один нельзя прочитать — `Cveta2Error` с текстом `No shared cache folder in cache_folders can be read; check that the disks are mounted: cveta2 doctor`. |
+| `cveta2.config.resolve_images_cache_dir(project_name, config_path=None, project_id=None, *, organization=None)` | Возвращает каталог проекта в первом каталоге списка, даже если его ещё нет на диске. Нужен `project_id`: без него `Cveta2Error`. `organization=None` — организация общего файла, `organization=""` — личное пространство. Без общих каталогов кэша поведение прежнее, `organization` не используется. |
+| `cveta2.config.resolve_images_cache_dirs(...)` | Те же аргументы; возвращает `list[Path]`: каталог проекта в каждом общем каталоге кэша, который сейчас доступен для чтения, в порядке списка. Без общих каталогов кэша — список из одного каталога или пустой. См. [setup](commands/setup.md#из-python). |
+
+`s3_sync` возвращает `DownloadStats` с полями `downloaded`, `cached`, `copied`, `failed` и `total`. `copied` — файлы, которые уже были в одном общем каталоге кэша и скопированы в остальные без обращения к S3; без общих каталогов кэша это `0`. Всегда `downloaded + cached + copied + failed == total`.
+
+Ошибки о недоступных общих каталогах кэша — подкласс `Cveta2Error`, который не экспортируется из `cveta2`: ловите его как `cveta2.Cveta2Error`.
+
+Функции Python API личный файл не переписывают. Личные пути кэша, которые общие каталоги кэша заменили (`cache.images_root`, `cache.tasks_root`, корни в `cache.projects`, записи `image_cache`), удаляет только шаг перед командой CLI (см. [Личные пути кэша при общих каталогах кэша](configuration.md#личные-пути-кэша-при-общих-каталогах-кэша)). Пока пути остаются в файле, `fetch`, `fetch_task`, `s3_sync` и `upload` при каждом вызове один раз предупреждают в журнале:
+
+```text
+Личные пути кэша не используются, потому что общая конфигурация задаёт общие каталоги кэша (cache_folders): <ключи>.
+```
+
+`<ключи>` — имена ключей с путями; сами пути не печатаются.
 
 ## CvatClient
 
