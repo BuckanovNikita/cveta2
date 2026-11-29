@@ -93,6 +93,10 @@ def no_data_skip_notice(task_id: int, task_name: str) -> str:
     )
 
 
+class CacheFoldersUnavailableError(Cveta2Error):
+    """Raised when none of the configured shared cache folders can be read or written."""
+
+
 class ClearmlPublishError(Cveta2Error):
     """Raised when publishing a dataset to ClearML fails.
 
