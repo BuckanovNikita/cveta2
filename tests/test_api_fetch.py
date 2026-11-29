@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import pandas as pd
 import pytest
+import yaml
 from botocore.exceptions import ClientError
 
 import cveta2
@@ -683,6 +684,54 @@ def test_api_fetch_warns_once_for_ignored_personal_paths(
     assert len(leftovers) == 1
     assert "cache.images_root" in leftovers[0]
     assert "/sentinel-root" not in leftovers[0]
+
+
+@pytest.mark.parametrize("entry", _ENTRY_POINTS)
+def test_api_images_dir_overrides_folders(
+    normal_fake: "LoadedFixtures",
+    tmp_path: "Path",
+    isolated_config_path: "Path",
+    monkeypatch: pytest.MonkeyPatch,
+    entry: str,
+) -> None:
+    fake = normal_fake
+    _folder_bucket(monkeypatch)
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    _folders_config(isolated_config_path, fake, [a, b])
+    _api, connection = _scoped(fake, cloud_storage=_FOLDER_STORAGE)
+
+    rows, _tasks = _run_entry(entry, fake, tmp_path / "out", connection, images_dir=tmp_path / "x")
+
+    assert (tmp_path / "x" / _IMAGE_NAMES[0]).read_bytes() == b"IMG"
+    assert not any((a / "images").rglob("*.jpg"))
+    assert not any((b / "images").rglob("*.jpg"))
+    paths = [value for value in rows["image_path"] if isinstance(value, str) and value]
+    assert paths
+    assert all(path.startswith(str(tmp_path / "x")) for path in paths)
+
+
+def test_api_download_disabled_with_folders_downloads_nothing(
+    normal_fake: "LoadedFixtures", tmp_path: "Path", isolated_config_path: "Path", monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``download_images=False`` with shared cache folders: no download, no ``image_path``, no local root."""
+    fake = normal_fake
+    s3 = _folder_bucket(monkeypatch)
+    a = tmp_path / "a"
+    a.mkdir()
+    _folders_config(isolated_config_path, fake, [a])
+    _api, connection = _scoped(fake, cloud_storage=_FOLDER_STORAGE)
+
+    result = cveta2.fetch(fake.project.name, tmp_path / "out", connection=connection, download_images=False)
+
+    assert s3.get_calls == []
+    assert not (a / "images").exists()
+    assert len(result.dataset) > 0
+    assert result.dataset["image_path"].isna().all()
+    images = yaml.safe_load((tmp_path / "out" / "dataset.yaml").read_text(encoding="utf-8"))["images"]
+    assert images["s3_root"] == ["s3://bkt/data/proj"]
+    assert "local_root" not in images
 
 
 def test_fetch_never_recreates_a_missing_first_folder(

@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, override
 from unittest.mock import MagicMock
 
 import pytest
+import yaml
 from botocore.exceptions import NoCredentialsError
 
 from cveta2.adapters.config.project import read_config
@@ -172,18 +173,39 @@ def test_fetch_task_downloads_into_the_folders_without_prompting(
     assert "image_cache" not in read_config(test_config)
 
 
-def test_images_dir_override_replaces_folders_for_one_run(tmp_path: Path, test_config: Path) -> None:
+@pytest.mark.parametrize("command", [["fetch"], ["fetch-task", "--task", "5"]])
+def test_images_dir_override_replaces_folders_for_one_run(
+    tmp_path: Path, test_config: Path, command: list[str]
+) -> None:
     (tmp_path / "a").mkdir()
     _folders_config(test_config, [tmp_path / "a"])
     mock_client = _folders_client()
 
     with patch_cli_client(mock_client):
         CliApp().run(
-            ["fetch", "--project", "1", "--output-dir", str(tmp_path / "out"), "--images-dir", str(tmp_path / "x")]
+            [*command, "--project", "1", "--output-dir", str(tmp_path / "out"), "--images-dir", str(tmp_path / "x")]
         )
 
     mock_client.download_images_to_folders.assert_not_called()
     assert mock_client.download_images.call_args.args[1] == (tmp_path / "x").resolve()
+    assert not (tmp_path / "a" / "images").exists()
+
+
+def test_no_images_with_folders_downloads_nothing(tmp_path: Path, test_config: Path) -> None:
+    (tmp_path / "a").mkdir()
+    _folders_config(test_config, [tmp_path / "a"])
+    mock_client = _folders_client()
+    mock_client.detect_project_cloud_storage.return_value = make_cs_info(bucket="bkt", prefix="data/proj")
+
+    with patch_cli_client(mock_client):
+        CliApp().run(["fetch", "--project", "1", "--output-dir", str(tmp_path / "out"), "--no-images"])
+
+    mock_client.download_images_to_folders.assert_not_called()
+    mock_client.download_images.assert_not_called()
+    images = yaml.safe_load((tmp_path / "out" / "dataset.yaml").read_text(encoding="utf-8"))["images"]
+    assert images["s3_root"] == ["s3://bkt/data/proj"]
+    assert "local_root" not in images
+    assert not (tmp_path / "a" / "images").exists()
 
 
 def test_fetch_never_recreates_a_missing_first_folder(tmp_path: Path, test_config: Path) -> None:

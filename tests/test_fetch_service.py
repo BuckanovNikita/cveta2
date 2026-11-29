@@ -822,6 +822,34 @@ class TestFetchIntoCacheFolders:
         )
 
     @staticmethod
+    def _record_downloads(client: CvatClient, monkeypatch: pytest.MonkeyPatch) -> list[DownloadStats]:
+        """Keep the statistics of every download into the folders that *client* runs."""
+        recorded: list[DownloadStats] = []
+        original = client.download_images_to_folders
+
+        def download(  # noqa: PLR0913, PLR0917 - the signature of the wrapped client method
+            annotations: ProjectAnnotations,
+            folders: CacheFolders,
+            relative_dir: PurePosixPath,
+            project_id: int | None = None,
+            project_cloud_storage: CloudStorageInfo | None = None,
+            ignored_prefix: str | None = None,
+        ) -> DownloadStats:
+            stats = original(
+                annotations,
+                folders,
+                relative_dir,
+                project_id=project_id,
+                project_cloud_storage=project_cloud_storage,
+                ignored_prefix=ignored_prefix,
+            )
+            recorded.append(stats)
+            return stats
+
+        monkeypatch.setattr(client, "download_images_to_folders", download)
+        return recorded
+
+    @staticmethod
     def _project_dir(fake: LoadedFixtures, organization: str = "my-team") -> str:
         return f"images/{organization}/{encode_cache_component(fake.project.name)}.{fake.project.id}"
 
@@ -977,8 +1005,10 @@ class TestFetchIntoCacheFolders:
         try:
             before = (output_tree(a), output_tree(b))
             s3.get_calls.clear()
+            client = self._client(fake)
+            downloads = self._record_downloads(client, monkeypatch)
 
-            partition = self._run(self._client(fake), fake, tmp_path)
+            partition = self._run(client, fake, tmp_path)
 
             assert s3.get_calls == []
             assert (output_tree(a), output_tree(b)) == before
@@ -989,6 +1019,10 @@ class TestFetchIntoCacheFolders:
         assert all(path.startswith(str(a)) for path in rows.loc[rows["image_name"] == _IMAGE_NAMES[0], "image_path"])
         assert rows.loc[rows["image_name"] != _IMAGE_NAMES[0], "image_path"].map(is_missing).all()
         assert len([m for m in capture_logs if "Ни один общий каталог кэша не доступен для записи" in m]) == 1
+        (stats,) = downloads
+        assert stats.downloaded == 0
+        assert stats.cached == 1
+        assert stats.failed == len(_IMAGE_NAMES) - 1
 
     def test_draft_lists_the_project_directory_of_every_configured_folder(
         self, normal_fake: LoadedFixtures, tmp_path: Path, isolated_config_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1019,6 +1053,8 @@ class TestFetchIntoCacheFolders:
 
         assert (tmp_path / "x" / _IMAGE_NAMES[0]).exists()
         assert len([m for m in capture_logs if str(a) in m or str(b) in m]) == 2
+        assert not a.exists()
+        assert not b.exists()
 
     @pytest.mark.parametrize("selected", [False, True])
     def test_flag_without_folders_stops_before_cvat(
