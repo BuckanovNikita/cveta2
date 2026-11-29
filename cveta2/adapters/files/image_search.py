@@ -1,7 +1,7 @@
 """Local image lookup, preserving search order and duplicate selection."""
 
 import os
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from pathlib import Path, PurePosixPath
 
 from loguru import logger
@@ -125,3 +125,70 @@ def resolve_images(
 
     missing = sorted(remaining | set(unsafe))
     return found, missing
+
+
+def _subdirectories(directory: Path) -> list[Path]:
+    """List the directories directly inside *directory* in name order; one that cannot be listed has none."""
+    try:
+        with os.scandir(directory) as entries:
+            return sorted(Path(entry.path) for entry in entries if entry.is_dir())
+    except OSError:
+        return []
+
+
+def cache_project_dirs(images_root: Path) -> list[tuple[str, Path]]:
+    """List the project directories of one ``images/`` root of a shared cache folder, in name order.
+
+    A project directory lies two levels below the root; each is returned
+    with its ``<org>/<project>`` key. A missing root has none.
+    """
+    return [
+        (f"{organization.name}/{project.name}", project)
+        for organization in _subdirectories(images_root)
+        for project in _subdirectories(organization)
+    ]
+
+
+def resolve_images_in_cache_folders(
+    image_names: Iterable[str],
+    images_roots: Sequence[Path],
+    *,
+    exclude: Path | None = None,
+) -> tuple[dict[str, Path], list[str], int]:
+    """Find each image in exactly one project directory of the shared cache folders.
+
+    *images_roots* are the ``images/`` subtrees of the folders, in list
+    order. A name is looked up in every project directory as
+    :func:`resolve_images` looks it up in a search directory. The same
+    project directory in several folders is one project, and the file in the
+    first folder is returned. A name found in more than one project is not
+    picked by name order: it is reported missing and counted as ambiguous.
+    Absolute names and names with a ``..`` component are reported missing.
+
+    Returns
+    -------
+    found : dict[str, Path]
+        Mapping ``image_name -> local_path`` for images found in one project.
+    missing : list[str]
+        Every other image name, sorted.
+    ambiguous : int
+        How many of the missing names were found in more than one project.
+
+    """
+    names = set(image_names)
+    safe = {name for name in names if not _escapes_search_dir(name)}
+    excluded = exclude.resolve() if exclude is not None else None
+    # Each name maps to the projects that hold it; a name held by two projects is settled as ambiguous.
+    projects_by_name: dict[str, dict[str, Path]] = {name: {} for name in safe}
+    for images_root in images_roots:
+        for project, directory in cache_project_dirs(images_root):
+            remaining = {
+                name for name, holders in projects_by_name.items() if len(holders) <= 1 and project not in holders
+            }
+            located: dict[str, Path] = {}
+            _search_one_dir(directory, remaining, located, excluded)
+            for name, path in located.items():
+                projects_by_name[name][project] = path
+    found = {name: next(iter(holders.values())) for name, holders in projects_by_name.items() if len(holders) == 1}
+    ambiguous = sum(len(holders) > 1 for holders in projects_by_name.values())
+    return found, sorted(names - found.keys()), ambiguous

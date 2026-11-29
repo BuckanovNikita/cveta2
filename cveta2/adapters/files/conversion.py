@@ -13,7 +13,7 @@ from cveta2.adapters.files.dataset import (
     read_text_utf8,
     write_text_utf8,
 )
-from cveta2.adapters.files.image_search import resolve_images
+from cveta2.adapters.files.image_search import resolve_images, resolve_images_in_cache_folders
 from cveta2.adapters.files.materialization import _link_or_copy
 from cveta2.domain.conversion import (
     _IMAGE_EXTENSIONS,
@@ -335,6 +335,7 @@ class LocalConversionFiles(LocalDatasetFiles):
     """Concrete effects required by conversion workflows."""
 
     resolve_images = staticmethod(resolve_images)
+    resolve_images_in_cache_folders = staticmethod(resolve_images_in_cache_folders)
     find_image_by_stem = staticmethod(_find_image_by_stem)
     image_size = staticmethod(_get_image_size)
     write_conversion_csv = staticmethod(_write_csv)

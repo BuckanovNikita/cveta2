@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from cveta2.adapters.files.image_search import resolve_images
+from cveta2.adapters.files.image_search import resolve_images, resolve_images_in_cache_folders
 
 
 class TestLookupConfinement:
@@ -68,3 +68,69 @@ class TestOutputExclusion:
 
         assert found == {"a.jpg": data / "raw" / "a.jpg"}
         assert missing == ["yolo/images/b.jpg"]
+
+
+def test_a_name_in_two_project_directories_is_missing(tmp_path: Path) -> None:
+    images = tmp_path / "a" / "images"
+    for project in ("o/p.1", "o/q.2"):
+        (images / project).mkdir(parents=True)
+        (images / project / "x.jpg").write_bytes(b"x")
+    found, missing, ambiguous = resolve_images_in_cache_folders({"x.jpg"}, [images])
+    assert found == {}
+    assert missing == ["x.jpg"]
+    assert ambiguous == 1
+
+
+def test_the_same_project_directory_in_two_folders_is_not_ambiguous(tmp_path: Path) -> None:
+    roots = [tmp_path / "a" / "images", tmp_path / "b" / "images"]
+    for root in roots:
+        (root / "o" / "p.1").mkdir(parents=True)
+        (root / "o" / "p.1" / "x.jpg").write_bytes(b"x")
+    found, missing, ambiguous = resolve_images_in_cache_folders({"x.jpg"}, roots)
+    assert found == {"x.jpg": roots[0] / "o" / "p.1" / "x.jpg"}
+    assert missing == []
+    assert ambiguous == 0
+
+
+def test_a_name_below_a_project_directory_is_found_recursively(tmp_path: Path) -> None:
+    images = tmp_path / "a" / "images"
+    (images / "o" / "p.1" / "sub").mkdir(parents=True)
+    (images / "o" / "p.1" / "sub" / "x.jpg").write_bytes(b"x")
+    found, _missing, _ambiguous = resolve_images_in_cache_folders({"x.jpg"}, [images, tmp_path / "absent"])
+    assert found == {"x.jpg": images / "o" / "p.1" / "sub" / "x.jpg"}
+
+
+def test_a_project_directory_held_only_by_a_later_folder_is_found_there(tmp_path: Path) -> None:
+    roots = [tmp_path / "a" / "images", tmp_path / "b" / "images"]
+    (roots[0] / "o" / "p.1").mkdir(parents=True)
+    (roots[1] / "o" / "p.1").mkdir(parents=True)
+    (roots[1] / "o" / "p.1" / "x.jpg").write_bytes(b"x")
+    found, missing, ambiguous = resolve_images_in_cache_folders({"x.jpg", "y.jpg"}, roots)
+    assert found == {"x.jpg": roots[1] / "o" / "p.1" / "x.jpg"}
+    assert missing == ["y.jpg"]
+    assert ambiguous == 0
+
+
+def test_only_project_directories_of_the_folders_are_searched(tmp_path: Path) -> None:
+    images = tmp_path / "a" / "images"
+    (images / "o" / "p.1").mkdir(parents=True)
+    (images / "x.jpg").write_bytes(b"x")
+    (images / "o" / "y.jpg").write_bytes(b"y")
+    found, missing, ambiguous = resolve_images_in_cache_folders({"x.jpg", "y.jpg"}, [images])
+    assert found == {}
+    assert missing == ["x.jpg", "y.jpg"]
+    assert ambiguous == 0
+
+
+def test_cache_folder_search_never_returns_an_unsafe_or_excluded_file(tmp_path: Path) -> None:
+    images = tmp_path / "a" / "images"
+    project = images / "o" / "p.1"
+    (project / "out").mkdir(parents=True)
+    (project / "out" / "old.jpg").write_bytes(b"old")
+    (images / "o" / "secret.jpg").write_bytes(b"secret")
+    found, missing, ambiguous = resolve_images_in_cache_folders(
+        {"old.jpg", "../secret.jpg"}, [images], exclude=project / "out"
+    )
+    assert found == {}
+    assert missing == ["../secret.jpg", "old.jpg"]
+    assert ambiguous == 0

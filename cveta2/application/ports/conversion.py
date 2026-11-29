@@ -1,6 +1,6 @@
 """Application-owned, workflow-specific conversion file effects."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Protocol
 
@@ -15,6 +15,16 @@ class ConversionFiles(DatasetFiles, Protocol):
         self, image_names: Iterable[str], search_dirs: list[Path], *, exclude: Path | None = None
     ) -> tuple[dict[str, Path], list[str]]:
         """Find images in the supplied directories in order, never under *exclude*."""
+        ...
+
+    def resolve_images_in_cache_folders(
+        self, image_names: Iterable[str], images_roots: Sequence[Path], *, exclude: Path | None = None
+    ) -> tuple[dict[str, Path], list[str], int]:
+        """Find images in the ``images/`` subtrees of the shared cache folders, never under *exclude*.
+
+        Returns the found paths, the sorted missing names and how many of
+        them were found in more than one project directory.
+        """
         ...
 
     def find_image_by_stem(self, stem: str, search_dirs: list[Path], subdirs: list[str] | None = None) -> Path | None:
