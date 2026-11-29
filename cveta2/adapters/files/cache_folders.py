@@ -426,15 +426,16 @@ def create_cache_folder_root(root: Path) -> None:
     directory, or a symlink to one, is accepted as it is. A new root gets
     ``0o2775`` so every user of the folder can write beside the others.
     """
-    if root.is_dir():
-        return
-    if root.exists() or root.is_symlink():
-        raise CacheFolderRootError(f"Shared cache folder {root} exists and is not a directory")
-    if not root.parent.is_dir():
-        raise CacheFolderRootError(f"Cannot create shared cache folder {root}: its parent directory does not exist")
     try:
+        if root.is_dir():
+            return
+        if root.exists() or root.is_symlink():
+            raise CacheFolderRootError(f"Shared cache folder {root} exists and is not a directory")
+        if not root.parent.is_dir():
+            raise CacheFolderRootError(f"Cannot create shared cache folder {root}: its parent directory does not exist")
         root.mkdir()
     except OSError as error:
+        # Also a parent that cannot be searched: the checks above then fail like the creation itself.
         raise CacheFolderRootError(f"Cannot create shared cache folder {root}: {type(error).__name__}") from error
     with _quietly(root):
         root.chmod(_DIR_MODE)

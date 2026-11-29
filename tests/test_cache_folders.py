@@ -522,3 +522,18 @@ def test_cache_folder_entries_refuse_nested_and_name_no_value(tmp_path: Path) ->
             cache_folder_entries(paths)
         assert "--cache-folder" in str(caught.value)
         assert str(tmp_path) not in str(caught.value)
+
+
+@_SKIP_ROOT
+@pytest.mark.parametrize("mode", [0o555, 0o000])
+def test_create_cache_folder_root_reports_a_parent_it_cannot_use(tmp_path: Path, mode: int) -> None:
+    parent = tmp_path / "disk"
+    parent.mkdir()
+    parent.chmod(mode)
+    try:
+        with pytest.raises(CacheFolderRootError) as caught:
+            create_cache_folder_root(parent / "cache")
+    finally:
+        parent.chmod(0o755)
+    assert "PermissionError" in str(caught.value)
+    assert list(parent.iterdir()) == []
