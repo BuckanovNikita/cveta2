@@ -716,9 +716,9 @@ def test_m3_removes_cache_sections_when_the_referenced_global_lists_folders(tmp_
     raw = read_config(path)
     assert "cache" not in raw
     assert "image_cache" not in raw
-    assert {k: raw[k] for k in ("overrides", "network", "upload")} == {
-        k: yaml.safe_load(original)[k] for k in ("overrides", "network", "upload")
-    }
+    expected = {k: v for k, v in yaml.safe_load(original).items() if k not in ("cache", "image_cache")}
+    assert raw == expected
+    assert list(raw) == list(expected)
     assert result.backup.read_bytes() == original
     assert stat.S_IMODE(result.backup.stat().st_mode) == 0o600
 

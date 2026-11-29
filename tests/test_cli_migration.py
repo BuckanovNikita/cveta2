@@ -284,6 +284,27 @@ def test_m3_leaves_a_file_with_a_duplicated_section_to_the_strict_reader(
     assert not any("удалены личные пути кэша" in m for m in capture_logs)
 
 
+def test_old_file_attached_to_a_folders_global_reports_cache_roots_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_logs: list[str]
+) -> None:
+    path = write_layout(tmp_path, OLD_LAYOUTS["v0.2.0"])
+    team = tmp_path / TEAM_FILE
+    team.write_text(TEAM + f"cache_folders: [{tmp_path / 'f'}]\n", encoding="utf-8")
+    monkeypatch.setenv("CVETA2_GLOBAL_CONFIG", str(team))
+    CliApp().run(["setup", "--list"])
+    summaries = _summaries(capture_logs, path)
+    assert len(summaries) == 1
+    lines = summaries[0].splitlines()
+    assert len([line for line in lines if "(cache_folders);" in line]) == 1
+    assert len([line for line in lines if "файлы в прежних каталогах кэша не тронуты" in line]) == 1
+    kept = [line for line in lines if line.startswith("Перенесены разделы:")]
+    assert len(kept) == 1
+    assert "cvat" in kept[0]
+    assert "cache" not in kept[0]
+    assert "cache" not in read_config(path)
+    assert not any(sentinel in summaries[0] for sentinel in SENTINELS)
+
+
 @_SKIP_ROOT
 def test_m3_write_obstacle_only_warns_for_every_command(tmp_path: Path, capture_logs: list[str]) -> None:
     path = _m3_files(tmp_path)

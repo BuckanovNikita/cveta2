@@ -75,7 +75,7 @@ def test_doctor_exits_one_when_no_folder_is_readable(
     ):
         run_doctor()
     assert caught.value.code == 1
-    assert any("cache_folders" in message for message in capture_logs)
+    assert any("ни один общий каталог кэша" in message for message in capture_logs)
 
 
 @pytest.mark.filterwarnings("ignore::pyparsing.warnings.PyparsingDeprecationWarning")  # the SDK's own parser
