@@ -18,6 +18,7 @@ import yaml
 from hypothesis import given
 from hypothesis import strategies as st
 
+from cveta2.adapters.config.project import GlobalConfigAsPersonalError
 from cveta2.adapters.files import materialization as convert
 from cveta2.adapters.files.conversion import (
     LocalConversionFiles,
@@ -47,6 +48,7 @@ from cveta2.domain.conversion import (
     _yolo_to_pixel,
 )
 from cveta2.domain.errors import Cveta2Error
+from cveta2.domain.managed.models import MigrationRequired
 from cveta2.domain.models import CSV_COLUMNS
 from cveta2.interfaces.cli import CliApp
 from cveta2.interfaces.commands.convert import run_convert
@@ -57,9 +59,12 @@ from tests.helpers import (
     write_convert_csv,
     write_split_config_yaml,
 )
+from tests.legacy_layouts import CURRENT_LAYOUTS, OLD_LAYOUTS, write_layout
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from tests.legacy_layouts import Layout
 
 
 class TestCoordinateConversion:
@@ -391,6 +396,26 @@ class TestSharedCacheFolderSearch:
         assert (tmp_path / "out" / placed).read_bytes() == b"from image_path"
         assert _conversion_sources(None) == ([], [], True)
 
+    @pytest.mark.parametrize("first_row", ["relative", "missing"])
+    def test_convert_skips_a_relative_or_missing_image_path_and_takes_the_first_existing_one(
+        self, tmp_path: Path, isolated_config_path: Path, monkeypatch: pytest.MonkeyPatch, first_row: str
+    ) -> None:
+        a, b = _two_folders(tmp_path, isolated_config_path)
+        b.mkdir()
+        monkeypatch.chdir(tmp_path)
+        _image(tmp_path / "relative" / "1.jpg", b"at a relative image_path")
+        skipped = {"relative": "relative/1.jpg", "missing": str(tmp_path / "gone" / "1.jpg")}[first_row]
+        existing = _image(tmp_path / "elsewhere" / "1.jpg", b"first existing absolute image_path")
+        _image(tmp_path / "later" / "1.jpg", b"second existing absolute image_path")
+        _image(a / "images" / "o" / "p.1" / "1.jpg", b"from the folder")
+        rows = [
+            csv_row("1.jpg", split="train", image_path=skipped),
+            csv_row("1.jpg", split="train", image_path=str(existing)),
+            csv_row("1.jpg", split="train", image_path=str(tmp_path / "later" / "1.jpg")),
+        ]
+        convert_to_yolo(write_convert_csv(tmp_path, rows), tmp_path / "out", link_mode="copy")
+        assert (tmp_path / "out" / "images" / "train" / "1.jpg").read_bytes() == existing.read_bytes()
+
     def test_convert_searches_image_dir_then_folder_image_subtrees(
         self, tmp_path: Path, isolated_config_path: Path
     ) -> None:
@@ -403,6 +428,14 @@ class TestSharedCacheFolderSearch:
         convert_to_yolo(csv, tmp_path / "out", image_dirs=[d], link_mode="copy")
         assert (tmp_path / "out" / "images" / "train" / "1.jpg").read_bytes() == (d / "1.jpg").read_bytes()
         assert (tmp_path / "out" / "images" / "train" / "2.jpg").exists()
+
+    def test_convert_to_coco_searches_folder_image_subtrees(self, tmp_path: Path, isolated_config_path: Path) -> None:
+        a, b = _two_folders(tmp_path, isolated_config_path)
+        b.mkdir()
+        _image(a / "images" / "o" / "p.1" / "1.jpg", b"from the folder")
+        csv = write_convert_csv(tmp_path, [csv_row("1.jpg", split="train")])
+        convert_to_coco(csv, tmp_path / "out", link_mode="copy")
+        assert (tmp_path / "out" / "train" / "1.jpg").read_bytes() == b"from the folder"
 
     def test_convert_reports_a_name_in_two_project_directories_missing(
         self, tmp_path: Path, isolated_config_path: Path, capture_logs: list[str]
@@ -437,6 +470,35 @@ class TestSharedCacheFolderSearch:
         convert_to_yolo(csv, tmp_path / "out", image_dirs=[d])
         assert len([m for m in capture_logs if "только в --image-dir" in m]) == 1
         assert _conversion_sources([d]) == ([d], [], False)
+
+    @pytest.mark.parametrize(
+        ("layout", "error"),
+        [
+            pytest.param(OLD_LAYOUTS["v0.1.0"], MigrationRequired, id="v0.1.0"),
+            pytest.param(OLD_LAYOUTS["v0.13.0-attached"], MigrationRequired, id="v0.13.0-attached"),
+            pytest.param(CURRENT_LAYOUTS["global-as-personal"], GlobalConfigAsPersonalError, id="global-as-personal"),
+        ],
+    )
+    def test_conversion_sources_raises_for_an_old_personal_layout(
+        self,
+        tmp_path: Path,
+        isolated_config_path: Path,
+        capture_logs: list[str],
+        layout: Layout,
+        error: type[Exception],
+    ) -> None:
+        assert write_layout(tmp_path, layout) == isolated_config_path
+        before = isolated_config_path.read_bytes()
+        d = tmp_path / "d"
+        _image(d / "1.jpg", b"from --image-dir")
+        with pytest.raises(error):
+            _conversion_sources([d])
+        csv = write_convert_csv(tmp_path, [csv_row("1.jpg", split="train")])
+        with pytest.raises(error):
+            convert_to_yolo(csv, tmp_path / "out", image_dirs=[d])
+        assert not (tmp_path / "out").exists()
+        assert isolated_config_path.read_bytes() == before
+        assert [message for message in capture_logs if "только в --image-dir" in message] == []
 
     def test_convert_warns_once_for_a_missing_folder(
         self, tmp_path: Path, isolated_config_path: Path, capture_logs: list[str]
