@@ -11,6 +11,7 @@ the folders lacking it without contacting S3, and a file no folder holds is
 downloaded once and written to every writable folder.
 """
 
+from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
 from botocore.exceptions import ClientError
@@ -586,17 +587,34 @@ class S3Syncer:
     downloads any that are missing locally.  It never deletes local files
     and never uploads to S3.  With *ignored_prefix* set, local names are
     the S3 keys below that prefix instead of below the storage prefix.
+
+    :meth:`for_folders` builds a syncer that keeps the same layout in the
+    shared cache folders of a store instead of in one directory.
     """
+
+    _store: "FolderImageStore | None" = None
 
     def __init__(self, target_dir: "Path", ignored_prefix: "str | None" = None) -> "None":
         """Store the target directory and optional S3 prefix to strip."""
         self._target_dir = target_dir
         self._ignored_prefix = ignored_prefix
 
+    @classmethod
+    def for_folders(cls, store: "FolderImageStore", ignored_prefix: "str | None" = None) -> "Self":
+        """Build a syncer that fills every shared cache folder of *store*.
+
+        There is no single target directory in this mode, so none is set:
+        every path comes from the store, which never creates a folder root.
+        """
+        syncer = cls.__new__(cls)
+        syncer._ignored_prefix = ignored_prefix  # noqa: SLF001 - this factory owns the new instance
+        syncer._store = store  # noqa: SLF001 - this factory owns the new instance
+        return syncer
+
     def sync(self, cs_info: "CloudStorageInfo") -> "DownloadStats":
         """List all objects under *cs_info* prefix and download missing ones.
 
-        Returns counters of downloaded / cached / failed files.
+        Returns counters of downloaded / cached / copied / failed files.
         """
         with s3_operation("синхронизация", cs_info.bucket, cs_info.prefix):
             return self._sync(cs_info)
@@ -608,6 +626,9 @@ class S3Syncer:
         if not objects:
             logger.info(f"Нет объектов в s3://{cs_info.bucket}/{cs_info.prefix}")
             return DownloadStats(total=0)
+
+        if self._store is not None:
+            return self._sync_to_folders(self._store, s3, cs_info, objects)
 
         stats = DownloadStats(total=len(objects))
         local_root = self._ignored_prefix or cs_info.prefix
@@ -644,5 +665,52 @@ class S3Syncer:
             _S3_SYNC_PROGRESS,
         )
 
+        logger.info(f"S3 sync: {stats.summary()}")
+        return stats
+
+    def _sync_to_folders(
+        self,
+        store: "FolderImageStore",
+        s3: "S3Client",
+        cs_info: "CloudStorageInfo",
+        objects: "list[tuple[str, str]]",
+    ) -> "DownloadStats":
+        """Bring every listed object into every shared cache folder; see :meth:`sync`.
+
+        Destinations are compared by their name below the project directory,
+        not by a path on disk: a folder may be missing on this machine. Every
+        name is checked before the first copy or download.
+        """
+        stats = DownloadStats(total=len(objects))
+        local_root = self._ignored_prefix or cs_info.prefix
+        owners: dict[PurePosixPath, str] = {}
+        for key, _ in objects:
+            _validate_relative_key(key, original=key)
+            local_name = PurePosixPath(_local_name_from_key(key, local_root, original=key))
+            if local_name in owners:
+                raise Cveta2Error(f"Объекты S3 {owners[local_name]!r} и {key!r} имеют одно назначение {local_name}")
+            owners[local_name] = key
+        # A file destination cannot also be a parent of another destination.
+        for local_name in owners:
+            if any(parent in owners for parent in local_name.parents):
+                raise Cveta2Error(f"Конфликт назначений S3: {local_name} вложен в другой файл")
+
+        # No two objects share a name, so the names line up with the listing.
+        checks = _check_all_folders(store, [name.as_posix() for name in owners], _S3_SYNC_PROGRESS.unit)
+        to_download: list[Transfer] = []
+        for (key, name), local_name, check in zip(objects, owners, checks, strict=True):
+            _count_check(stats, check.outcome)
+            if check.path is not None:
+                to_download.append(Transfer(name=name, key=key, path=check.path, local_name=local_name.as_posix()))
+        if not to_download and not stats.failed:
+            logger.info(f"Все {stats.cached + stats.copied} файлов уже есть в общих каталогах кэша")
+            return stats
+
+        def save(transfer: Transfer) -> None:
+            data = s3_get_bytes(s3, cs_info.bucket, transfer.key)
+            if not store.write(transfer.local_name, data, store.lacking(transfer.local_name)):
+                raise OSError("ни один общий каталог кэша не сохранил файл")
+
+        _download_pending(s3, cs_info.bucket, to_download, stats, _S3_SYNC_PROGRESS, transfer=save)
         logger.info(f"S3 sync: {stats.summary()}")
         return stats

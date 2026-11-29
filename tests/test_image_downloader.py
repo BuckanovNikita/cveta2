@@ -1123,3 +1123,107 @@ class TestFolderDownloads:
         assert stats == DownloadStats(downloaded=1, total=1)
         assert (a / _REL / "project" / "1.jpg").read_bytes() == b"one"
         assert (b / _REL / "project" / "1.jpg").read_bytes() == b"one"
+
+
+_SYNC_OBJECTS = {"data/1.jpg": b"one", "data/sub/2.jpg": b"two"}
+
+
+class TestFolderSync:
+    """``S3Syncer.for_folders``: the whole prefix ends up the same in every shared cache folder."""
+
+    def test_sync_fills_every_folder_by_the_presence_rule(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        a, b, store = _two_folders(tmp_path)
+        _folder_bucket(monkeypatch, _SYNC_OBJECTS)
+        stats = S3Syncer.for_folders(store).sync(_FOLDER_CS)
+        assert stats == DownloadStats(downloaded=2, total=2)
+        for root in (a, b):
+            assert (root / _REL / "1.jpg").read_bytes() == b"one"
+            assert (root / _REL / "sub" / "2.jpg").read_bytes() == b"two"
+
+    def test_sync_copies_between_folders_without_s3_get(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        a, b, store = _two_folders(tmp_path)
+        s3 = _folder_bucket(monkeypatch, _SYNC_OBJECTS)
+        _put(a, "1.jpg", b"local-one")
+        _put(a, "sub/2.jpg", b"local-two")
+        stats = S3Syncer.for_folders(store).sync(_FOLDER_CS)
+        assert stats.copied == 2
+        assert s3.get_calls == []
+        assert (b / _REL / "sub" / "2.jpg").read_bytes() == b"local-two"
+
+    def test_sync_with_one_folder_missing_fills_the_rest(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        a, b = tmp_path / "a", tmp_path / "b"
+        a.mkdir()
+        _folder_bucket(monkeypatch, _SYNC_OBJECTS)
+        stats = S3Syncer.for_folders(_folder_store(a, b)).sync(_FOLDER_CS)
+        assert stats.downloaded == 2
+        assert not b.exists()
+        assert (a / _REL / "sub" / "2.jpg").read_bytes() == b"two"
+
+    def test_sync_destination_collision_is_refused_in_folder_mode(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        a, b, store = _two_folders(tmp_path)
+        s3 = _folder_bucket(monkeypatch, _SYNC_OBJECTS)
+        s3.objects["data/1.jpg/x"] = b"x"
+        with pytest.raises(Cveta2Error):
+            S3Syncer.for_folders(store).sync(_FOLDER_CS)
+        assert list(a.iterdir()) == []
+        assert list(b.iterdir()) == []
+        assert s3.get_calls == []
+
+    def test_sync_two_keys_with_one_local_name_are_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        a, _, store = _two_folders(tmp_path)
+        monkeypatch.setattr(
+            "cveta2.adapters.s3.download.list_s3_objects",
+            lambda _client, _bucket, _prefix: [("data/1.jpg", "1.jpg"), ("data/1.jpg", "1.jpg")],
+        )
+        _folder_bucket(monkeypatch, _SYNC_OBJECTS)
+        with pytest.raises(Cveta2Error):
+            S3Syncer.for_folders(store).sync(_FOLDER_CS)
+        assert list(a.iterdir()) == []
+
+    def test_sync_counts_a_file_no_folder_saved_as_failed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        a, b, store = _two_folders(tmp_path)
+        _folder_bucket(monkeypatch, _SYNC_OBJECTS)
+        _fail_writes_below(monkeypatch, a, b)
+        stats = S3Syncer.for_folders(store).sync(_FOLDER_CS)
+        assert stats == DownloadStats(failed=2, total=2)
+
+    @_SKIP_ROOT
+    def test_sync_with_no_writable_folder_fails_without_s3_get(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_info_logs: list[str]
+    ) -> None:
+        a = tmp_path / "a"
+        a.mkdir()
+        a.chmod(0o555)
+        s3 = _folder_bucket(monkeypatch, _SYNC_OBJECTS)
+        stats = S3Syncer.for_folders(_folder_store(a)).sync(_FOLDER_CS)
+        assert stats == DownloadStats(failed=2, total=2)
+        assert s3.get_calls == []
+        assert [m for m in capture_info_logs if "уже есть" in m] == []
+
+    def test_sync_with_everything_held_reports_the_folders(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_info_logs: list[str]
+    ) -> None:
+        a, b, store = _two_folders(tmp_path)
+        _folder_bucket(monkeypatch, _SYNC_OBJECTS)
+        for root in (a, b):
+            _put(root, "1.jpg", b"one")
+            _put(root, "sub/2.jpg", b"two")
+        stats = S3Syncer.for_folders(store).sync(_FOLDER_CS)
+        assert stats == DownloadStats(cached=2, total=2)
+        assert len([m for m in capture_info_logs if "уже есть в общих каталогах кэша" in m]) == 1
+
+    def test_sync_ignored_prefix_keeps_the_key_remainder(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        a, _, store = _two_folders(tmp_path)
+        _folder_bucket(monkeypatch, {"data/project/1.jpg": b"one"})
+        storage = make_cs_info(bucket="bkt", prefix="data/project")
+        stats = S3Syncer.for_folders(store, ignored_prefix="data").sync(storage)
+        assert stats == DownloadStats(downloaded=1, total=1)
+        assert (a / _REL / "project" / "1.jpg").read_bytes() == b"one"
