@@ -2,6 +2,76 @@
 
 <!-- version list -->
 
+## v0.20.0 (2026-11-29)
+
+### Bug Fixes
+
+- **deps**: Fetch the public dataset contract over HTTPS
+  ([`71754ca`](https://github.com/BuckanovNikita/cveta2/commit/71754ca04d0fe31eaa2a69a0ffba58e789f17810))
+
+- **docs**: Check formatted task choices and parent versions (SIP-463)
+  ([`b9f7945`](https://github.com/BuckanovNikita/cveta2/commit/b9f7945173605f44133297e5c693cc67b278fee8))
+
+- **docs**: Match quoted diagnostics to their command handlers (SIP-463)
+  ([`5201364`](https://github.com/BuckanovNikita/cveta2/commit/520136493004213f1c57d4c5cf2c3e77ec50aac0))
+
+- **integration**: Report the installed runner generation after refresh (SIP-469)
+  ([`d28d0f2`](https://github.com/BuckanovNikita/cveta2/commit/d28d0f278e129a643bc943e99e832dd4c9138327))
+
+### Continuous Integration
+
+- **docs**: Run the repository documentation checks on every PR (SIP-462)
+  ([`93e5638`](https://github.com/BuckanovNikita/cveta2/commit/93e563892a516b76b83a51c1f01320dd5425722f))
+
+- **docs**: Validate complete diagnostic quotations on pull requests (SIP-463)
+  ([`35568d7`](https://github.com/BuckanovNikita/cveta2/commit/35568d74ef5cf832affc74cd9f52f73d91a6d5cb))
+
+- **review**: Apply the coding standards to PR reviews (SIP-461)
+  ([`82824dd`](https://github.com/BuckanovNikita/cveta2/commit/82824ddb97127430944ee36448779b885eaa4e5c))
+
+### Documentation
+
+- **audit**: Reconcile the 30 historical fix reports (SIP-463)
+  ([`fddb1d6`](https://github.com/BuckanovNikita/cveta2/commit/fddb1d6259ff6acd56ae825abbe69fe448a6632f))
+
+- **ci**: Record red and green pull-request checks (SIP-463)
+  ([`18b413a`](https://github.com/BuckanovNikita/cveta2/commit/18b413a2b9106b2ba27f458a7e6d7f4b492a460f))
+
+- **commands**: Quote complete diagnostics and label external examples (SIP-463)
+  ([`6a56e1f`](https://github.com/BuckanovNikita/cveta2/commit/6a56e1f156c3249401683a571abc5fec9c7e18ed))
+
+- **integration**: Record seeded wheel and registry probe (SIP-466)
+  ([`bd30707`](https://github.com/BuckanovNikita/cveta2/commit/bd307077cc920e148d3f36b0a73f11aba3f23efc))
+
+- **review**: Define three enforceable coding standards (SIP-461)
+  ([`d889443`](https://github.com/BuckanovNikita/cveta2/commit/d889443e1a80dc5ea036634f08719091241fd46e))
+
+- **workflows**: Verify live publication across builds and fix small splits (SIP-470, SIP-471)
+  ([`657f69b`](https://github.com/BuckanovNikita/cveta2/commit/657f69b6af03b46a699d48b1d3ea1cddb1f4ad52))
+
+### Features
+
+- **integration**: Run and refresh checkout wheels in kept sessions (SIP-467, SIP-469)
+  ([`229da08`](https://github.com/BuckanovNikita/cveta2/commit/229da085725221eb9c12726528e4f4efe143c430))
+
+- **integration**: Serve the seeded project class registry (SIP-468)
+  ([`9613662`](https://github.com/BuckanovNikita/cveta2/commit/96136628eb9411ea115550a7e335d4fcd7e251c5))
+
+### Testing
+
+- **ci**: Exercise the missing documented flag control (SIP-462)
+  ([`7b57b0c`](https://github.com/BuckanovNikita/cveta2/commit/7b57b0caf6f354f2def1ac8549f3960150b715f3))
+
+- **ci**: Restore the documented flag after the negative control (SIP-462)
+  ([`70ef813`](https://github.com/BuckanovNikita/cveta2/commit/70ef8138648f949cd7af36e411289214bb698ded))
+
+- **cli**: Check hint flags and replay ignore remedies (SIP-464)
+  ([`4901eab`](https://github.com/BuckanovNikita/cveta2/commit/4901eab262181e022070554f6a53ef67cd029822))
+
+- **cvat**: Exercise real SDK session cookies in diagnostics (SIP-465)
+  ([`c98baab`](https://github.com/BuckanovNikita/cveta2/commit/c98baabae0adf990e94b5e8d6b3c97ff08b6ac48))
+
+
 ## v0.19.0 (2026-11-29)
 
 ### Features
