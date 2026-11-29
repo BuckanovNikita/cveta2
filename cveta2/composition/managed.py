@@ -22,7 +22,6 @@ from cveta2.adapters.config.settings import (
 from cveta2.adapters.cvat.managed_feedback import CvatFeedback
 from cveta2.adapters.cvat.managed_sources import CvatSources
 from cveta2.adapters.files.bundle import LocalBundleFiles
-from cveta2.adapters.files.bundle_paths import LocalRoots
 from cveta2.adapters.files.managed_feedback import LocalFeedbackLedger, shared_ledger_path
 from cveta2.adapters.files.managed_preparation import LocalManagedPreparationFiles
 from cveta2.adapters.files.managed_sources import LocalSourceFiles
@@ -399,7 +398,6 @@ def _prepared_effects(
                 registry=HttpClassApi(),
                 cvat=CvatSources(client.api, task_to_records),
                 s3=S3CsvSources(),
-                roots=LocalRoots(),
                 s3_roots=S3Roots(),
                 feedback=CvatFeedback(client.api),
                 ledger=LocalFeedbackLedger(

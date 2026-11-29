@@ -10,7 +10,6 @@ from loguru import logger
 from cveta2.application.ports.dataset_bundle import (
     ClassApi,
     DatasetStore,
-    RootChecks,
     S3Storage,
 )
 from cveta2.application.ports.managed_feedback import CvatFeedback, FeedbackLedger
@@ -64,7 +63,6 @@ class ManagedPublicationServices:
     registry: ClassApi
     cvat: CvatSourceReader
     s3: S3CsvReader
-    roots: RootChecks
     s3_roots: S3Storage
     feedback: CvatFeedback
     ledger: FeedbackLedger
