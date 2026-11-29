@@ -507,3 +507,81 @@ def test_invalid_resolved_path_reports_the_original_frame_name(tmp_path: Path, e
             make_cs_info(prefix="images"),
             cache,
         )
+
+
+def _one_frame() -> ProjectAnnotations:
+    return ProjectAnnotations(annotations=[make_bbox(image_name="1.jpg")], deleted_images=[])
+
+
+def test_image_path_names_first_folder_holding_the_file(tmp_path: Path) -> None:
+    result = _one_frame()
+    a, b = tmp_path / "a", tmp_path / "b"
+    b.mkdir()
+    (b / "1.jpg").write_bytes(b"x")
+    a.mkdir()
+    populate_record_paths(result, make_cs_info(prefix="images"), [a, b])
+    assert result.annotations[0].image_path == str(b / "1.jpg")
+
+
+def test_image_path_prefers_the_earlier_folder_when_several_hold_the_file(tmp_path: Path) -> None:
+    result = _one_frame()
+    a, b = tmp_path / "a", tmp_path / "b"
+    for directory in (a, b):
+        directory.mkdir()
+        (directory / "1.jpg").write_bytes(b"x")
+    populate_record_paths(result, make_cs_info(prefix="images"), (a, b))
+    assert result.annotations[0].image_path == str(a / "1.jpg")
+
+
+def test_image_path_keeps_configured_spelling_of_symlinked_folder(tmp_path: Path) -> None:
+    result = _one_frame()
+    real = tmp_path / "real"
+    real.mkdir()
+    (real / "1.jpg").write_bytes(b"x")
+    link = tmp_path / "mount"
+    link.symlink_to(real, target_is_directory=True)
+    populate_record_paths(result, make_cs_info(prefix="images"), [link])
+    assert result.annotations[0].image_path == str(link / "1.jpg")
+
+
+def test_image_path_empty_when_no_folder_holds_the_file(tmp_path: Path) -> None:
+    result = _one_frame()
+    populate_record_paths(result, make_cs_info(prefix="images"), [tmp_path, tmp_path / "absent"])
+    assert not result.annotations[0].image_path
+    assert result.annotations[0].s3_image_path == "images/1.jpg"
+
+
+def test_image_path_skips_a_symlinked_file_in_a_folder(tmp_path: Path) -> None:
+    result = _one_frame()
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    (tmp_path / "secret").write_bytes(b"secret")
+    (a / "1.jpg").symlink_to(tmp_path / "secret")
+    (b / "1.jpg").write_bytes(b"x")
+    populate_record_paths(result, make_cs_info(prefix="images"), [a, b])
+    assert result.annotations[0].image_path == str(b / "1.jpg")
+
+
+def test_image_path_skips_a_folder_whose_subdirectory_leads_outside(tmp_path: Path) -> None:
+    record = make_bbox(image_name="1.jpg", frame_path="nested/1.jpg")
+    result = ProjectAnnotations(annotations=[record], deleted_images=[])
+    a, b, outside = tmp_path / "a", tmp_path / "b", tmp_path / "outside"
+    a.mkdir()
+    outside.mkdir()
+    (outside / "1.jpg").write_bytes(b"secret")
+    (a / "nested").symlink_to(outside, target_is_directory=True)
+    (b / "nested").mkdir(parents=True)
+    (b / "nested" / "1.jpg").write_bytes(b"x")
+    populate_record_paths(result, make_cs_info(prefix="images"), [a, b])
+    assert record.image_path == str(b / "nested" / "1.jpg")
+
+
+def test_single_directory_image_path_is_still_resolved(tmp_path: Path) -> None:
+    result = _one_frame()
+    real = tmp_path / "real"
+    real.mkdir()
+    (real / "1.jpg").write_bytes(b"x")
+    (tmp_path / "mount").symlink_to(real, target_is_directory=True)
+    populate_record_paths(result, make_cs_info(prefix="images"), tmp_path / "mount")
+    assert result.annotations[0].image_path == str((tmp_path / "real" / "1.jpg").resolve())

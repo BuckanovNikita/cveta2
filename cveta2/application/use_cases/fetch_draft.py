@@ -5,6 +5,7 @@ class registry are warnings, so the CSVs already written stay the result.
 """
 
 import shlex
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -39,7 +40,7 @@ def write_fetch_draft(  # noqa: PLR0913
     project_name: str,
     publication: PublicationSettings | None,
     storage: CloudStorageInfo | None,
-    images_dir: Path | None,
+    images_dir: Path | Sequence[Path] | None,
     services: DraftServices,
 ) -> DatasetDraft:
     """Write what the configuration and this fetch know into ``dataset.yaml``; warn, never raise."""

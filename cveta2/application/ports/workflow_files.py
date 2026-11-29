@@ -1,6 +1,6 @@
 """Filesystem contract for task outputs and upload image lookup."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Protocol
 
@@ -30,7 +30,7 @@ class FetchFiles(Protocol):
         self,
         result: ProjectAnnotations,
         cs_info: CloudStorageInfo | None,
-        images_dir: Path | None,
+        images_dir: Path | Sequence[Path] | None,
         ignored_prefix: str | None = None,
     ) -> None:
         """Populate downloaded image paths after annotation caching."""

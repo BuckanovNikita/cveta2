@@ -1,6 +1,7 @@
 """The draft ``dataset.yaml`` a full fetch writes, and its gap and class coverage warnings."""
 
 import re
+from collections.abc import Sequence
 from pathlib import Path
 
 import pandas as pd
@@ -89,7 +90,7 @@ def write(  # noqa: PLR0913
     *,
     publication: PublicationSettings | None,
     storage: CloudStorageInfo | None = STORAGE,
-    images_dir: Path | None = Path("/data/images"),
+    images_dir: Path | Sequence[Path] | None = Path("/data/images"),
     classes: FakeClassApi | None = None,
     files: DraftFiles | None = None,
 ) -> DatasetDraft:
@@ -106,6 +107,12 @@ def write(  # noqa: PLR0913
 
 def matching(messages: list[str], phrase: str) -> list[str]:
     return [message for message in messages if phrase in message]
+
+
+def test_fetch_draft_writes_every_listed_root(tmp_path: Path) -> None:
+    dirs = [Path("/mnt/disk01/cveta2-cache/images/o/p.7"), Path("/mnt/disk02/cveta2-cache/images/o/p.7")]
+    write(tmp_path, publication=publication(), images_dir=dirs)
+    assert yaml.safe_load((tmp_path / "dataset.yaml").read_text())["images"]["local_root"] == [str(d) for d in dirs]
 
 
 def test_known_settings_write_draft_without_gap_warnings(tmp_path: Path, capture_logs: list[str]) -> None:
