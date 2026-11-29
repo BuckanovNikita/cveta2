@@ -208,6 +208,31 @@ def test_dataset_prepare_with_one_listed_root_unavailable(tmp_path: Path, captur
     assert len([m for m in capture_logs if "/nonexistent/root" in m]) == 1
 
 
+def test_dataset_prepare_stops_when_an_unavailable_listed_root_holds_a_row(
+    tmp_path: Path, capture_logs: list[str]
+) -> None:
+    config, transformed, source, metadata = _fixture(tmp_path)
+    frame = pd.read_csv(transformed, dtype=str, keep_default_na=False)
+    frame.loc[0, "image_path"] = f"/nonexistent/root/{frame.loc[0, 'image_name']}"
+    frame.to_csv(transformed, index=False)
+    roots = metadata.images.model_copy(update={"local_root": [*metadata.images.local_root, "/nonexistent/root"]})
+    with pytest.raises(UploadError, match="Cannot use local root"):
+        prepare_managed(
+            config,
+            "demo",
+            transformed,
+            source,
+            tmp_path / "prepared",
+            metadata.model_copy(update={"images": roots}),
+            files=LocalManagedPreparationFiles(),
+            media=LocalMediaInspector(),
+            s3_roots=FakeS3Roots(),
+        )
+    assert not (tmp_path / "prepared").exists()
+    # The root is reported with its own error, never skipped as one that holds no row.
+    assert [m for m in capture_logs if "корень пропущен" in m] == []
+
+
 def test_managed_metadata_lists_images_subtree_of_every_folder(tmp_path: Path) -> None:
     config, _transformed, _source, _metadata = _fixture(tmp_path)
     with_folders = config.model_copy(update={"cache_folders": ["/mnt/disk01/cveta2-cache", "/mnt/disk02/cveta2-cache"]})

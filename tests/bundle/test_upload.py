@@ -274,6 +274,46 @@ def test_upload_dataset_passes_with_one_listed_root_unavailable(
     assert len([m for m in capture_logs if "/nonexistent/root" in m]) == 1
 
 
+def _move_first_row_under(root: str) -> Callable[[pd.DataFrame], pd.DataFrame]:
+    """Edit ``dataset.csv`` so that the ``image_path`` of its first row lies under *root*."""
+
+    def edit(frame: pd.DataFrame) -> pd.DataFrame:
+        frame.loc[frame.index[0], "image_path"] = f"{root}/{frame.loc[frame.index[0], 'image_name']}"
+        return frame
+
+    return edit
+
+
+def test_upload_dataset_stops_when_an_unavailable_listed_root_holds_a_row(
+    scenario: Scenario, tmp_path: Path, capture_logs: list[str]
+) -> None:
+    _source, _options, services, store, _classes = scenario
+    prepared = _prepare(scenario, tmp_path)
+    _edit_metadata(
+        prepared,
+        lambda data: cast("dict[str, list[str]]", data["images"])["local_root"].append("/nonexistent/root"),
+    )
+    _edit_rows(prepared, _move_first_row_under("/nonexistent/root"))
+    with pytest.raises(UploadError, match="Cannot use local root"):
+        upload_dataset(prepared, services)
+    assert store.calls == 0
+    # The root is reported with its own error, never skipped as one that holds no row.
+    assert [m for m in capture_logs if "корень пропущен" in m] == []
+
+
+def test_verify_stops_on_a_row_under_an_unavailable_listed_root(
+    scenario: Scenario, tmp_path: Path, capture_logs: list[str]
+) -> None:
+    source, default, services, _store, _classes = scenario
+    _edit_rows(source, _move_first_row_under("/nonexistent/root"))
+    options = default.model_copy(update={"local_roots": (*default.local_roots, "/nonexistent/root")})
+    # The image under the unavailable root is missing, and that check comes before the roots are looked at.
+    with pytest.raises(UploadError, match="Нет файлов изображений"):
+        prepare_dataset(source, tmp_path / "prepared", options, services)
+    assert not (tmp_path / "prepared").exists()
+    assert [m for m in capture_logs if "корень пропущен" in m] == []
+
+
 def test_upload_refuses_rejected_or_repaired_rows(scenario: Scenario, tmp_path: Path) -> None:
     _source, _options, services, store, _classes = scenario
     prepared = _prepare(scenario, tmp_path)

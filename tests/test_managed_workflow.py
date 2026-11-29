@@ -494,6 +494,23 @@ def test_dataset_publish_with_one_listed_root_unavailable(
     assert len([m for m in capture_logs if "/nonexistent/root" in m]) == 1
 
 
+def test_dataset_publish_stops_when_an_unavailable_listed_root_holds_a_row(
+    workflow: Workflow, tmp_path: Path, capture_logs: list[str]
+) -> None:
+    prepared = _prepare(workflow, tmp_path)
+    metadata = yaml.safe_load((prepared / "dataset.yaml").read_text())
+    metadata["images"]["local_root"].append("/nonexistent/root")
+    (prepared / "dataset.yaml").write_text(yaml.safe_dump(metadata))
+    frame = pd.read_csv(prepared / "dataset.csv", dtype=str, keep_default_na=False)
+    frame.loc[0, "image_path"] = f"/nonexistent/root/{frame.loc[0, 'image_name']}"
+    frame.to_csv(prepared / "dataset.csv", index=False)
+    with pytest.raises(Cveta2Error, match="Cannot use local root"):
+        api.publish_dataset(prepared, **workflow.options)
+    assert workflow.clearml.publications == []
+    # The root is reported with its own error, never skipped as one that holds no row.
+    assert [m for m in capture_logs if "корень пропущен" in m] == []
+
+
 def test_json_show_separates_sdk_progress_from_result(
     workflow: Workflow, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
