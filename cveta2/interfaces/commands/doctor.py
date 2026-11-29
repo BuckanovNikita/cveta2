@@ -7,6 +7,7 @@ users who have to repair the rest themselves.
 """
 
 import errno
+import functools
 import os
 import pwd
 import stat
@@ -36,6 +37,7 @@ from cveta2.interfaces.commands.interactive._history import prompt_history_dir
 
 if TYPE_CHECKING:
     import argparse
+    from collections.abc import Callable, Iterable, Iterator
 
     from cveta2.composition.configuration import CacheLocations
 
@@ -248,9 +250,10 @@ def check_cache_permissions(*, fix: bool = False) -> bool:
     together with the users who must run the fix themselves.
 
     A shared cache folder is group-writable, so another member can plant
-    a symbolic link in it: its walk never follows one.  It is also
-    scanned for paths of another group and directories without setgid,
-    which are only reported.
+    a symbolic link in it, also while the walk runs: its walk goes by
+    directory descriptors and never enters, examines or changes anything
+    through one.  It is also scanned for paths of another group and
+    directories without setgid, which are only reported.
 
     Returns ``True`` when nothing is left broken.
     """
@@ -314,10 +317,15 @@ def _scan_permissions(
     """Walk *root_dir* checking group access, repairing owned paths when *fix*.
 
     Directories whose resolved path is in *excluded* are skipped with their
-    contents.  With *skip_symlinks* a symbolic link is never examined or
-    changed.
+    contents.  With *skip_symlinks* (a shared cache folder) a symbolic link
+    is never examined, entered or changed: where the platform has directory
+    descriptors the walk goes by them, so this also holds for a directory
+    that another user swaps for a link while the walk runs.
     """
     result = _ScanResult()
+    if skip_symlinks and _walks_by_descriptor():
+        _scan_folder(root_dir, result, fix=fix, excluded=excluded)
+        return result
 
     def check(path: Path, *, is_dir: bool) -> bool:
         out = result.broken_dirs if is_dir else result.broken_files
@@ -338,27 +346,168 @@ def _scan_permissions(
     return result
 
 
+def _walks_by_descriptor() -> bool:
+    """Tell whether this platform can list, examine and open entries relative to an open directory."""
+    return (
+        {os.open, os.stat} <= os.supports_dir_fd
+        and os.scandir in os.supports_fd
+        and os.stat in os.supports_follow_symlinks
+        and hasattr(os, "O_DIRECTORY")
+        and hasattr(os, "O_NOFOLLOW")
+        and hasattr(os, "fchmod")
+    )
+
+
+@dataclass(frozen=True)
+class _FolderEntry:
+    """One entry below a shared cache folder, as the descriptor of its directory shows it."""
+
+    path: Path
+    name: str
+    parent: int
+    status: os.stat_result
+
+
+def _folder_entries(
+    directory: int, path: Path, *, excluded: "frozenset[tuple[int, int]]" = frozenset(), warn: bool = False
+) -> "Iterator[_FolderEntry]":
+    """Yield everything below the open *directory* of a shared cache folder, a directory before its contents.
+
+    Each entry is examined relative to the descriptor of its directory
+    without following a link, and a subdirectory is opened the same way.
+    So nothing is reached through a symbolic link, also one that another
+    user puts in the place of a directory while the walk runs: a path by
+    name would be resolved again at every step.  A link is yielded and
+    never entered.  *path* is only what the entries are called in
+    messages.  A directory whose device and inode are in *excluded* is
+    skipped with its contents.  With *warn* a directory that cannot be
+    listed is named in a warning; its own entry has been yielded already.
+    The ``parent`` descriptor of an entry is open while the entry is in use.
+    """
+    try:
+        with os.scandir(directory) as listing:
+            names = sorted(item.name for item in listing)
+    except OSError as error:
+        if warn:
+            logger.warning(f"doctor: cannot read {path} ({error}) — directory contents not checked")
+        return
+    for name in names:
+        child = path / name
+        try:
+            status = os.stat(name, dir_fd=directory, follow_symlinks=False)
+        except OSError as error:
+            logger.debug(f"doctor: cannot stat {child}: {error}")
+            continue
+        is_dir = stat.S_ISDIR(status.st_mode)
+        if is_dir and (status.st_dev, status.st_ino) in excluded:
+            continue
+        yield _FolderEntry(child, name, directory, status)
+        if not is_dir:
+            continue
+        try:
+            below = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
+        except OSError as error:
+            if warn:
+                logger.warning(f"doctor: cannot read {child} ({error}) — directory contents not checked")
+            continue
+        try:
+            yield from _folder_entries(below, child, excluded=excluded, warn=warn)
+        finally:
+            os.close(below)
+
+
+def _identities(paths: "Iterable[Path]") -> "frozenset[tuple[int, int]]":
+    """Return the device and inode of every one of *paths* that exists."""
+    found = set()
+    for path in paths:
+        try:
+            status = path.stat()
+        except OSError:
+            continue
+        found.add((status.st_dev, status.st_ino))
+    return frozenset(found)
+
+
+def _scan_folder(root_dir: Path, result: "_ScanResult", *, fix: bool, excluded: "frozenset[Path]") -> None:
+    """Check a shared cache folder by directory descriptors; see ``_folder_entries``.
+
+    The root is opened without following a link in its last component:
+    the caller passes a resolved path, so a link there was put in place
+    after that.  A mode is changed only through a descriptor: of the root
+    itself, or one opened beside the directory of the entry that was
+    examined.
+    """
+    try:
+        root = os.open(root_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError as error:
+        logger.warning(f"doctor: cannot read {root_dir} ({error}) — directory contents not checked")
+        result.fixed += _check_one(root_dir, is_dir=True, out=result.broken_dirs, fix=fix, skip_symlinks=True)
+        return
+    try:
+        result.fixed += _settle(
+            root_dir,
+            os.fstat(root),
+            is_dir=True,
+            out=result.broken_dirs,
+            fix=fix,
+            chmod=functools.partial(os.fchmod, root),
+        )
+        for entry in _folder_entries(root, root_dir, excluded=_identities(excluded), warn=True):
+            if stat.S_ISLNK(entry.status.st_mode):
+                continue
+            is_dir = stat.S_ISDIR(entry.status.st_mode)
+            result.fixed += _settle(
+                entry.path,
+                entry.status,
+                is_dir=is_dir,
+                out=result.broken_dirs if is_dir else result.broken_files,
+                fix=fix,
+                chmod=functools.partial(
+                    _chmod_examined, entry.name, examined=entry.status, is_dir=is_dir, dir_fd=entry.parent
+                ),
+            )
+    finally:
+        os.close(root)
+
+
 def _scan_group(root: Path) -> tuple[int, int]:
     """Count the paths below *root* of another group and the directories below it without setgid.
 
     The group is compared with the root's.  Nothing is changed and no
-    symbolic link is followed.
+    symbolic link is followed: where the platform has directory
+    descriptors the walk goes by them, like the permission check.
     """
     try:
-        group = root.stat().st_gid
+        if not _walks_by_descriptor():
+            return _count_group(root.stat().st_gid, _statuses_by_path(root))
+        directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            entries = _folder_entries(directory, root)
+            return _count_group(os.fstat(directory).st_gid, (entry.status for entry in entries))
+        finally:
+            os.close(directory)
     except OSError:
         return 0, 0
-    foreign = lost = 0
+
+
+def _statuses_by_path(root: Path) -> "Iterator[os.stat_result]":
+    """Yield the status of every path below *root*, read by path without following a link at the path."""
     for current, dirs, files in os.walk(root, followlinks=False):
         for name in (*dirs, *files):
             try:
-                status = os.lstat(Path(current) / name)
+                yield os.lstat(Path(current) / name)
             except OSError:
                 continue
-            if status.st_gid != group:
-                foreign += 1
-            if stat.S_ISDIR(status.st_mode) and not status.st_mode & stat.S_ISGID:
-                lost += 1
+
+
+def _count_group(group: int, statuses: "Iterable[os.stat_result]") -> tuple[int, int]:
+    """Count the *statuses* of another group than *group* and the directories among them without setgid."""
+    foreign = lost = 0
+    for status in statuses:
+        if status.st_gid != group:
+            foreign += 1
+        if stat.S_ISDIR(status.st_mode) and not status.st_mode & stat.S_ISGID:
+            lost += 1
     return foreign, lost
 
 
@@ -380,31 +529,42 @@ def _check_one(path: Path, *, is_dir: bool, out: "_BrokenList", fix: bool = Fals
         return False
     if skip_symlinks and stat.S_ISLNK(st.st_mode):
         return False
+    chmod = functools.partial(_chmod_examined, path, examined=st, is_dir=is_dir) if skip_symlinks else path.chmod
+    return _settle(path, st, is_dir=is_dir, out=out, fix=fix, chmod=chmod)
 
+
+def _settle(  # noqa: PLR0913 - one examined path and how to repair it
+    path: Path, status: os.stat_result, *, is_dir: bool, out: "_BrokenList", fix: bool, chmod: "Callable[[int], None]"
+) -> bool:
+    """Grant group access to the examined *path* through *chmod* when asked and allowed; else record it.
+
+    Returns ``True`` when the path was repaired.  A path that already
+    has the required bits is neither repaired nor recorded.
+    """
     need = (stat.S_IRGRP | stat.S_IWGRP | stat.S_IXGRP) if is_dir else (stat.S_IRGRP | stat.S_IWGRP)
-    if (st.st_mode & need) == need:
+    if (status.st_mode & need) == need:
         return False
-
-    examined = st if skip_symlinks else None
-    if fix and st.st_uid == os.getuid() and _grant_group_access(path, st.st_mode | need, examined, is_dir=is_dir):
+    if fix and status.st_uid == os.getuid() and _grant_group_access(path, status.st_mode | need, chmod):
         return True
-
-    out.append((path, _owner_name(st.st_uid)))
+    out.append((path, _owner_name(status.st_uid)))
     return False
 
 
-def _chmod_examined(path: Path, mode: int, examined: os.stat_result, *, is_dir: bool) -> None:
+def _chmod_examined(
+    path: str | Path, mode: int, *, examined: os.stat_result, is_dir: bool, dir_fd: int | None = None
+) -> None:
     """Set *mode* on *path* only while it still is the file *examined* describes, never through a link.
 
     ``chmod`` by path follows a link put in place after the check.  The
     path is opened without following a link in its last component and the
     mode is set on the descriptor.  A link there, or any other file than
-    the one examined, raises ``OSError``.
+    the one examined, raises ``OSError``.  With *dir_fd* the path is a
+    name in that open directory, so no level above it is resolved again.
     """
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     if is_dir:
         flags |= getattr(os, "O_DIRECTORY", 0)
-    descriptor = os.open(path, flags)
+    descriptor = os.open(path, flags) if dir_fd is None else os.open(path, flags, dir_fd=dir_fd)
     try:
         opened = os.fstat(descriptor)
         if (opened.st_dev, opened.st_ino) != (examined.st_dev, examined.st_ino):
@@ -415,17 +575,10 @@ def _chmod_examined(path: Path, mode: int, examined: os.stat_result, *, is_dir: 
         os.close(descriptor)
 
 
-def _grant_group_access(path: Path, mode: int, examined: os.stat_result | None = None, *, is_dir: bool = False) -> bool:
-    """Add the missing group bits to *path*; report failure instead of raising.
-
-    With *examined* (the status the check read without following a link)
-    the bits are set only on that very file.
-    """
+def _grant_group_access(path: Path, mode: int, chmod: "Callable[[int], None]") -> bool:
+    """Add the missing group bits to *path* through *chmod*; report failure instead of raising."""
     try:
-        if examined is None:
-            path.chmod(stat.S_IMODE(mode))
-        else:
-            _chmod_examined(path, stat.S_IMODE(mode), examined, is_dir=is_dir)
+        chmod(stat.S_IMODE(mode))
     except OSError as e:
         logger.warning(f"doctor: cannot set permissions on {path}: {e}")
         return False
@@ -459,7 +612,11 @@ def _log_broken_summary(
 
     examples = (broken_dirs + broken_files)[:PREVIEW_LIMIT]
     for path, owner in examples:
-        mode_str = stat.filemode(path.stat().st_mode)
+        try:
+            # The path may have been replaced since it was examined: its own mode, never a link target's.
+            mode_str = stat.filemode(os.lstat(path).st_mode)
+        except OSError:
+            mode_str = "?" * 10
         logger.warning(f"  {mode_str}  {owner}  {path}")
 
     remaining = len(broken_dirs) + len(broken_files) - len(examples)

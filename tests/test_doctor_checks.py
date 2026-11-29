@@ -3,6 +3,7 @@
 import os
 import pwd
 import stat
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -524,6 +525,41 @@ def test_doctor_cache_drops_a_root_nested_in_a_folder(tmp_path: Path, isolated_c
     assert collect_cache_roots(isolated_config_path) == {"cache_folders[0]": outer, "cache_folders[2]": cache_home}
 
 
+def _after_status_read(monkeypatch: pytest.MonkeyPatch, actions: dict[str, Callable[[], None]]) -> list[str]:
+    """Run one of *actions* once, right after the walk has read the status of the entry it is named for.
+
+    Both ways a walk can look at an entry without following a link are
+    hooked: ``os.lstat`` of a path and ``os.stat`` beside a directory
+    descriptor.  The returned list names the entry whose read ran an action.
+    """
+    done: list[str] = []
+    real_lstat, real_stat = os.lstat, os.stat
+
+    def act(path: str | Path) -> None:
+        name = Path(path).name
+        if not done and name in actions:
+            done.append(name)
+            actions[name]()
+
+    def lstat(path: str | Path, *, dir_fd: int | None = None) -> os.stat_result:
+        status = real_lstat(path, dir_fd=dir_fd)
+        act(path)
+        return status
+
+    def stat_(path: str | Path | int, *, dir_fd: int | None = None, follow_symlinks: bool = True) -> os.stat_result:
+        status = real_stat(path, dir_fd=dir_fd, follow_symlinks=follow_symlinks)
+        if not follow_symlinks and not isinstance(path, int):
+            act(path)
+        return status
+
+    monkeypatch.setattr(os, "lstat", lstat)
+    monkeypatch.setattr(os, "stat", stat_)
+    # The stand-in takes the same keywords, so the platform still counts as one with directory descriptors.
+    monkeypatch.setattr(os, "supports_dir_fd", os.supports_dir_fd | {stat_})
+    monkeypatch.setattr(os, "supports_follow_symlinks", os.supports_follow_symlinks | {stat_})
+    return done
+
+
 @pytest.mark.parametrize("replacement", ["symlink", "hard-link"])
 def test_scan_permissions_fix_never_follows_a_path_replaced_after_the_check(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replacement: str
@@ -537,28 +573,189 @@ def test_scan_permissions_fix_never_follows_a_path_replaced_after_the_check(
     secret = tmp_path / "secret"
     secret.write_bytes(b"secret")
     secret.chmod(0o600)
-    real_lstat = os.lstat
-    replaced: list[Path] = []
 
-    def lstat_then_replace(path: str | Path, *, dir_fd: int | None = None) -> os.stat_result:
-        status = real_lstat(path, dir_fd=dir_fd)
-        if Path(path) == entry and not replaced:
-            # Another group member replaces the path right after the check has looked at it.
-            replaced.append(entry)
-            entry.unlink()
-            if replacement == "symlink":
-                entry.symlink_to(secret)
-            else:
-                entry.hardlink_to(secret)
-        return status
+    def replace() -> None:
+        # Another group member replaces the path right after the check has looked at it.
+        entry.unlink()
+        if replacement == "symlink":
+            entry.symlink_to(secret)
+        else:
+            entry.hardlink_to(secret)
 
     with monkeypatch.context() as patched:
-        patched.setattr(os, "lstat", lstat_then_replace)
+        replaced = _after_status_read(patched, {"x.jpg": replace})
         result = _scan_permissions(root, fix=True, skip_symlinks=True)
-    assert replaced == [entry]
+    assert replaced == ["x.jpg"]
     assert stat.S_IMODE(secret.stat().st_mode) == 0o600
     assert result.fixed == 0
     assert [path for path, _ in result.broken_files] == [entry]
+
+
+def _folder_with_two_levels(tmp_path: Path) -> tuple[Path, Path, Path]:
+    """Build a folder with the levels ``a`` and ``b`` and, outside it, a private directory with a private file."""
+    root = tmp_path / "folder"
+    for level, name in (("a", "x.jpg"), ("b", "y.jpg")):
+        (root / level).mkdir(parents=True)
+        (root / level).chmod(0o2775)
+        (root / level / name).write_bytes(b"image")
+        (root / level / name).chmod(0o664)
+    root.chmod(0o2775)
+    outside = tmp_path / "home" / ".config" / "cveta2"
+    outside.mkdir(parents=True)
+    outside.chmod(0o700)
+    secret = outside / "config.yaml"
+    secret.write_bytes(b"password")
+    secret.chmod(0o600)
+    return root, outside, secret
+
+
+def _swap_for_a_link(level: Path, outside: Path) -> Callable[[], None]:
+    """Return what another group member does: move *level* away and put a link to *outside* in its place."""
+
+    def swap() -> None:
+        level.rename(level.with_name(f"{level.name}.moved"))
+        level.symlink_to(outside, target_is_directory=True)
+
+    return swap
+
+
+def test_scan_permissions_fix_never_follows_a_level_swapped_during_the_walk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, outside, secret = _folder_with_two_levels(tmp_path)
+    # Whichever level is walked first, the other one is swapped while its turn has not come.
+    actions = {"x.jpg": _swap_for_a_link(root / "b", outside), "y.jpg": _swap_for_a_link(root / "a", outside)}
+
+    with monkeypatch.context() as patched:
+        swapped = _after_status_read(patched, actions)
+        result = _scan_permissions(root, fix=True, skip_symlinks=True)
+
+    assert len(swapped) == 1
+    assert sum(level.is_symlink() for level in (root / "a", root / "b")) == 1
+    assert stat.S_IMODE(secret.stat().st_mode) == 0o600
+    assert stat.S_IMODE(outside.stat().st_mode) == 0o700
+    assert result.fixed == 0
+    assert result.broken == []
+
+
+def test_scan_permissions_fix_never_repairs_or_enters_a_level_swapped_right_after_it_was_examined(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_logs: list[str]
+) -> None:
+    root, outside, secret = _folder_with_two_levels(tmp_path)
+    level = root / "b"
+    # The level lacks group access, so the repair is due the moment it has been examined.
+    level.chmod(0o700)
+
+    with monkeypatch.context() as patched:
+        swapped = _after_status_read(patched, {"b": _swap_for_a_link(level, outside)})
+        result = _scan_permissions(root, fix=True, skip_symlinks=True)
+
+    assert swapped == ["b"]
+    assert level.is_symlink()
+    assert stat.S_IMODE(secret.stat().st_mode) == 0o600
+    assert stat.S_IMODE(outside.stat().st_mode) == 0o700
+    assert result.fixed == 0
+    assert [path for path, _ in result.broken] == [level]
+    assert len([m for m in capture_logs if "cannot set permissions" in m and str(level) in m]) == 1
+    assert len([m for m in capture_logs if "cannot read" in m and str(level) in m]) == 1
+
+
+def test_scan_group_never_counts_through_a_level_swapped_during_the_walk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, outside, _secret = _folder_with_two_levels(tmp_path)
+    (outside / "plain").mkdir()
+    (outside / "plain").chmod(0o755)
+    actions = {"x.jpg": _swap_for_a_link(root / "b", outside), "y.jpg": _swap_for_a_link(root / "a", outside)}
+
+    with monkeypatch.context() as patched:
+        swapped = _after_status_read(patched, actions)
+        counted = _scan_group(root)
+
+    assert len(swapped) == 1
+    # The directories outside the folder have no setgid bit: none of them is counted.
+    assert counted == (0, 0)
+
+
+def test_scan_permissions_fix_never_enters_a_folder_root_swapped_for_a_link(tmp_path: Path) -> None:
+    _root, outside, secret = _folder_with_two_levels(tmp_path)
+    # The caller resolved the root; a link in its place was put there afterwards.
+    root = tmp_path / "swapped"
+    root.symlink_to(outside, target_is_directory=True)
+
+    result = _scan_permissions(root, fix=True, skip_symlinks=True)
+
+    assert stat.S_IMODE(secret.stat().st_mode) == 0o600
+    assert stat.S_IMODE(outside.stat().st_mode) == 0o700
+    assert result.fixed == 0
+    assert _scan_group(root) == (0, 0)
+
+
+@_SKIP_ROOT
+def test_scan_permissions_names_a_folder_level_it_cannot_list(tmp_path: Path, capture_logs: list[str]) -> None:
+    root = tmp_path / "a"
+    blocked = root / "images" / "blocked"
+    blocked.mkdir(parents=True)
+    for directory in (root, root / "images"):
+        directory.chmod(0o2775)
+    blocked.chmod(0o000)
+    try:
+        result = _scan_permissions(root, skip_symlinks=True)
+    finally:
+        blocked.chmod(0o700)
+    assert [path for path, _ in result.broken_dirs] == [blocked]
+    assert len([m for m in capture_logs if "cannot read" in m and str(blocked) in m]) == 1
+
+
+def test_scan_permissions_skips_an_excluded_directory_inside_a_folder(tmp_path: Path) -> None:
+    root = tmp_path / "a"
+    history = root / "prompt_history"
+    history.mkdir(parents=True)
+    root.chmod(0o2775)
+    history.chmod(0o700)
+    (history / "answers").write_bytes(b"private")
+    (history / "answers").chmod(0o600)
+
+    result = _scan_permissions(root, fix=True, excluded=frozenset({history}), skip_symlinks=True)
+
+    assert result.fixed == 0
+    assert result.broken == []
+    assert stat.S_IMODE(history.stat().st_mode) == 0o700
+    assert stat.S_IMODE((history / "answers").stat().st_mode) == 0o600
+
+
+def test_scan_permissions_walks_a_folder_by_path_without_directory_descriptors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "a"
+    root.mkdir()
+    root.chmod(0o2775)
+    entry = root / "x.jpg"
+    entry.write_bytes(b"x")
+    entry.chmod(0o600)
+    secret = tmp_path / "secret"
+    secret.write_bytes(b"secret")
+    secret.chmod(0o600)
+    (root / "link.jpg").symlink_to(secret)
+    monkeypatch.setattr(os, "supports_dir_fd", set())
+
+    result = _scan_permissions(root, fix=True, skip_symlinks=True)
+
+    assert result.fixed == 1
+    assert stat.S_IMODE(entry.stat().st_mode) == 0o660
+    assert stat.S_IMODE(secret.stat().st_mode) == 0o600
+    assert _scan_group(root) == (0, 0)
+
+
+def test_log_broken_summary_survives_a_path_that_is_gone(tmp_path: Path, capture_logs: list[str]) -> None:
+    dangling = tmp_path / "dangling"
+    dangling.symlink_to(tmp_path / "absent")
+    gone = tmp_path / "gone"
+
+    _log_broken_summary("proj", tmp_path, [(gone, "bob")], [(dangling, "bob")])
+
+    assert any("1 dir(s) and 1 file(s)" in m for m in capture_logs)
+    assert len([m for m in capture_logs if str(gone) in m or str(dangling) in m]) == 2
 
 
 def test_scan_permissions_fix_repairs_own_paths_in_a_folder(tmp_path: Path) -> None:
