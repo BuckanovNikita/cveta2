@@ -8,16 +8,22 @@ the whole team, so a read never deletes an entry, and the entries of other
 schema versions are left to the cveta2 versions that wrote them.
 
 The folders are group-writable, so another member can plant a symlink in
-them: an entry is reached only through ``check_real_levels`` and read without
-following a link, and a linked entry is skipped, never parsed or replaced.
-Invalidation finds a task's directories by listing real directories level by
-level, so a linked level is never followed or removed.
+them, also while a command runs. An entry is read with ``read_file_below``,
+which opens every level and the file relative to the descriptor of the level
+above without following a link: a linked entry is skipped, never parsed or
+replaced. Listings and removals reach their directory the same way
+(``open_directory_below``) and then list, unlink and remove relative to its
+descriptor, keeping only real directories and files, so a level swapped for a
+link after it was looked at is refused, never followed or removed. Where the
+platform has no directory descriptors, a link that is there when the
+directory is reached is refused and the rest works by path.
 """
 
 import errno
 import os
 import shutil
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final, Literal
@@ -25,9 +31,9 @@ from typing import Final, Literal
 from loguru import logger
 
 from cveta2.adapters.files.cache_folders import (
-    check_real_levels,
     is_folder_error,
-    read_file_nofollow,
+    open_directory_below,
+    read_file_below,
     write_file_atomic,
 )
 from cveta2.adapters.s3.task_cache import (
@@ -56,15 +62,38 @@ _Seen = Literal["hit", "missing", "unreadable", "invalid"]
 _REMOVAL_ATTEMPTS: Final = 3
 
 
-def _real_dirs(directory: Path, wanted: Callable[[str], bool]) -> list[Path]:
-    """Return the real subdirectories of *directory* with a wanted name; a symlink is never one."""
+def _is_refused_level(error: OSError) -> bool:
+    """Tell whether *error* says a level is a link or not a directory, which no reader passes either."""
+    return isinstance(error, NotADirectoryError) or error.errno == errno.ELOOP
+
+
+def _real_dirs(root: Path, directory: Path, wanted: Callable[[str], bool]) -> list[Path]:
+    """Return the real subdirectories of *directory* below *root* with a wanted name; a symlink is never one.
+
+    *directory* is reached without following a link below *root*; a
+    directory that is not there has no subdirectories.
+    """
     try:
-        with os.scandir(directory) as listing:
+        with (
+            open_directory_below(root, directory) as descriptor,
+            os.scandir(directory if descriptor is None else descriptor) as listing,
+        ):
             return sorted(
-                Path(item.path) for item in listing if wanted(item.name) and item.is_dir(follow_symlinks=False)
+                directory / item.name for item in listing if wanted(item.name) and item.is_dir(follow_symlinks=False)
             )
     except FileNotFoundError:
         return []
+
+
+def _remove_tree(root: Path, directory: Path) -> None:
+    """Remove *directory* below *root* with everything in it, never through a link at a level above it."""
+    with open_directory_below(root, directory.parent) as parent:
+        # ``rmtree`` removes relative to a descriptor only where it walks by descriptors itself.
+        # One that does not say it does is given the path, the form every ``rmtree`` takes.
+        if parent is None or not getattr(shutil.rmtree, "avoids_symlink_attacks", False):
+            shutil.rmtree(directory)
+        else:
+            shutil.rmtree(directory.name, dir_fd=parent)
 
 
 class FolderTaskCache:
@@ -125,18 +154,22 @@ class FolderTaskCache:
         for root in self._folders.writable():
             task_dir = self._task_dir(root, task_id)
             try:
-                check_real_levels(root, task_dir)
-                with os.scandir(task_dir) as listing:
-                    stale = [
-                        Path(item.path)
-                        for item in listing
-                        if item.name.endswith(".json")
-                        and item.name not in wanted
-                        and not item.is_symlink()
-                        and item.is_file(follow_symlinks=False)
-                    ]
-                for path in stale:
-                    path.unlink(missing_ok=True)
+                with open_directory_below(root, task_dir) as descriptor:
+                    with os.scandir(task_dir if descriptor is None else descriptor) as listing:
+                        stale = [
+                            item.name
+                            for item in listing
+                            if item.name.endswith(".json")
+                            and item.name not in wanted
+                            and not item.is_symlink()
+                            and item.is_file(follow_symlinks=False)
+                        ]
+                    for name in stale:
+                        with suppress(FileNotFoundError):
+                            if descriptor is None:
+                                (task_dir / name).unlink()
+                            else:
+                                os.unlink(name, dir_fd=descriptor)
             except FileNotFoundError:
                 continue
             except OSError as error:
@@ -179,14 +212,13 @@ class FolderTaskCache:
 
         Each level is listed and only real directories are entered: a
         symlinked level is skipped, never followed (``glob`` would follow it).
+        Every directory is found before the caller removes one.
         """
-        tasks_root = root / TASKS_SUBDIR
-        check_real_levels(root, tasks_root)
         return [
             task_dir
-            for version in _real_dirs(tasks_root, lambda name: name.startswith("v"))
-            for project in _real_dirs(version, lambda name: name == self._project_dir)
-            for task_dir in _real_dirs(project, lambda name: name == f"task_{task_id}")
+            for version in _real_dirs(root, root / TASKS_SUBDIR, lambda name: name.startswith("v"))
+            for project in _real_dirs(root, version, lambda name: name == self._project_dir)
+            for task_dir in _real_dirs(root, project, lambda name: name == f"task_{task_id}")
         ]
 
     def _clear(self, root: Path, task_id: int, *, strict: bool) -> None:
@@ -200,7 +232,7 @@ class FolderTaskCache:
         try:
             task_dirs = self._task_dirs(root, task_id)
         except OSError as error:
-            if strict and not (is_folder_error(root, error) or isinstance(error, NotADirectoryError)):
+            if strict and not (is_folder_error(root, error) or _is_refused_level(error)):
                 raise
             self._folders.record_error(root, error, root / TASKS_SUBDIR, stale=strict)
             return
@@ -216,7 +248,7 @@ class FolderTaskCache:
                     return
                 continue
             try:
-                shutil.rmtree(task_dir)
+                _remove_tree(root, task_dir)
             except FileNotFoundError:
                 continue
             except OSError as error:
@@ -230,7 +262,7 @@ class FolderTaskCache:
         """
         for _ in range(_REMOVAL_ATTEMPTS):
             try:
-                shutil.rmtree(task_dir)
+                _remove_tree(root, task_dir)
             except OSError as error:
                 failure = error
                 if not isinstance(error, FileNotFoundError) and error.errno != errno.ENOTEMPTY:
@@ -249,27 +281,34 @@ class FolderTaskCache:
         try:
             if task_dir not in self._task_dirs(root, task_id):
                 return False
-            with os.scandir(task_dir) as listing:
+            with (
+                open_directory_below(root, task_dir) as descriptor,
+                os.scandir(task_dir if descriptor is None else descriptor) as listing,
+            ):
                 return any(item.name.endswith(".json") for item in listing)
         except FileNotFoundError:
             return False
-        except OSError:
-            # The directory cannot be listed, so nothing proves its entries are gone.
-            return True
+        except OSError as error:
+            # A level that became a link is no real directory any more. Any other
+            # directory that cannot be listed proves nothing about its entries.
+            return not _is_refused_level(error)
 
     def _load(self, root: Path, task: TaskInfo, label: str) -> bytes | _Absent:
         """Return the entry's bytes from *root* without following a link below the root."""
         path = self._task_dir(root, task.id) / f"{label}.json"
         try:
-            check_real_levels(root, path)
-            return read_file_nofollow(path)
+            return read_file_below(root, path)
         except FileNotFoundError:
             return "missing"
         except OSError as error:
-            logger.warning(
-                f"Общий каталог кэша {root}: запись кэша аннотаций задачи {task.id} не читается "
-                f"({type(error).__name__}) — пропущена."
-            )
+            if is_folder_error(root, error):
+                # The folder as a whole fails (a dying disk): it is switched off, not tried again per entry.
+                self._folders.record_error(root, error, path.parent)
+            else:
+                logger.warning(
+                    f"Общий каталог кэша {root}: запись кэша аннотаций задачи {task.id} не читается "
+                    f"({type(error).__name__}) — пропущена."
+                )
             return "unreadable"
 
     def _store(self, root: Path, task_id: int, label: str, data: bytes) -> None:

@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import errno
+import functools
 import os
 import shutil
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from cveta2.adapters.files.cache_folders import SharedCacheFolders
+from cveta2.adapters.files.cache_folders import SharedCacheFolders, read_file_below
 from cveta2.adapters.s3.folder_task_cache import FolderTaskCache
 from cveta2.adapters.s3.task_cache import S3CacheBackend
 from cveta2.application.ports.cache import TaskMeta
@@ -27,6 +28,12 @@ if TYPE_CHECKING:
 PROJECT_ID = 3
 
 _SKIP_ROOT = pytest.mark.skipif(not hasattr(os, "getuid") or os.getuid() == 0, reason="root ignores permissions")
+_NEEDS_DIR_FD = pytest.mark.skipif(
+    not {os.mkdir, os.open, os.rename, os.unlink} <= os.supports_dir_fd
+    or not hasattr(os, "O_NOFOLLOW")
+    or not shutil.rmtree.avoids_symlink_attacks,
+    reason="needs directory descriptors",
+)
 _S3_PREFIX = "bucket/prefix/.cveta2_cache/task_annotations"
 
 
@@ -550,3 +557,147 @@ def test_invalidate_disables_a_folder_whose_root_is_gone(tmp_path: Path, capture
     assert a not in folders.writable()
     assert folders.writable() == (b,)
     assert [m for m in capture_logs if str(b) in m] == []
+
+
+def test_folder_level_read_error_disables_the_folder_with_one_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_logs: list[str]
+) -> None:
+    a, b = _roots(tmp_path, "a", "b")
+    tasks = [make_task(1), make_task(2)]
+    for task in tasks:
+        _seed(entry(b, task.id, f"job_{task.id}"), _entry_bytes(task, shapes=_shapes(2)))
+    folders = SharedCacheFolders([a, b])
+    cache = FolderTaskCache(folders, PROJECT_ID)
+
+    def failing_disk(root: Path, path: Path) -> bytes:
+        if root == a:
+            raise OSError(errno.EIO, "input/output error")
+        return read_file_below(root, path)
+
+    monkeypatch.setattr("cveta2.adapters.s3.folder_task_cache.read_file_below", failing_disk)
+
+    for task in tasks:
+        assert cache.get(task, _scope(task.id)) == _shapes(2)
+
+    assert folders.readable() == (b,)
+    assert folders.writable() == (b,)
+    warnings = [m for m in capture_logs if str(a) in m]
+    assert len(warnings) == 1
+    assert "OSError" in warnings[0]
+    assert output_tree(a) == {}
+
+
+def _swap_project_level_for_a_link(root: Path, outside: Path) -> Path:
+    """Move the project level of *root* aside and put a link to *outside* in its place, as another member could."""
+    project = entry(root, 1).parent.parent
+    project.rename(project.with_name("moved"))
+    project.symlink_to(outside / project.name, target_is_directory=True)
+    return project
+
+
+def _outside_entries(tmp_path: Path) -> tuple[Path, list[Path]]:
+    """Build a directory outside every folder that holds entries of task 1 under the project's name."""
+    outside = tmp_path / "outside"
+    entries = [outside / f"project_{PROJECT_ID}" / "task_1" / name for name in ("job_1.json", "job_9.json")]
+    for path in entries:
+        _seed(path, b"{}")
+    return outside, entries
+
+
+@_NEEDS_DIR_FD
+@pytest.mark.parametrize("strict", [False, True])
+@pytest.mark.parametrize("moment", ["listed", "removing"])
+def test_invalidate_never_removes_through_a_level_swapped_for_a_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, strict: bool, moment: str
+) -> None:
+    (a,) = _roots(tmp_path, "a")
+    _seed(entry(a, 1), b"{}")
+    outside, outside_entries = _outside_entries(tmp_path)
+    cache = _cache(a)
+    swapped: list[Path] = []
+    real_task_dirs = FolderTaskCache._task_dirs
+    real_rmtree = shutil.rmtree
+
+    def swap_once() -> None:
+        if not swapped:
+            swapped.append(_swap_project_level_for_a_link(a, outside))
+
+    def listed_then_swapped(self: FolderTaskCache, root: Path, task_id: int) -> list[Path]:
+        found = real_task_dirs(self, root, task_id)
+        swap_once()
+        return found
+
+    @functools.wraps(real_rmtree)
+    def swapped_then_removed(*args: Any, **kwargs: Any) -> None:
+        swap_once()
+        real_rmtree(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        if moment == "listed":
+            patch.setattr(FolderTaskCache, "_task_dirs", listed_then_swapped)
+        else:
+            patch.setattr("cveta2.adapters.s3.folder_task_cache.shutil.rmtree", swapped_then_removed)
+        cache.invalidate(1, strict=strict)
+
+    assert swapped == [entry(a, 1).parent.parent]
+    assert swapped[0].is_symlink()
+    assert [path.read_bytes() for path in outside_entries] == [b"{}", b"{}"]
+
+
+@_NEEDS_DIR_FD
+def test_keep_only_never_unlinks_through_a_level_swapped_for_a_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (a,) = _roots(tmp_path, "a")
+    task = make_task(1)
+    _seed(entry(a, task.id), _entry_bytes(task))
+    _seed(entry(a, task.id, "job_9"), b"{}")
+    outside, outside_entries = _outside_entries(tmp_path)
+    cache = _cache(a)
+    swapped: list[Path] = []
+    real_scandir = os.scandir
+
+    def swapped_then_listed(directory: Any) -> Any:
+        # The task directory was reached and is about to be listed: another
+        # group member swaps a level above it for a link at this moment.
+        if not swapped:
+            swapped.append(_swap_project_level_for_a_link(a, outside))
+        return real_scandir(directory)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "scandir", swapped_then_listed)
+        cache.keep_only(task.id, [_scope(1)])
+
+    assert swapped == [entry(a, task.id).parent.parent]
+    assert swapped[0].is_symlink()
+    assert [path.read_bytes() for path in outside_entries] == [b"{}", b"{}"]
+    moved = swapped[0].with_name("moved") / "task_1"
+    assert sorted(path.name for path in moved.iterdir()) == ["job_1.json"]
+
+
+def test_keep_only_and_invalidate_work_without_directory_descriptors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    a, b = _roots(tmp_path, "a", "b")
+    task = make_task(1)
+    for root in (a, b):
+        _seed(entry(root, task.id), _entry_bytes(task))
+        _seed(entry(root, task.id, "job_9"), b"{}")
+        _seed(entry(root, task.id, version=5), b"{}")
+    outside = tmp_path / "outside"
+    _seed(outside / "task_2" / "job_1.json", b"{}")
+    (entry(a, 2).parent.parent / "task_2").symlink_to(outside / "task_2", target_is_directory=True)
+    monkeypatch.setattr(os, "supports_dir_fd", set())
+    cache = _cache(a, b)
+
+    cache.keep_only(task.id, [_scope(1)])
+    for root in (a, b):
+        assert sorted(path.name for path in entry(root, task.id).parent.iterdir()) == ["job_1.json"]
+    assert cache.get(task, _scope(1)) == _shapes()
+
+    cache.invalidate(task.id)
+    cache.invalidate(2, strict=True)
+    for root in (a, b):
+        assert not entry(root, task.id).parent.exists()
+        assert not entry(root, task.id, version=5).parent.exists()
+    assert (outside / "task_2" / "job_1.json").exists()

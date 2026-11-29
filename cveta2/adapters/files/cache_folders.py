@@ -268,7 +268,7 @@ def _make_level(name: str, parent: int) -> bool:
     return True
 
 
-def _open_levels(root: Path, parts: Sequence[str], *, create: bool) -> tuple[int, int]:
+def _open_levels(root: Path, parts: Sequence[str], *, create: bool, listable: bool = False) -> tuple[int, int]:
     """Open the directory *parts* below *root* and return its descriptor and the root's group.
 
     Each level is opened relative to its parent's descriptor without
@@ -281,16 +281,17 @@ def _open_levels(root: Path, parts: Sequence[str], *, create: bool) -> tuple[int
     A level that was already there is opened for search only, so it needs
     no read permission. A level this call created is opened for reading:
     its group and mode are set through the descriptor, which a search-only
-    descriptor does not allow.
+    descriptor does not allow. With *listable* the last level is opened for
+    reading too, so the caller can list it.
     """
     descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
     try:
         gid = os.fstat(descriptor).st_gid
         current = root
-        for part in parts:
+        for index, part in enumerate(parts, start=1):
             current = current / part
             created = create and _make_level(part, descriptor)
-            access = os.O_RDONLY if created else _SEARCH_ONLY
+            access = os.O_RDONLY if created or (listable and index == len(parts)) else _SEARCH_ONLY
             parent = descriptor
             descriptor = os.open(part, access | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
             os.close(parent)
@@ -582,6 +583,36 @@ def read_file_below(root: Path, path: Path) -> bytes:
     finally:
         os.close(directory)
     return _read_regular(descriptor)
+
+
+@contextmanager
+def open_directory_below(root: Path, directory: Path) -> Iterator[int | None]:
+    """Yield a descriptor of the existing *directory* below *root*, opened without following a symlink below the root.
+
+    Where the platform has directory descriptors, the levels are opened one
+    by one relative to the level above, so a level that another user swaps
+    for a link at any moment raises ``OSError`` (``ENOTDIR`` or ``ELOOP``)
+    instead of handing over a directory outside the folder. The descriptor
+    is open for reading: list it with ``os.scandir`` and look at, unlink or
+    remove its entries with ``dir_fd``. It is closed on exit. A missing
+    level raises ``FileNotFoundError``; the levels above *directory* need
+    no read permission.
+
+    Elsewhere a link that is there now is refused (``check_real_levels``)
+    and ``None`` is yielded: the caller works by path, and a missing level
+    is the caller's to meet. The root itself may be a symlink. *directory*
+    must lie lexically under *root* (``ValueError``).
+    """
+    levels = _parts_below(root, directory)
+    if not _walks_by_descriptor():
+        check_real_levels(root, directory)
+        yield None
+        return
+    descriptor, _ = _open_levels(root, levels, create=False, listable=True)
+    try:
+        yield descriptor
+    finally:
+        os.close(descriptor)
 
 
 def copy_file_atomic(root: Path, source: Path, destination: Path) -> None:

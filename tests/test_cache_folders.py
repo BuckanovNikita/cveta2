@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import errno
 import os
+import shutil
 import stat
 import threading
 from pathlib import Path
@@ -18,6 +19,7 @@ from cveta2.adapters.files.cache_folders import (
     folder_state,
     is_folder_error,
     make_dirs_below,
+    open_directory_below,
     read_file_below,
     read_file_nofollow,
     write_file_atomic,
@@ -557,6 +559,163 @@ def test_read_file_below_reports_a_missing_file(tmp_path: Path) -> None:
             read_file_below(folder, path)
     assert _tree(root) == ["images"]
     assert not absent.exists()
+
+
+def _open_descriptors() -> int | None:
+    """Count the descriptors this process holds, where the platform can tell."""
+    table = Path("/proc/self/fd")
+    return len(list(table.iterdir())) if table.is_dir() else None
+
+
+def test_open_directory_below_lists_a_nested_directory(tmp_path: Path, walk: str) -> None:
+    root = tmp_path / "c"
+    directory = root / "task_annotations" / "v6"
+    (directory / "project_3").mkdir(parents=True)
+    (directory / "note.txt").write_bytes(b"x")
+    before = _open_descriptors()
+    with open_directory_below(root, directory) as descriptor:
+        assert (descriptor is None) is (walk == "paths")
+        with os.scandir(directory if descriptor is None else descriptor) as listing:
+            names = sorted(item.name for item in listing)
+    assert names == ["note.txt", "project_3"]
+    assert _open_descriptors() == before
+
+
+@_NEEDS_DIR_FD
+def test_open_directory_below_gives_a_descriptor_to_look_and_remove_through(tmp_path: Path) -> None:
+    root = tmp_path / "c"
+    directory = root / "task_annotations" / "v6"
+    (directory / "project_3" / "task_1").mkdir(parents=True)
+    (directory / "project_3" / "task_1" / "job_1.json").write_bytes(b"{}")
+    (directory / "note.txt").write_bytes(b"x")
+    with open_directory_below(root, directory) as descriptor:
+        assert descriptor is not None
+        assert stat.S_ISDIR(os.stat("project_3", dir_fd=descriptor, follow_symlinks=False).st_mode)
+        os.unlink("note.txt", dir_fd=descriptor)
+        shutil.rmtree("project_3", dir_fd=descriptor)
+    assert _tree(root) == ["task_annotations", "task_annotations/v6"]
+
+
+def test_open_directory_below_opens_the_root_itself(tmp_path: Path, walk: str) -> None:
+    root = tmp_path / "c"
+    (root / "images").mkdir(parents=True)
+    with open_directory_below(root, root) as descriptor:
+        assert (descriptor is None) is (walk == "paths")
+        with os.scandir(root if descriptor is None else descriptor) as listing:
+            assert [item.name for item in listing] == ["images"]
+
+
+@pytest.mark.usefixtures("walk")
+@pytest.mark.parametrize("level", ["task_annotations", "task_annotations/v6"])
+def test_open_directory_below_refuses_a_symlinked_level(tmp_path: Path, level: str) -> None:
+    root = tmp_path / "c"
+    root.mkdir()
+    directory = root / "task_annotations" / "v6"
+    outside = tmp_path / "outside"
+    # The directory a followed link would hand to the caller.
+    planted = outside / directory.relative_to(root / level) / "project_3"
+    planted.mkdir(parents=True)
+    link = root / level
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(outside, target_is_directory=True)
+    assert [item.name for item in directory.iterdir()] == ["project_3"]
+    before = _open_descriptors()
+    with (
+        pytest.raises(OSError) as caught,  # noqa: PT011 - the errno is asserted below
+        open_directory_below(root, directory),
+    ):
+        pytest.fail("a linked level was opened")
+    assert caught.value.errno in {errno.ENOTDIR, errno.ELOOP}
+    assert is_folder_error(root, caught.value) is False
+    assert _open_descriptors() == before
+
+
+def test_open_directory_below_through_a_symlinked_root_is_allowed(tmp_path: Path, walk: str) -> None:
+    real = tmp_path / "disk"
+    (real / "task_annotations" / "v6").mkdir(parents=True)
+    root = tmp_path / "mount"
+    root.symlink_to(real, target_is_directory=True)
+    directory = root / "task_annotations"
+    with open_directory_below(root, directory) as descriptor:
+        assert (descriptor is None) is (walk == "paths")
+        with os.scandir(directory if descriptor is None else descriptor) as listing:
+            assert [item.name for item in listing] == ["v6"]
+
+
+@_NEEDS_DIR_FD
+def test_open_directory_below_reports_a_missing_level(tmp_path: Path) -> None:
+    root = tmp_path / "c"
+    (root / "task_annotations").mkdir(parents=True)
+    absent = tmp_path / "absent"
+    before = _open_descriptors()
+    for folder, directory in (
+        (root, root / "task_annotations" / "v6"),
+        (root, root / "task_annotations" / "v6" / "project_3"),
+        (absent, absent / "task_annotations"),
+        (absent, absent),
+    ):
+        with pytest.raises(FileNotFoundError), open_directory_below(folder, directory):
+            pytest.fail("a missing level was opened")
+    assert _tree(root) == ["task_annotations"]
+    assert not absent.exists()
+    assert _open_descriptors() == before
+
+
+@_NEEDS_DIR_FD
+def test_open_directory_below_refuses_a_file_in_place_of_a_level(tmp_path: Path) -> None:
+    root = tmp_path / "c"
+    root.mkdir()
+    (root / "task_annotations").write_bytes(b"a file where a directory belongs")
+    for directory in (root / "task_annotations", root / "task_annotations" / "v6"):
+        with pytest.raises(NotADirectoryError), open_directory_below(root, directory):
+            pytest.fail("a file was opened as a directory")
+
+
+@pytest.mark.usefixtures("walk")
+def test_open_directory_below_refuses_a_directory_outside_the_root(tmp_path: Path) -> None:
+    root = tmp_path / "c"
+    (root / "images").mkdir(parents=True)
+    (tmp_path / "other").mkdir()
+    for outside in (tmp_path / "other", root / ".." / "other", root / "images" / ".."):
+        with pytest.raises(ValueError, match="shared cache folder"), open_directory_below(root, outside):
+            pytest.fail("a directory outside the root was opened")
+
+
+@_NEEDS_DIR_FD
+def test_open_directory_below_closes_its_descriptor_when_the_caller_fails(tmp_path: Path) -> None:
+    root = tmp_path / "c"
+    (root / "images").mkdir(parents=True)
+    held: list[int] = []
+
+    def fail_inside() -> None:
+        with open_directory_below(root, root / "images") as descriptor:
+            assert descriptor is not None
+            held.append(descriptor)
+            raise RuntimeError
+
+    with pytest.raises(RuntimeError):
+        fail_inside()
+    with pytest.raises(OSError) as caught:  # noqa: PT011 - the errno is asserted below
+        os.fstat(held[0])
+    assert caught.value.errno == errno.EBADF
+
+
+@_SKIP_ROOT
+@_NEEDS_DIR_FD
+def test_open_directory_below_passes_a_search_only_level(tmp_path: Path) -> None:
+    root = tmp_path / "c"
+    directory = root / "task_annotations" / "v6"
+    (directory / "project_3").mkdir(parents=True)
+    (root / "task_annotations").chmod(0o311)
+    try:
+        with open_directory_below(root, directory) as descriptor:
+            assert descriptor is not None
+            with os.scandir(descriptor) as listing:
+                assert [item.name for item in listing] == ["project_3"]
+        with pytest.raises(PermissionError), open_directory_below(root, root / "task_annotations"):
+            pytest.fail("a level that cannot be listed was opened for listing")
+    finally:
+        (root / "task_annotations").chmod(0o755)
 
 
 @pytest.mark.skipif(not hasattr(os, "O_NOFOLLOW"), reason="needs O_NOFOLLOW")
