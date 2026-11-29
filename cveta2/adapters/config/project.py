@@ -14,7 +14,7 @@ import shlex
 import stat
 import sys
 from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal, cast
@@ -852,8 +852,14 @@ def create_global_config(  # noqa: PLR0913 - the one exclusive creation takes th
 
     The file is written whole, with *projects* and *cache_folders* when given.
     The name is claimed exclusively, so an existing file is never replaced
-    (:class:`GlobalConfigExistsError`); when the attachment is refused the new
-    file is removed again. *drop_personal_address* is passed to the attachment.
+    (:class:`GlobalConfigExistsError`). *drop_personal_address* is passed to
+    the attachment.
+
+    When the attachment is refused the new file is removed again, but only
+    while the path still names the file this call created. A file another run
+    has rewritten since then, for example to add definitions, is left in
+    place. A run that attached to the new file without rewriting it keeps a
+    reference to a file that is gone; repeating that run creates it again.
     """
     require_current_layout(personal_path)
     global_path = global_path.expanduser().resolve()
@@ -870,6 +876,8 @@ def create_global_config(  # noqa: PLR0913 - the one exclusive creation takes th
     # The team file takes the umask-default mode; it holds no credentials.
     stage = _stage_bytes(global_path, content, "create", private=False)
     try:
+        # The link shares the stage's inode, so this identity is the new file's.
+        staged = stage.stat()
         os.link(stage, global_path)
     except FileExistsError as error:
         raise GlobalConfigExistsError(refusal) from error
@@ -878,7 +886,10 @@ def create_global_config(  # noqa: PLR0913 - the one exclusive creation takes th
     try:
         return attach_existing_project_config(personal_path, global_path, drop_personal_address=drop_personal_address)
     except BaseException:
-        global_path.unlink(missing_ok=True)
+        with suppress(FileNotFoundError):
+            current = global_path.stat()
+            if (current.st_dev, current.st_ino) == (staged.st_dev, staged.st_ino):
+                global_path.unlink()
         raise
 
 

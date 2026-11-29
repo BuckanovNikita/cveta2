@@ -360,6 +360,25 @@ def test_create_global_config_that_loses_the_race_raises_the_exists_error(
     assert sorted(path.name for path in tmp_path.iterdir()) == ["config.yaml", "team.yaml"]
 
 
+def test_create_global_config_keeps_a_file_another_run_extended_before_the_attach_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = personal(tmp_path / "config.yaml", None)
+    global_file = tmp_path / "team.yaml"
+    identity = CvatIdentity(host=_HOST, organization=_ORGANIZATION)
+
+    def extended_then_refused(_personal_path: Path, project_path: Path, **_options: object) -> Path:
+        listed = [ProjectInfo(id=7, name="a"), ProjectInfo(id=42, name="b")]
+        assert add_discovered_projects(project_path, listed, identity=identity).written is True
+        raise ManagedError("attach refused")
+
+    monkeypatch.setattr("cveta2.adapters.config.project.attach_existing_project_config", extended_then_refused)
+    with pytest.raises(ManagedError):
+        create_global_config(cfg, global_file, identity, projects={"a": ProjectDefinition(id=7)})
+    assert global_file.is_file()
+    assert sorted(project.id for project in read_global_file(global_file).projects.values()) == [7, 42]
+
+
 def test_read_global_file_never_reads_the_personal_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     global_file = team(tmp_path / "team.yaml")
     (tmp_path / "old").mkdir()
