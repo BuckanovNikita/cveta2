@@ -17,7 +17,8 @@ import pytest
 
 from cveta2.adapters.config.project import SharedConfigConflictError
 from cveta2.adapters.config.settings import IgnoreConfig
-from cveta2.domain.errors import InteractiveModeRequiredError, TaskNotFoundError
+from cveta2.cli import main
+from cveta2.domain.errors import TaskNotFoundError
 from cveta2.domain.managed.models import MigrationRequired
 from cveta2.interfaces.commands.ignore import run_ignore
 from tests.fixtures.fake_cvat_api import FakeCvatApi
@@ -99,6 +100,23 @@ def _run(fake: LoadedFixtures, *argv: str) -> None:
     args = parse_cli_args("ignore", "-p", fake.project.name, *argv)
     with patch_cli_client(factory=make_client, config=CFG):
         run_ignore(args)
+
+
+def _main(fake: LoadedFixtures, *argv: str) -> None:
+    """Run the public CLI with a real client backed by the recorded CVAT data."""
+    with patch_cli_client(client_with_api(FakeCvatApi(fake)), config=CFG):
+        main(["ignore", "-p", fake.project.name, *argv])
+
+
+def _replay_add(fake: LoadedFixtures, refusal: SystemExit) -> None:
+    message = str(refusal)
+    for flag in ("--add", "--description", "--silent"):
+        assert flag in message
+    assert "--task" not in message
+    task = fake.tasks[0]
+    _main(fake, "--add", str(task.id), "--description", "дубликат", "--silent")
+    (entry,) = IgnoreConfig.load().get_ignored_entries(fake.project.name)
+    assert (entry.id, entry.description, entry.silent) == (task.id, "дубликат", True)
 
 
 class TestAdd:
@@ -231,34 +249,34 @@ class TestInteractive:
         """The project is already given with -p; the hint must not ask for it."""
         monkeypatch.setenv("CVETA2_NO_INTERACTIVE", "true")
 
-        with pytest.raises(InteractiveModeRequiredError) as excinfo:
-            _run(fake)
+        with pytest.raises(SystemExit) as excinfo:
+            _main(fake)
 
         assert "--add" in str(excinfo.value)
         assert "--project / -p" not in str(excinfo.value)
+        assert "--list" in str(excinfo.value)
+        _main(fake, "--list")
 
     def test_the_task_picker_hint_names_add(self, fake: LoadedFixtures) -> None:
         with (
             patch(_ASK_SELECT, return_value="add"),
             patch(_ASK_CHECKBOX, side_effect=EOFError),
-            pytest.raises(InteractiveModeRequiredError) as excinfo,
+            pytest.raises(SystemExit) as excinfo,
         ):
-            _run(fake)
+            _main(fake)
 
-        assert "--add" in str(excinfo.value)
-        assert "--task" not in str(excinfo.value)
+        _replay_add(fake, excinfo.value)
 
     def test_the_description_prompt_hint_names_add(self, fake: LoadedFixtures) -> None:
         with (
             patch(_ASK_SELECT, return_value="add"),
             patch(_ASK_CHECKBOX, return_value=[fake.tasks[0].id]),
             patch(_ASK_TEXT, side_effect=EOFError),
-            pytest.raises(InteractiveModeRequiredError) as excinfo,
+            pytest.raises(SystemExit) as excinfo,
         ):
-            _run(fake)
+            _main(fake)
 
-        assert "--add" in str(excinfo.value)
-        assert "--task" not in str(excinfo.value)
+        _replay_add(fake, excinfo.value)
 
     def test_the_silent_prompt_hint_names_add(self, fake: LoadedFixtures) -> None:
         with (
@@ -266,12 +284,11 @@ class TestInteractive:
             patch(_ASK_CHECKBOX, return_value=[fake.tasks[0].id]),
             patch(_ASK_TEXT, return_value=""),
             patch(_ASK_CONFIRM, side_effect=EOFError),
-            pytest.raises(InteractiveModeRequiredError) as excinfo,
+            pytest.raises(SystemExit) as excinfo,
         ):
-            _run(fake)
+            _main(fake)
 
-        assert "--add" in str(excinfo.value)
-        assert "--task" not in str(excinfo.value)
+        _replay_add(fake, excinfo.value)
 
     def test_the_remove_prompt_hint_names_remove(self, fake: LoadedFixtures) -> None:
         _store(fake)
@@ -279,12 +296,14 @@ class TestInteractive:
         with (
             patch(_ASK_SELECT, return_value="remove"),
             patch(_ASK_CHECKBOX, side_effect=EOFError),
-            pytest.raises(InteractiveModeRequiredError) as excinfo,
+            pytest.raises(SystemExit) as excinfo,
         ):
-            _run(fake)
+            _main(fake)
 
         assert "--remove" in str(excinfo.value)
         assert "--task" not in str(excinfo.value)
+        _main(fake, "--remove", str(fake.tasks[0].id))
+        assert IgnoreConfig.load().get_ignored_tasks(fake.project.name) == []
 
     def test_a_saved_interactive_addition_is_reported(self, fake: LoadedFixtures, capture_info_logs: list[str]) -> None:
         """Guard: deferring the success line until after the save must not drop it."""

@@ -3,10 +3,13 @@
 import json
 import socket
 import threading
+import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import timedelta
+from email.utils import formatdate
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import override
 from unittest.mock import MagicMock
@@ -16,6 +19,7 @@ import pytest
 import urllib3.exceptions
 from cvat_sdk import Client
 from cvat_sdk.api_client.exceptions import ApiException
+from urllib3 import HTTPHeaderDict
 from urllib3.util import Retry
 
 from cveta2.adapters.config.settings import CvatConfig
@@ -30,12 +34,12 @@ from cveta2.domain.errors import CvatApiError, CvatRequestDiagnostics, Cveta2Err
 from cveta2.exceptions import CvatRequestDiagnostics as PublicDiagnostics
 from tests.helpers import make_task
 
-type Reply = tuple[int, dict[str, str], bytes]
+type Reply = tuple[int, dict[str, str] | HTTPHeaderDict, bytes]
 type Route = Callable[[str, str], Reply]
 
 
 @contextmanager
-def _server(route: Route) -> Iterator[tuple[str, list[tuple[str, str]]]]:
+def _server(route: Route, *, received_cookies: list[str] | None = None) -> Iterator[tuple[str, list[tuple[str, str]]]]:
     calls: list[tuple[str, str]] = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -50,6 +54,8 @@ def _server(route: Route) -> Iterator[tuple[str, list[tuple[str, str]]]]:
 
         def respond(self) -> None:
             calls.append((self.command, self.path))
+            if received_cookies is not None:
+                received_cookies.append(self.headers.get("Cookie", ""))
             status, headers, body = route(self.command, self.path)
             self.send_response(status)
             self.send_header("Content-Length", str(len(body)))
@@ -496,19 +502,16 @@ def test_url_userinfo_and_nonidentifier_queries_are_removed() -> None:
     )
 
 
+def _about_reply() -> Reply:
+    return _json_reply(
+        200, {"version": "2.82.0", "name": "CVAT", "description": "test", "logo_url": "", "subtitle": "test"}
+    )
+
+
 def test_bootstrap_redacts_unlabeled_echoed_request_credentials() -> None:
     def route(_method: str, path: str) -> Reply:
         if urlsplit(path).path == "/api/server/about":
-            return _json_reply(
-                200,
-                {
-                    "version": "2.82.0",
-                    "name": "CVAT",
-                    "description": "test",
-                    "logo_url": "",
-                    "subtitle": "test",
-                },
-            )
+            return _about_reply()
         return _json_reply(401, {"detail": "Refused login for alice with s3cret-value"})
 
     with _server(route) as (host, _calls):
@@ -732,6 +735,59 @@ def test_a_cookie_flag_does_not_blank_the_request_id() -> None:
         assert ("X-Request-Id", request_id) in diagnostic.request_ids
         assert "Worker 11 failed." in diagnostic.response_summary
         assert "session-private-value" not in str(caught.value)
+
+
+def test_sdk_session_cookies_preserve_request_id_and_redact_echoed_credentials() -> None:
+    request_id = "1dafa591-eed1-4fce-88e8-1ae19b1fd2a8"
+    session = "synthetic-session-value"
+    csrf = "synthetic-csrf-value"
+    cookies: list[str] = []
+
+    def route(method: str, path: str) -> Reply:
+        if (method, path) == ("GET", "/api/server/about"):
+            return _about_reply()
+        if (method, path) == ("POST", "/api/auth/login"):
+            status, headers, body = _json_reply(200, {"key": "synthetic-login-key"})
+            login_headers = HTTPHeaderDict(headers)
+            # CVAT 2.82.0 response middleware sets CSRF, freshness, then session.
+            for cookie, age, flags in (
+                (f"csrftoken={csrf}", 31449600, ""),
+                ("sessionfresh=1", 86400, " HttpOnly;"),
+                (f"sessionid={session}", 1209600, " HttpOnly;"),
+            ):
+                expires = formatdate(time.time() + age, usegmt=True)
+                login_headers.add(
+                    "Set-Cookie", f"{cookie}; expires={expires};{flags} Max-Age={age}; Path=/; SameSite=Lax"
+                )
+            return status, login_headers, body
+        return _json_reply(404, {"detail": f"Worker 11 failed. {session} {csrf}"}, request_id)
+
+    with (
+        _server(route, received_cookies=cookies) as (host, calls),
+        open_sdk_api(CvatConfig(host=host, username="offline-user", password="offline-password")) as adapter,
+        pytest.raises(CvatApiError) as caught,
+    ):
+        adapter.get_task_annotations(7)
+
+    assert calls == [("GET", "/api/server/about"), ("POST", "/api/auth/login"), ("GET", "/api/tasks/7/annotations/")]
+    about_cookie, login_cookie, task_cookie = cookies
+    assert not about_cookie
+    assert not login_cookie
+    assert {name: item.value for name, item in SimpleCookie(task_cookie).items()} == {
+        "sessionid": session,
+        "csrftoken": csrf,
+        "sessionfresh": "1",
+    }
+    diagnostic = caught.value.diagnostics
+    assert diagnostic is not None
+    assert diagnostic.request_ids == (("X-Request-Id", request_id),)
+    assert "Worker 11 failed." in diagnostic.response_summary
+    rendered = str(caught.value)
+    assert request_id in rendered
+    assert "Worker 11 failed." in rendered
+    for secret in (session, csrf):
+        assert secret not in rendered
+        assert secret not in diagnostic.response_summary
 
 
 def test_undeserializable_payload_becomes_cvat_api_error() -> None:

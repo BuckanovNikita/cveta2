@@ -1,0 +1,37 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: class-api
+spec:
+  selector: {app: class-api}
+  ports:
+    - {port: 8080, targetPort: 8080}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: class-api
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: class-api}
+  template:
+    metadata:
+      labels: {app: class-api, app.kubernetes.io/part-of: cveta2-integration}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: registry
+          image: busybox:1.36.1
+          command: [httpd, -f, -p, "8080", -h, /registry]
+          resources:
+            requests: {cpu: 10m, memory: 8Mi}
+            limits: {cpu: 100m, memory: 32Mi}
+          readinessProbe:
+            httpGet: {path: /classes.json, port: 8080}
+          volumeMounts:
+            - {name: records, mountPath: /registry, readOnly: true}
+      volumes:
+        - name: records
+          configMap: {name: seed-classes}

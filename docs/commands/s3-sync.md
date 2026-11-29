@@ -109,11 +109,17 @@ Interactive prompt required but CVETA2_NO_INTERACTIVE=true. Задайте CVAT_
 
 Добавьте `-p`.
 
-**`Ошибка: нет проектов для синхронизации — не настроены ни image_cache, ни cache.projects.`**
+```text
+Ошибка: нет проектов для синхронизации — не настроены ни image_cache, ни cache.projects.
+Добавьте секцию image_cache в конфигурацию или запустите: cveta2 setup --images-root PATH или cveta2 setup -p <проект> --images-dir PATH
+```
 
 В личной конфигурации нет проектов с кэшем изображений. Запустите команду с `-p` или настройте кэш: [setup](setup.md#мастер-личной-настройки).
 
-**`Ошибка: для проекта 'Retail shelves' не настроен путь кэширования изображений.`**
+```text
+Ошибка: для проекта 'Retail shelves' не настроен путь кэширования изображений.
+Добавьте image_cache.Retail shelves или cache.images_root в конфигурацию (cveta2 setup --images-root PATH или cveta2 setup -p <проект> --images-dir PATH).
+```
 
 Добавьте `image_cache.<проект>` или `cache.images_root` в [конфигурацию](../configuration.md), например `cveta2 setup --images-root PATH` или `cveta2 setup -p <проект> --images-dir PATH` (см. [setup](setup.md)).
 
@@ -121,7 +127,7 @@ Interactive prompt required but CVETA2_NO_INTERACTIVE=true. Задайте CVAT_
 
 У проекта в CVAT не задано облачное хранилище. Синхронизировать нечего.
 
-**`Ошибка S3 (синхронизация s3://my-bucket/images): An error occurred (NoSuchBucket) ...`**
+**S3 отклонил запрос при синхронизации.** В ответе SDK называет причину, например код `NoSuchBucket`.
 
 Бакета нет или нет доступа. Проверьте `--root`, `sync_root` проекта в общей конфигурации и доступ к S3.
 

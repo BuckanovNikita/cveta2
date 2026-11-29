@@ -103,7 +103,7 @@ id=457 shelves-batch-08 (updated 2026-11-20T11:40:02.118899+00:00)
 
 **`Interactive prompt required but standard input is not a terminal. Задайте CVAT_PASSWORD.`**
 
-Не задан логин CVAT (первое сообщение) или пароль (второе), а спросить их нельзя. Любое из двух сообщений может начинаться и с `... CVETA2_NO_INTERACTIVE=true.`, и с `... standard input is not a terminal.`. Задайте `CVAT_USERNAME` и `CVAT_PASSWORD` или сохраните логин и пароль командой [setup](setup.md).
+Не задан логин CVAT (первое сообщение) или пароль (второе), а спросить их нельзя. Сообщение указывает, отключён ли интерактивный ввод или стандартный ввод не является терминалом. Задайте `CVAT_USERNAME` и `CVAT_PASSWORD` или сохраните логин и пароль командой [setup](setup.md).
 
 **`Project not found: 'Retail shelves'`**
 

@@ -141,13 +141,13 @@ projects:
 ## Частые ошибки
 
 ```text
-Task not found: '999'. Available tasks: 'shelves-batch-07' (id=456), ...
+Task not found: '999'. Available tasks: 'shelves-batch-07' (id=456)
 ```
 
 Значение не совпало ни с ID, ни с именем задачи проекта. Ничего не изменено. Возьмите ID или имя из списка в сообщении. Если задача в списке игнорируемых и её нет в CVAT, убирайте её по числовому ID.
 
 ```text
-Имя задачи 'shelves-batch-07' неоднозначно: ... Укажите числовой ID задачи.
+Имя задачи 'shelves-batch-07' неоднозначно: 'shelves-batch-07' (id=456), 'Shelves-Batch-07' (id=457). Укажите числовой ID задачи.
 ```
 
 В проекте несколько задач с таким именем (регистр не учитывается). Укажите ID задачи.
@@ -190,7 +190,9 @@ Interactive prompt required but standard input is not a terminal. Pass --project
 Interactive prompt required but standard input is not a terminal. Pass --add or --remove with task ID(s) or name(s), or --list, to manage the ignore list non-interactively.
 ```
 
-`--project` указан, но нет ни `--add`, ни `--remove`, ни `--list`, а меню нельзя открыть без терминала. С `CVETA2_NO_INTERACTIVE=true` сообщение начинается с `Interactive prompt required but CVETA2_NO_INTERACTIVE=true.` Добавьте `--add`, `--remove` или `--list`.
+`--project` указан, но нет ни `--add`, ни `--remove`, ни `--list`, а меню нельзя открыть без терминала. С `CVETA2_NO_INTERACTIVE=true` сообщение указывает, что интерактивный ввод отключён. Добавьте `--add`, `--remove` или `--list`.
+
+Пример сообщения argparse:
 
 ```text
 cveta2 ignore: error: argument --remove: not allowed with argument --add

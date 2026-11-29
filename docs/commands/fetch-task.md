@@ -108,11 +108,11 @@ Deleted CSV saved to output/deleted.csv (0 images, 0 rows)
 
 ## Частые ошибки
 
-**`Task not found: '9999'. Available tasks: 'shelves-batch-08' (id=457), 'shelves-batch-07' (id=456), ...`**
+**`Task not found: '9999'. Available tasks: 'shelves-batch-08' (id=457), 'shelves-batch-07' (id=456)`**
 
 Задачи нет в проекте, или она в списке игнорируемых задач. Проверьте ID и `cveta2 ignore --list`.
 
-**`CVAT: операция get_task, GET <адрес>/api/tasks/9999; HTTP 404; ... detail: No Task matches the given query.`**
+**CVAT вернул HTTP 404 при чтении задачи.** Пример ответа CVAT: `No Task matches the given query.`
 
 Проект не указан в `-p`, а задачи с первым числовым ID из `-t` нет в CVAT, поэтому проект определить не удалось. Проверьте ID задачи или добавьте `-p`.
 
@@ -122,7 +122,7 @@ Deleted CSV saved to output/deleted.csv (0 images, 0 rows)
 
 **`Interactive prompt required but CVETA2_NO_INTERACTIVE=true. Pass task ID(s) or name(s) with --task / -t to specify task(s).`**
 
-В неинтерактивном режиме указан `-p`, но не указан `-t` (или `-t` указан без значений). Без терминала сообщение начинается с `Interactive prompt required but standard input is not a terminal.`, подсказка та же; это относится и к остальным сообщениям `Interactive prompt required`.
+В неинтерактивном режиме указан `-p`, но не указан `-t` (или `-t` указан без значений). Без терминала сообщение указывает причину и даёт ту же подсказку.
 
 **`Interactive prompt required but CVETA2_NO_INTERACTIVE=true. Pass --project / -p to specify the project ID or name.`**
 
@@ -132,7 +132,10 @@ Deleted CSV saved to output/deleted.csv (0 images, 0 rows)
 
 Проект определялся по задаче, но задача не входит ни в какой проект.
 
-**`Ошибка: путь кэширования изображений для проекта 'Retail shelves' не настроен.`**
+```text
+Ошибка: путь кэширования изображений для проекта 'Retail shelves' не настроен.
+Укажите --images-dir, --no-images или добавьте image_cache.Retail shelves в конфигурацию.
+```
 
 Сообщение печатается с `CVETA2_NO_INTERACTIVE=true` или без терминала. Добавьте `--images-dir` или `--no-images`, или настройте кэш: [setup](setup.md#мастер-личной-настройки).
 
