@@ -22,7 +22,7 @@ from cveta2.adapters.execution.concurrency import Workers, run_concurrent
 from cveta2.adapters.files.bundle import LocalBundleFiles
 from cveta2.adapters.files.manifests import LocalManifestStore
 from cveta2.adapters.files.task_output import LocalWorkflowFiles
-from cveta2.adapters.s3.folder_task_cache import FolderCacheFactory
+from cveta2.adapters.s3.folder_task_cache import FolderCacheFactory, FolderTaskCache
 from cveta2.adapters.s3.upload import S3UploadStorage
 from cveta2.application.client import ApplicationClient
 from cveta2.application.ports.cache import CacheInvalidator
@@ -132,13 +132,17 @@ def invalidate_local_entry(  # noqa: PLR0913 - the public call plus the command'
     is the command's folder set, and without it the folders are opened
     from that configuration here.
     It runs after a successful remote write, so expected failures warn and
-    never raise: a broken mirror still drops the local entry.
+    never raise: a broken mirror still drops the local entry, and cache
+    settings that cannot be read still clear the folders the command opened.
     """
     try:
         settings = CacheConfig.load(config_path).for_project(project_name, project_id)
         if folders is None:
             folders = open_cache_folders(config_path)
     except (Cveta2Error, OSError) as error:
+        if folders is not None:
+            # Clearing the command's folders needs no settings; only the S3 mirror does.
+            FolderTaskCache(folders, project_id).invalidate(task_id)
         logger.warning(f"Кэш задачи {task_id} не очищен: не удалось прочитать настройки кэша ({error}).")
         return
     factory = FolderCacheFactory()

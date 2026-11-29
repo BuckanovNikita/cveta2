@@ -36,6 +36,7 @@ from cveta2.application.ports.dtos import (
 from cveta2.application.use_cases.fetch import FetchOptions, FetchTarget
 from cveta2.application.use_cases.upload import UploadOptions, UploadOutcome, UploadPlan, UploadRequest
 from cveta2.composition.client import CvatClient
+from cveta2.composition.files import open_cache_folders
 from cveta2.composition.workflows import (
     fetch_project,
     fetch_selected_tasks,
@@ -1811,6 +1812,31 @@ class TestSharedCacheFolders:
 
         assert self._entries(a, fake) == []
         assert self._entries(b, fake) == []
+
+    def test_invalidate_local_entry_clears_bound_folders_when_the_cache_settings_cannot_be_read(
+        self, normal_fake: LoadedFixtures, tmp_path: Path, isolated_config_path: Path, capture_logs: list[str]
+    ) -> None:
+        fake = normal_fake
+        a, b = self._configure(fake, tmp_path, isolated_config_path)
+        _fetch_task_cached(FakeCvatApi(fake), fake, tmp_path / "out", FetchOptions())
+        assert self._entries(a, fake)
+        assert self._entries(b, fake)
+        folders = open_cache_folders()
+        assert folders is not None
+        # The personal file breaks after the command opened its folders and changed the task.
+        isolated_config_path.write_text("cache: [", encoding="utf-8")
+        fake_s3 = FakeS3Client()
+
+        with patch("cveta2.adapters.s3.task_cache.make_s3_client", return_value=fake_s3):
+            invalidate_local_entry(
+                fake.project.id, fake.tasks[0].id, fake.project.name, _PROJECT_STORAGE, folders=folders
+            )
+
+        assert self._entries(a, fake) == []
+        assert self._entries(b, fake) == []
+        assert fake_s3.delete_calls == []
+        assert fake_s3.list_requests == []
+        assert len([m for m in capture_logs if "Кэш задачи" in m]) == 1
 
     def test_public_invalidate_local_entry_warns_on_an_invalid_global_file(
         self, normal_fake: LoadedFixtures, isolated_config_path: Path, capture_logs: list[str]
