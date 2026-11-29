@@ -15,6 +15,7 @@ import stat
 import sys
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal, cast
 
@@ -29,6 +30,8 @@ from cveta2.domain.managed.models import (
     ProjectDefinition,
 )
 from cveta2.domain.managed.overrides import OVERRIDABLE_PROJECT_FIELDS, LocalOverrides, apply_local_overrides
+from cveta2.domain.managed.project_keys import assign_project_keys
+from cveta2.domain.models import ProjectInfo
 
 _PERSONAL_KEYS = {
     "schema_version",
@@ -679,6 +682,72 @@ def write_shared_project_fields(  # noqa: PLR0913 - every write to the global fi
         )
 
 
+@dataclass(frozen=True)
+class DiscoveredProjects:
+    """What adding the listed CVAT projects to one global file found and did.
+
+    *path* is the resolved global file. *added* holds the new keys in ascending
+    CVAT ID and *present* counts the distinct listed IDs that already had a
+    definition. *folders_replaced* tells that ``cache_folders`` was given and
+    differed from the file's list, so it was replaced.
+    """
+
+    path: Path
+    added: tuple[str, ...]
+    present: int
+    written: bool
+    folders_replaced: bool
+
+
+def add_discovered_projects(
+    global_path: Path,
+    discovered: Sequence[ProjectInfo],
+    *,
+    identity: CvatIdentity,
+    cache_folders: Sequence[str] | None = None,
+) -> DiscoveredProjects:
+    """Add a definition for each listed CVAT project the global file has none for.
+
+    The file is re-read under its write lock and the new keys are assigned
+    there, so they never collide with a key another writer added. Existing
+    definitions, ``local_overrides``, ``datasets`` and the address are kept;
+    ``cache_folders`` is replaced only when given and different. Nothing is
+    written when nothing changes. A file whose address is not *identity* is
+    refused with :class:`SharedConfigConflictError`. No personal file is read.
+    """
+    path = global_path.expanduser().resolve()
+    with _shared_policy_lock(path):
+        config = read_global_file(path)
+        if config.cvat != identity:
+            raise SharedConfigConflictError(
+                f"CVAT address of global configuration {path} differs from the address this command listed; "
+                "nothing was written. Repeat the command."
+            )
+        existing = {key: project.id for key, project in config.projects.items()}
+        added = assign_project_keys(discovered, existing)
+        folders = None if cache_folders is None else list(cache_folders)
+        folders_replaced = folders is not None and folders != config.cache_folders
+        result = DiscoveredProjects(
+            path=path,
+            added=tuple(added),
+            present=len({project.id for project in discovered} & set(existing.values())),
+            written=bool(added) or folders_replaced,
+            folders_replaced=folders_replaced,
+        )
+        if not result.written:
+            return result
+        document = config.model_dump(mode="json")
+        projects = cast("dict[str, object]", document["projects"])
+        for key, definition in added.items():
+            projects[key] = definition.model_dump(mode="json")
+        if folders_replaced:
+            document["cache_folders"] = folders
+        updated = _validated_change(path, document)
+        _check_writable(path)
+        _private_write(path, config_yaml_bytes(updated.model_dump()), preserve_permissions=True)
+        return result
+
+
 def _check_expected(
     path: Path,
     projects: dict[str, object],
@@ -720,6 +789,16 @@ def _validated_change(path: Path, document: dict[str, object]) -> ProjectConfig:
         raise ManagedError(_invalid_shared(prefix, error, "поля")) from error
 
 
+def _check_writable(path: Path) -> None:
+    """Refuse a global file that has no write bit.
+
+    The mode-bit check gives a useful refusal even when an elevated process could
+    replace a read-only file through its writable parent directory.
+    """
+    if path.stat().st_mode & 0o222 == 0:
+        raise ManagedError(f"Shared project configuration is read-only: {path}")
+
+
 def _write_shared_project_fields_locked(  # noqa: PLR0913 - the locked half of write_shared_project_fields
     personal_path: Path,
     path: Path,
@@ -751,10 +830,7 @@ def _write_shared_project_fields_locked(  # noqa: PLR0913 - the locked half of w
     for setting, value in settings.items():
         _set_dotted(document, _segments(setting), value)
     updated = _validated_change(path, document)
-    # Mode-bit check gives a useful refusal even when an elevated process could
-    # replace a read-only file through its writable parent directory.
-    if path.stat().st_mode & 0o222 == 0:
-        raise ManagedError(f"Shared project configuration is read-only: {path}")
+    _check_writable(path)
     if expected is not None and _read_shared_bytes(path) != original:
         raise SharedConfigConflictError(
             f"Shared configuration {path} changed during this save; reload and repeat the change"

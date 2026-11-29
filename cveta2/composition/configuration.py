@@ -17,8 +17,10 @@ from cveta2.adapters.config.migration import (
 )
 from cveta2.adapters.config.project import (
     GLOBAL_CONFIG_ENV,
+    DiscoveredProjects,
     GlobalConfigExistsError,
     SharedIdentityMismatchError,
+    add_discovered_projects,
     attach_existing_project_config,
     attach_project_config,
     create_global_config,
@@ -97,6 +99,7 @@ __all__ = [
     "CacheProjectSettings",
     "ClearMLOverride",
     "CvatConfig",
+    "DiscoveredProjects",
     "GlobalConfigExistsError",
     "IgnoreConfig",
     "IgnoredTask",
@@ -117,6 +120,7 @@ __all__ = [
     "SyncRootsConfig",
     "UploadConfig",
     "ValueOrigin",
+    "add_discovered_projects",
     "apply_local_overrides",
     "attach_existing_project_config",
     "attach_project_config",

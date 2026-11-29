@@ -7,9 +7,12 @@ import pytest
 import yaml
 
 from cveta2.adapters.config.project import (
+    DiscoveredProjects,
     GlobalConfigExistsError,
     SharedConfigConflictError,
     SharedIdentityMismatchError,
+    _shared_policy_lock,
+    add_discovered_projects,
     attach_existing_project_config,
     create_global_config,
     find_project_key,
@@ -28,6 +31,7 @@ from cveta2.domain.managed.models import (
     ProjectDefinition,
 )
 from cveta2.domain.managed.overrides import LocalOverridesDisabledError
+from cveta2.domain.models import ProjectInfo
 from tests.legacy_layouts import OLD_LAYOUTS, write_layout
 
 _HOST = "https://cvat.example.com"
@@ -371,6 +375,82 @@ def test_read_global_file_names_the_invalid_field(tmp_path: Path) -> None:
         read_global_file(global_file)
     assert str(global_file) in str(caught.value)
     assert "fields: cvat.host" in str(caught.value)
+
+
+_IDENTITY = CvatIdentity(host=_HOST, organization=_ORGANIZATION)
+
+
+def _listed(*projects: tuple[int, str]) -> list[ProjectInfo]:
+    return [ProjectInfo(id=project_id, name=name) for project_id, name in projects]
+
+
+def test_add_discovered_projects_adds_only_missing_ids(tmp_path: Path) -> None:
+    global_file = team(tmp_path / "team.yaml", local_overrides=None)
+    listed = _listed((123, "Retail shelves"), (124, "retail"), (5, "Bulk 2"))
+    result = add_discovered_projects(global_file, listed, identity=_IDENTITY)
+    assert result == DiscoveredProjects(
+        path=global_file.resolve(), added=("project-5", "project-124"), present=1, written=True, folders_replaced=False
+    )
+    written = read_config(global_file)
+    projects = read_global_file(global_file).projects
+    assert sorted(projects) == ["project-124", "project-5", "retail"]
+    assert projects["retail"].sync_root == "s3://my-bucket/images"
+    assert written["cvat"] == {"host": _HOST, "organization": _ORGANIZATION}
+    assert "local_overrides" not in written
+
+
+def test_add_discovered_projects_without_changes_does_not_write(tmp_path: Path) -> None:
+    global_file = team(tmp_path / "team.yaml")
+    before = global_file.read_bytes()
+    inode = global_file.stat().st_ino
+    result = add_discovered_projects(global_file, _listed((123, "x")), identity=_IDENTITY)
+    assert (result.added, result.present, result.written) == ((), 1, False)
+    assert global_file.read_bytes() == before
+    assert global_file.stat().st_ino == inode
+
+
+def test_add_discovered_projects_refuses_while_another_writer_holds_the_lock(tmp_path: Path) -> None:
+    global_file = team(tmp_path / "team.yaml")
+    before = global_file.read_bytes()
+    with (
+        _shared_policy_lock(global_file.resolve()),
+        pytest.raises(SharedConfigConflictError, match="another writer may be active"),
+    ):
+        add_discovered_projects(global_file, _listed((5, "new")), identity=_IDENTITY)
+    assert global_file.read_bytes() == before
+
+
+def test_add_discovered_projects_keys_an_empty_name_by_id(tmp_path: Path) -> None:
+    result = add_discovered_projects(team(tmp_path / "team.yaml"), _listed((55, "")), identity=_IDENTITY)
+    assert result.added == ("project-55",)
+
+
+def test_add_discovered_projects_replaces_cache_folders_only_when_given(tmp_path: Path) -> None:
+    global_file = team(tmp_path / "team.yaml")
+    first, second = ["/mnt/disk01/cveta2-cache"], ["/mnt/disk02/cveta2-cache"]
+    results = [
+        add_discovered_projects(global_file, [], identity=_IDENTITY, cache_folders=folders)
+        for folders in (first, None, first, second)
+    ]
+    assert [result.folders_replaced for result in results] == [True, False, False, True]
+    assert [result.written for result in results] == [True, False, False, True]
+    assert read_config(global_file)["cache_folders"] == second
+
+
+def test_add_discovered_projects_refuses_another_cvat_address(tmp_path: Path) -> None:
+    global_file = team(tmp_path / "team.yaml")
+    before = global_file.read_bytes()
+    other = CvatIdentity(host="https://other.example.com", organization=_ORGANIZATION)
+    with pytest.raises(SharedConfigConflictError, match="differs from the address this command listed"):
+        add_discovered_projects(global_file, _listed((5, "new")), identity=other)
+    assert global_file.read_bytes() == before
+
+
+def test_add_discovered_projects_never_reads_the_personal_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    global_file = team(tmp_path / "team.yaml")
+    (tmp_path / "old").mkdir()
+    monkeypatch.setenv("CVETA2_CONFIG", str(write_layout(tmp_path / "old", OLD_LAYOUTS["v0.1.0"])))
+    assert add_discovered_projects(global_file, _listed((5, "new")), identity=_IDENTITY).written is True
 
 
 def test_write_local_overrides_writes_only_the_personal_file(tmp_path: Path) -> None:
