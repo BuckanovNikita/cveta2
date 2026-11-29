@@ -127,6 +127,16 @@ _NOT_APPLIED_CACHE: Final = "не применяется: заданы общи�
 
 _CREATION_FORM = "cveta2 setup --global --global-config PATH --host URL [--organization SLUG]"
 _HIDDEN_PROMPT_HINT = "Задайте пароль через CVAT_PASSWORD или запустите cveta2 setup --password в терминале."
+# The SETUP_OPTIONS names that combine with --from-cvat.
+_FROM_CVAT_OPTIONS: Final = frozenset({"host", "organization", "cache-folder"})
+# The separate command for each other option that --from-cvat refuses.
+_SEPARATE: Final[dict[str, str]] = {
+    "--list": "cveta2 setup --list",
+    "--migrate-config": "cveta2 setup --migrate-config",
+    "--reset": "cveta2 setup --reset",
+    "--unset": "cveta2 setup --global --unset OPTION",
+    "--project": "cveta2 setup --global --project P …",
+}
 
 # A requested change: the option and its value, ``None`` for ``--unset``.
 _Change = tuple[SetupOption, object]
@@ -256,6 +266,45 @@ def _check_list_alone(args: "argparse.Namespace") -> None:
     )
     if writing is not None:
         raise Cveta2Error(f"--list только показывает настройки и не сочетается с {writing}; уберите {writing}.")
+
+
+def _separate_command(option: SetupOption) -> str:
+    """Return the command that sets *option* on its own, once the global configuration exists."""
+    if option.scope == "personal":
+        if option.name == "password":
+            return "cveta2 setup --password"
+        return f"cveta2 setup {'--project P ' if option.needs_project else ''}{option.flag} …"
+    if option.scope == "switch":
+        return f"cveta2 setup --global {option.flag} on|off"
+    return f"cveta2 setup --global --project P {option.flag} …"
+
+
+def _check_from_cvat_alone(args: "argparse.Namespace") -> None:
+    """Refuse every option that does not combine with ``--from-cvat``, naming the separate command.
+
+    Checked before the target is read and before any login. Without
+    ``--global`` nothing is checked here: ``run_from_cvat`` refuses that run.
+    """
+    if not args.global_scope:
+        return
+    for flag, given in (
+        ("--list", args.list_only),
+        ("--migrate-config", args.migrate_config),
+        ("--reset", args.reset),
+        ("--unset", bool(args.unset)),
+        ("--project", args.project is not None),
+    ):
+        if given:
+            raise Cveta2Error(
+                f"{flag} не сочетается с --from-cvat; "
+                f"выполните отдельной командой после создания общей конфигурации: {_SEPARATE[flag]}"
+            )
+    for option, _ in _given(args):
+        if option.name not in _FROM_CVAT_OPTIONS:
+            raise Cveta2Error(
+                f"{option.flag} не сочетается с --from-cvat; "
+                f"выполните отдельной командой после создания общей конфигурации: {_separate_command(option)}"
+            )
 
 
 def _first(requested: list[SetupOption], scopes: tuple[str, ...]) -> SetupOption | None:
@@ -414,6 +463,7 @@ def run_setup(args: "argparse.Namespace") -> None:  # noqa: C901 - one branch pe
     config_path = config_path_from_args(args)
     global_path = global_config_from_args(args)
     if getattr(args, "from_cvat", False):
+        _check_from_cvat_alone(args)
         run_from_cvat(args)
         return
     if args.list_only:

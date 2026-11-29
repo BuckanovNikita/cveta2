@@ -578,3 +578,59 @@ def test_from_cvat_cli_attaches_a_migrated_file_to_the_existing_target(tmp_path:
     assert project_ids(target) == {"main": 12, "new": 13}
     assert read_config(cfg)["global_config"] == str(target.resolve())
     assert not any("отличался" in message for message in capture_logs)
+
+
+@pytest.mark.parametrize(
+    ("extra", "fragments"),
+    [
+        (["--list"], ["--list", "cveta2 setup --list"]),
+        (["--migrate-config"], ["cveta2 setup --migrate-config"]),
+        (["--reset"], ["cveta2 setup --reset"]),
+        (["--unset", "sync-root"], ["--unset", "cveta2 setup --global --unset OPTION"]),
+        (["-p", "retail"], ["--project", "cveta2 setup --global --project P"]),
+        (["-p", "retail", "--images-dir", "/d"], ["--project не сочетается"]),
+        (["--username", "bob"], ["cveta2 setup --username …"]),
+        (["--password"], ["cveta2 setup --password"]),
+        (["--images-root", "/d"], ["cveta2 setup --images-root …"]),
+        (["--local-overrides", "off"], ["cveta2 setup --global --local-overrides on|off"]),
+        (["--sync-root", "s3://b/x"], ["cveta2 setup --global --project P --sync-root …"]),
+        (["--dataset-name", "x"], ["cveta2 setup --global --project P --dataset-name …"]),
+        (["--empty-class", "3"], ["--empty-class", "cveta2 setup --global --project P --empty-class …"]),
+    ],
+)
+def test_from_cvat_refuses_every_other_option(tmp_path: Path, extra: list[str], fragments: list[str]) -> None:
+    cfg = standalone(tmp_path)
+    target = tmp_path / "team.yaml"
+    message = refused(tmp_path, cfg, "--global", "--global-config", str(target), "--from-cvat", "--host", _HOST, *extra)
+    assert "не сочетается с --from-cvat" in message
+    for fragment in fragments:
+        assert fragment in message
+
+
+def test_from_cvat_refusal_comes_before_the_list_check(tmp_path: Path) -> None:
+    message = refused(
+        tmp_path,
+        standalone(tmp_path),
+        *("--list", "--global", "--global-config", str(tmp_path / "team.yaml"), "--from-cvat", "--host", _HOST),
+    )
+    assert "не сочетается с --from-cvat" in message
+    assert "только показывает" not in message
+
+
+def test_from_cvat_refusal_comes_before_reading_the_target(tmp_path: Path) -> None:
+    target = write_config_yaml(tmp_path / "team.yaml", schema_version=1, cvat={"host": "ftp://x"})  # invalid
+    message = refused(
+        tmp_path,
+        standalone(tmp_path),
+        *("--global", "--global-config", str(target), "--from-cvat", "--username", "bob"),
+    )
+    assert "не сочетается с --from-cvat" in message
+
+
+def test_from_cvat_accepts_every_allowed_flag(tmp_path: Path) -> None:
+    d1, _ = folders(tmp_path)
+    target = tmp_path / "team.yaml"
+    _, patch = connected()
+    with patch:
+        from_cvat(standalone(tmp_path), target, "--host", _HOST, "--organization", _ORG, "--cache-folder", str(d1))
+    assert read_config(target)["cache_folders"] == [str(d1)]
