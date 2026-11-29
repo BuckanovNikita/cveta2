@@ -286,10 +286,16 @@ def _separate_fixed_command(flag: str, args: "argparse.Namespace") -> str:
     With ``--global``, ``setup`` refuses a personal option. So ``--unset`` of
     personal options only is named without ``--global``, and ``--project``
     given with a personal per-project option is named by that option's own
-    command.
+    command. Without ``--project``, ``setup`` refuses a per-project option,
+    so ``--unset`` of one is named with ``--project P``.
     """
-    if flag == "--unset" and all(option.scope == "personal" for option in _unset(args)):
-        return "cveta2 setup --unset OPTION"
+    if flag == "--unset":
+        operands = _unset(args)
+        personal = all(option.scope == "personal" for option in operands)
+        if any(option.needs_project for option in operands):
+            return f"cveta2 setup {'' if personal else '--global '}--project P --unset OPTION"
+        if personal:
+            return "cveta2 setup --unset OPTION"
     if flag == "--project":
         for option, _ in _given(args):
             if option.scope == "personal" and option.needs_project:

@@ -626,8 +626,10 @@ def test_from_cvat_cli_attaches_a_migrated_file_to_the_existing_target(tmp_path:
         (["--list"], ["--list", "cveta2 setup --list"]),
         (["--migrate-config"], ["cveta2 setup --migrate-config"]),
         (["--reset"], ["cveta2 setup --reset"]),
-        (["--unset", "sync-root"], ["--unset", "cveta2 setup --global --unset OPTION"]),
-        (["--unset", "images-root", "sync-root"], ["cveta2 setup --global --unset OPTION"]),
+        (["--unset", "local-overrides"], ["--unset", "cveta2 setup --global --unset OPTION"]),
+        (["--unset", "sync-root"], ["--unset", "cveta2 setup --global --project P --unset OPTION"]),
+        (["--unset", "images-root", "sync-root"], ["cveta2 setup --global --project P --unset OPTION"]),
+        (["--unset", "images-dir"], ["cveta2 setup --project P --unset OPTION"]),
         (["-p", "retail"], ["--project", "cveta2 setup --global --project P"]),
         (["-p", "retail", "--images-dir", "/d"], ["--project не сочетается"]),
         (["--username", "bob"], ["cveta2 setup --username …"]),
@@ -663,6 +665,18 @@ def test_from_cvat_unset_refusal_names_a_command_that_setup_accepts(tmp_path: Pa
     validate_setup_request(args, attached=True)  # raises when setup refuses the command
     assert args.unset == ["images-root"]
     assert args.global_scope is False
+
+
+@pytest.mark.parametrize(("operand", "global_scope"), [("images-dir", False), ("sync-root", True)])
+def test_from_cvat_unset_refusal_names_the_project_for_a_per_project_option(
+    tmp_path: Path, *, operand: str, global_scope: bool
+) -> None:
+    message = refused(tmp_path, standalone(tmp_path), *_t(tmp_path), "--host", _HOST, "--unset", operand)
+    args = separate_command(message, {"P": "retail", "OPTION": operand})
+    validate_setup_request(args, attached=True)  # raises when setup refuses the command
+    assert args.project == "retail"
+    assert args.unset == [operand]
+    assert args.global_scope is global_scope
 
 
 def test_from_cvat_project_refusal_names_a_command_that_setup_accepts(tmp_path: Path) -> None:
