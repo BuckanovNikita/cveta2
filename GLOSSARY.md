@@ -104,7 +104,7 @@ _Avoid_: diff base, checkpoint
 ### Configuration
 
 **Personal configuration**:
-The user's own YAML file (default `~/.config/cveta2/config.yaml`, or `CVETA2_CONFIG`) holding CVAT credentials, local cache paths, network and upload settings, a reference to the global configuration and, when the team allows them, local overrides.
+The user's own YAML file (default `~/.config/cveta2/config.yaml`, or `CVETA2_CONFIG`) holding CVAT credentials, local cache paths (ignored and removed once the global configuration lists shared cache folders), network and upload settings, a reference to the global configuration and, when the team allows them, local overrides.
 _Russian_: личная конфигурация
 _Avoid_: user config, local config, settings file
 
@@ -114,7 +114,7 @@ _Russian_: локальное переопределение
 _Avoid_: personal override, shadow setting
 
 **Global configuration**:
-The single authoritative YAML file of a team's CVAT server, projects, publication settings and managed datasets, selected by `--global-config`, `CVETA2_GLOBAL_CONFIG` or `global_config`; it holds no credentials or local paths.
+The single authoritative YAML file of a team's CVAT server, projects, publication settings and managed datasets, selected by `--global-config`, `CVETA2_GLOBAL_CONFIG` or `global_config`; it holds no credentials; its only local paths are the shared cache folders.
 _Russian_: общая конфигурация
 _Avoid_: shared configuration (former name), project config (in prose), team config
 
@@ -136,14 +136,19 @@ _Avoid_: option, setting flag
 ### Images and caches
 
 **Image cache**:
-The local directory where a project's images are downloaded, set per project in the `image_cache` section or falling back to a directory named after the project under the project's `cache.projects.<name>.images_root` or else `cache.images_root` ([how it is chosen](docs/images-and-cache.md#как-выбирается-каталог-проекта)).
+The local directory where a project's images are downloaded, set per project in the `image_cache` section or falling back to a directory named after the project under the project's `cache.projects.<name>.images_root` or else `cache.images_root` ([how it is chosen](docs/images-and-cache.md#как-выбирается-каталог-проекта)). With shared cache folders, it lives in every folder (see Shared cache folder).
 _Russian_: кэш изображений
 _Avoid_: image folder, local mirror, download dir
 
 **Annotation cache**:
-Stored annotations of completed CVAT jobs, one entry per job (or one per task whose jobs cannot be separated) plus the task's frame metadata and issues, reused while the task's update time and each covered job's identity, frame range, stage, state and update time are unchanged; kept locally and, when the project has CVAT cloud storage or `task_cache_s3` names a full `s3://` location, in S3 ([where](docs/images-and-cache.md#где-хранится)).
+Stored annotations of completed CVAT jobs, one entry per job (or one per task whose jobs cannot be separated) plus the task's frame metadata and issues, reused while the task's update time and each covered job's identity, frame range, stage, state and update time are unchanged; kept locally and, when the project has CVAT cloud storage or `task_cache_s3` names a full `s3://` location, in S3 ([where](docs/images-and-cache.md#где-хранится)). With shared cache folders, it lives in every folder (see Shared cache folder).
 _Russian_: кэш аннотаций
 _Avoid_: task cache (in prose), fetch cache
+
+**Shared cache folder**:
+A team directory listed in the global configuration's `cache_folders` that holds both the image cache (`images/<organization>/<CVAT project name>.<CVAT ID>/`) and the annotation cache (`task_annotations/v<cache schema version>/project_<CVAT ID>/`); when several are listed, every command keeps all of them filled with the same files, reads the first that has a file and fills the others ([layout and rules](docs/images-and-cache.md#общие-каталоги-кэша)).
+_Russian_: общий каталог кэша
+_Avoid_: mirror, local mirror, cache mirror, shared configuration
 
 **Sync root**:
 The `s3://bucket/prefix` (or bare prefix within the project bucket) whose objects `s3-sync` copies into the image cache; when none is set, the project's cloud storage bucket and prefix are used.
