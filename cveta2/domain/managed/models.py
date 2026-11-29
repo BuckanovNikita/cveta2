@@ -16,6 +16,7 @@ from pydantic import (
     model_validator,
 )
 
+from cveta2.domain.cache_folders import validate_cache_folders
 from cveta2.domain.class_registry import ApiClass
 from cveta2.domain.errors import Cveta2Error
 from cveta2.domain.models import LabelInfo
@@ -265,8 +266,9 @@ class DatasetDefinition(StrictModel):
 
 
 class ProjectConfig(StrictModel):
-    """The global file: authoritative team policy without credentials or local paths.
+    """The global file: authoritative team policy without credentials.
 
+    Its only local paths are the shared cache folders (``cache_folders``).
     Readers see it merged with the user's local overrides of publication
     settings (see ``cveta2.domain.managed.overrides``) when ``local_overrides``
     allows them; no other personal value is ever merged into it.
@@ -275,8 +277,21 @@ class ProjectConfig(StrictModel):
     schema_version: Literal[1] = 1
     local_overrides: bool = Field(default=False, exclude_if=lambda value: not value)
     cvat: CvatIdentity
+    cache_folders: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     projects: dict[str, ProjectDefinition] = Field(default_factory=dict)
     datasets: dict[str, DatasetDefinition] = Field(default_factory=dict)
+
+    @field_validator("cache_folders", mode="before")
+    @classmethod
+    def cache_folders_or_none(cls, value: object) -> object:
+        """Read a null key as an empty list: no shared cache folder is configured."""
+        return [] if value is None else value
+
+    @field_validator("cache_folders")
+    @classmethod
+    def valid_cache_folders(cls, value: list[str]) -> list[str]:
+        """Accept absolute, distinct, non-nested folders by path arithmetic alone."""
+        return validate_cache_folders(value)
 
     def key_for_id(self, project_id: int) -> str | None:
         """Return the configuration key bound to a live CVAT identity."""

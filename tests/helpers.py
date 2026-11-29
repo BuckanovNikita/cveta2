@@ -194,12 +194,14 @@ def write_split_config_yaml(
     path: Path,
     *,
     project_ids: dict[str, int],
+    global_sections: dict[str, object] | None = None,
     **sections: Any,
 ) -> Path:
     """Build explicit shared/personal fixtures without weakening legacy loaders.
 
     Tests supply actual fake project IDs; this helper never discovers or invents
     identities. Legacy-input regression tests must continue using write_config_yaml.
+    *global_sections* are merged into the top level of the written global file.
     """
     import copy
 
@@ -224,13 +226,14 @@ def write_split_config_yaml(
             "ignore": [{"id": entry, "name": ""} if isinstance(entry, int) else entry for entry in entries],
         }
     shared_path = path.with_name(path.stem + "-projects.yaml")
-    write_config_yaml(
-        shared_path,
-        schema_version=1,
-        cvat={"host": host, "organization": organization},
-        projects=projects,
-        datasets={},
-    )
+    shared: dict[str, object] = {
+        "schema_version": 1,
+        "cvat": {"host": host, "organization": organization},
+        "projects": projects,
+        "datasets": {},
+    }
+    shared.update(global_sections or {})
+    write_config_yaml(shared_path, **shared)
     personal.update(schema_version=1, global_config=str(shared_path), cvat=cvat)
     return write_config_yaml(path, **personal)
 

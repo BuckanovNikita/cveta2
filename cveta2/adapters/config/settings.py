@@ -24,6 +24,7 @@ from cveta2.application.settings import (
     IgnoredTask,
     _none_if_falsy,
 )
+from cveta2.domain.cache_folders import encode_cache_component
 from cveta2.domain.errors import (
     Cveta2Error,
     InteractiveModeRequiredError,
@@ -670,10 +671,7 @@ class CacheConfig(SectionConfig):
 
 def cache_dir_for_project(root: Path, project_name: str) -> Path:
     """Return a contained cache component, percent-encoding unsafe characters."""
-    safe = project_name.replace("%", "%25").replace("/", "%2F").replace("\\", "%5C").replace("\x00", "%00")
-    if safe in {"", ".", ".."}:
-        safe = "%empty" if not safe else safe.replace(".", "%2E")
-    destination = root / safe
+    destination = root / encode_cache_component(project_name)
     if not destination.resolve().is_relative_to(root.resolve()):
         raise Cveta2Error(f"Путь кэша проекта {project_name!r} выходит за корень {root}")
     return destination
