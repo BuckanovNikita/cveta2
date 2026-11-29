@@ -122,6 +122,7 @@ _ORIGIN_RU = {
     "environment": "окружение",
 }
 _NOT_APPLIED = "не применяется: общая конфигурация не разрешает переопределения"
+_NOT_APPLIED_CACHE: Final = "не применяется: заданы общие каталоги кэша (cache_folders)"
 
 _CREATION_FORM = "cveta2 setup --global --global-config PATH --host URL [--organization SLUG]"
 _HIDDEN_PROMPT_HINT = "Задайте пароль через CVAT_PASSWORD или запустите cveta2 setup --password в терминале."
@@ -462,7 +463,9 @@ def _print_listing(config_path: Path, global_path: Path | None, project: str | N
     if selected is not None:
         sys.stdout.write(f"Общая конфигурация: {selected}\n")
     for v in listed:
-        origin = _ORIGIN_RU[v.origin] if v.applied else f"{_ORIGIN_RU[v.origin]}; {_NOT_APPLIED}"
+        origin = _ORIGIN_RU[v.origin]
+        if not v.applied:
+            origin = f"{origin}; {_NOT_APPLIED_CACHE if v.reason == 'cache_folders' else _NOT_APPLIED}"
         sys.stdout.write(f"{v.key} = {v.value}  ({origin})\n")
 
 

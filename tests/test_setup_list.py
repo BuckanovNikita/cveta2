@@ -11,7 +11,7 @@ from cveta2.composition.configuration import ListedValue, list_configuration
 from cveta2.domain.errors import Cveta2Error
 from cveta2.interfaces.cli import CliApp
 from cveta2.interfaces.commands.setup import run_setup
-from tests.helpers import parse_cli_args
+from tests.helpers import parse_cli_args, write_split_config_yaml
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -347,3 +347,75 @@ def test_list_shows_values_of_other_keys_with_an_at_sign_unchanged(tmp_path: Pat
     listed = list_configuration(cfg)
 
     assert ListedValue("cvat.username", "alice:dev@example.com", "personal") in listed
+
+
+def with_cache_paths(tmp_path: Path, *, cache_folders: list[str] | None) -> Path:
+    """Write a personal file with cache paths, attached to a global file that may list shared cache folders."""
+    return write_split_config_yaml(
+        tmp_path / "config.yaml",
+        project_ids={"proj": 5},
+        global_sections={"cache_folders": cache_folders} if cache_folders else None,
+        cache={"images_root": "/x", "tasks_root": "/y"},
+        image_cache={"proj": "/z"},
+    )
+
+
+def test_list_shows_cache_folders_with_global_origin(tmp_path: Path) -> None:
+    cfg = with_cache_paths(tmp_path, cache_folders=["/mnt/a", "/mnt/b"])
+    rows = {row.key: row for row in list_configuration(cfg)}
+    assert rows["cache_folders"].origin == "global"
+    assert rows["cache_folders"].value == "[/mnt/a, /mnt/b]"
+    assert rows["cache_folders"].applied is True
+    assert rows["cache_folders"].reason is None
+
+
+def test_list_marks_personal_cache_rows_not_applied_with_folders(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg = with_cache_paths(tmp_path, cache_folders=["/mnt/a", "/mnt/b"])
+    rows = {row.key: row for row in list_configuration(cfg)}
+    for key in ("cache.images_root", "cache.tasks_root", "image_cache.proj"):
+        assert rows[key].applied is False
+        assert rows[key].reason == "cache_folders"
+    assert [row.key for row in rows.values() if not row.applied] == [
+        "cache.images_root",
+        "cache.tasks_root",
+        "image_cache.proj",
+    ]
+    run_setup(parse_cli_args("setup", "--config", str(cfg), "--list"))
+    printed = [line for line in capsys.readouterr().out.splitlines() if line.startswith("cache.images_root")]
+    assert len(printed) == 1
+    assert "(cache_folders)" in printed[0]
+
+
+def test_list_with_project_marks_its_image_cache_row_not_applied(tmp_path: Path) -> None:
+    cfg = with_cache_paths(tmp_path, cache_folders=["/mnt/a", "/mnt/b"])
+    rows = {row.key: row for row in list_configuration(cfg, project="proj")}
+    assert rows["image_cache.proj"].applied is False
+    assert rows["image_cache.proj"].reason == "cache_folders"
+    assert "cache_folders" not in rows
+
+
+def test_list_without_folders_keeps_rows_applied(tmp_path: Path) -> None:
+    cfg = with_cache_paths(tmp_path, cache_folders=None)
+    rows = {row.key: row for row in list_configuration(cfg)}
+    assert "cache_folders" not in rows
+    assert rows["cache.images_root"].applied is True
+    assert rows["cache.images_root"].reason is None
+    assert rows["image_cache.proj"].applied is True
+
+
+def test_list_keeps_the_refused_override_text_beside_the_cache_folders_text(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg = personal(tmp_path, local_overrides=False)
+    global_file = tmp_path / "team" / "project-config.yaml"
+    write(global_file, {**yaml.safe_load(global_file.read_text(encoding="utf-8")), "cache_folders": ["/mnt/a"]})
+    rows = {row.key: row for row in list_configuration(cfg) if not row.applied}
+    assert rows["projects.retail.publication.clearml.dataset"].reason is None
+    assert rows["cache.images_root"].reason == "cache_folders"
+    run_setup(parse_cli_args("setup", "--config", str(cfg), "--list"))
+    printed = {line.split(" = ")[0]: line for line in capsys.readouterr().out.splitlines() if " = " in line}
+    assert "(cache_folders)" in printed["cache.images_root"]
+    assert "(cache_folders)" not in printed["projects.retail.publication.clearml.dataset"]
+    assert "не применяется" in printed["projects.retail.publication.clearml.dataset"]
