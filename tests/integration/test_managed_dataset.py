@@ -279,7 +279,9 @@ def test_live_mixed_sources_publish_exact_payload_and_reuse_completed_tasks(  # 
         assert remote.is_final()
         assert set(remote.list_files()) == {"dataset.csv", "dataset.yaml", "tasks.yaml"}
         local = Path(remote.get_local_copy(use_soft_links=False))
-        assert yaml.safe_load((local / "dataset.yaml").read_text())["managed"]["assignments"]
+        metadata = yaml.safe_load((local / "dataset.yaml").read_bytes())
+        assert metadata["schema_version"] == 1
+        assert metadata["managed"]["assignments"]
         assert (local / "tasks.yaml").read_bytes() == (sibling / "tasks.yaml").read_bytes()
         published_snapshot = LocalSourceFiles().read_snapshot(local / "tasks.yaml")
         assert published_snapshot.registry == expected_registry

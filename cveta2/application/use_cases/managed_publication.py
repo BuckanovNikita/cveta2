@@ -265,7 +265,7 @@ def _check_current(
         options=ValidationOptions(check_images=True, emit_warnings=False),
     )
     # Every split is filled, so this mode only leaves the trainability gaps to the pending lines below.
-    validation = validate_bundle(frame, metadata, inspection=inspection, allow_empty_split=True)
+    validation = validate_bundle(frame, metadata, inspection=inspection, allow_empty_split=True, for_publication=True)
     result = validation.result
     if validation.blockers or not result.is_valid or result.requires_cleanup:
         rejected, cleanup = len(result.broken_row_positions), result.requires_cleanup

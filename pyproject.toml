@@ -23,6 +23,7 @@ classifiers = [
 dependencies = [
     "boto3>=1.42.49",
     "cvat-sdk>=2.82.0",
+    "detection-dataset-contract @ git+ssh://git@github.com/BuckanovNikita/detection-dataset-contract.git@v1.0.0",
     "loguru>=0.7.3",
     "pandas>=2.2.3",
     "pandera[pandas]>=0.34.1,<0.35",
@@ -45,6 +46,9 @@ Issues = "https://github.com/BuckanovNikita/cveta2/issues"
 
 [project.scripts]
 cveta2 = "cveta2.cli:main"
+
+[tool.hatch.metadata]
+allow-direct-references = true
 
 # The version lives in the package, so neither this file nor uv.lock repeats it
 # and a release changes no dependency metadata.
@@ -177,6 +181,10 @@ warn_unused_configs = true
 # CVAT checkout in older clones - mypy, unlike ruff, ignores .gitignore.
 exclude = ["vendor/", "local/", "mutants/"]
 enable_error_code = ["explicit-override"]
+
+[[tool.mypy.overrides]]
+module = ["detection_dataset_contract"]
+follow_untyped_imports = true
 
 [[tool.mypy.overrides]]
 module = ["cvat_sdk.*"]

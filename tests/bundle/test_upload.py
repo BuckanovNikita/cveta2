@@ -82,6 +82,7 @@ def test_upload_publishes_four_files_with_output_uri_and_writes_publication_json
     expected = {name: (prepared / name).read_bytes() for name in ("dataset.csv", "dataset.yaml", "sources.tar.gz")}
     publication = upload_dataset(prepared, services)
     assert publication.dataset_id == "child"
+    assert yaml.safe_load(store.published["dataset.yaml"])["schema_version"] == 1
     assert store.files == PUBLISHED_NAMES
     assert set(store.published) == set(PUBLISHED_NAMES)
     assert {name: store.published[name] for name in expected} == expected
@@ -514,3 +515,32 @@ def test_output_bucket_must_exist_but_may_be_empty(
         with pytest.raises(UploadError, match=re.escape(refusal)):
             upload_dataset(prepared, real_storage)
         assert store.calls == 0
+
+
+def test_upload_refuses_unversioned_preparation_and_retries_with_explicit_version(
+    scenario: Scenario, tmp_path: Path
+) -> None:
+    _source, _options, services, store, _classes = scenario
+    prepared = _prepare(scenario, tmp_path)
+    _edit_metadata(prepared, lambda data: data.pop("schema_version", None))
+    with pytest.raises(UploadError, match="schema_version"):
+        upload_dataset(prepared, services)
+    assert store.calls == 0
+    _edit_metadata(prepared, lambda data: data.update(schema_version=1))
+    assert upload_dataset(prepared, services).dataset_id == "child"
+
+
+def test_upload_checks_reserved_labels_in_the_edited_csv(scenario: Scenario, tmp_path: Path) -> None:
+    _source, options, services, store, classes = scenario
+    classes.records.append(api_class(8, "background"))
+    prepared = _prepare(scenario, tmp_path, options.model_copy(update={"class_empty": {8: True}}))
+    path = prepared / "dataset.yaml"
+    metadata = yaml.safe_load(path.read_bytes())
+    metadata["classes"]["background"]["empty"] = False
+    path.write_text(yaml.safe_dump(metadata), encoding="utf-8")
+    rows = pd.read_csv(prepared / "dataset.csv", dtype=str, keep_default_na=False)
+    rows.loc[1, "instance_label"] = "background"
+    rows.to_csv(prepared / "dataset.csv", index=False)
+    with pytest.raises(UploadError, match="CSV row 3"):
+        upload_dataset(prepared, services)
+    assert store.calls == 0

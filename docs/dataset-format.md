@@ -266,7 +266,10 @@ prepared/
 
 ### dataset.yaml
 
+При публикации обе команды проверяют текущие строки по формату v1. Для фонового изображения оставьте пустыми `instance_label` и четыре координаты bbox. Имя класса `background` зарезервировано.
+
 ```yaml
+schema_version: 1
 clearml:
   project: Retail/Datasets
   dataset: retail-shelves
@@ -286,6 +289,7 @@ images:
 
 | Ключ | Значение |
 |---|---|
+| `schema_version` | Версия формата опубликованных файлов. Обе команды подготовки записывают целое число `1`. Метаданные родителя без этого поля читаются. Чтобы опубликовать старый каталог подготовки, добавьте в его `dataset.yaml` строку `schema_version: 1` или подготовьте каталог заново. |
 | `clearml.project`, `clearml.dataset` | Проект и имя датасета ClearML, куда `upload-dataset` публикует версию. Без них `upload-dataset` отказывается публиковать. |
 | `clearml.output_uri` | Необязательно. Хранилище файлов версии, например `s3://my-bucket/.clearml`; без ключа ClearML берёт хранилище по умолчанию. |
 | `api_url` | Адрес API реестра классов ([class registry](../GLOSSARY.md)). Только HTTP(S), без логина и пароля. |

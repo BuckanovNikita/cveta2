@@ -6,6 +6,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 import pandas as pd
+from detection_dataset_contract import SCHEMA_VERSION
 from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
 
 from cveta2.domain.class_registry import ApiClass as ApiClass  # noqa: PLC0414 - preserve the existing model import.
@@ -52,10 +53,20 @@ class DatasetMetadata(BaseModel):
 
     model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
     clearml: ClearMLDestination | None = Field(default=None, exclude_if=lambda value: value is None)
+    # An absent version identifies historical metadata. Writers set the current version explicitly.
+    schema_version: int | None = Field(default=None, exclude_if=lambda value: value is None)
     api_url: str
     classes: dict[str, ClassInfo]
     images: ImageRoots = Field(default_factory=ImageRoots)
     managed: ManagedMetadata | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @field_validator("schema_version")
+    @staticmethod
+    def supported_version(value: int | None) -> int:
+        """Accept only the current integer when the input supplies a version."""
+        if value != SCHEMA_VERSION:
+            raise ValueError("Unsupported dataset schema_version")
+        return value
 
     @field_serializer("clearml")
     @staticmethod
