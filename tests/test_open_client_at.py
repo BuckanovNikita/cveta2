@@ -1,6 +1,7 @@
 """Opening a CVAT client at an explicit address, before the global file exists."""
 
 from pathlib import Path
+from unittest.mock import call, patch
 
 import pytest
 
@@ -53,13 +54,38 @@ def test_open_client_at_ignores_a_selected_global_file_that_does_not_exist(
     assert not absent.exists()
 
 
-@pytest.mark.parametrize("reference", ["other.yaml", "gone.yaml"])
-def test_open_client_at_never_reads_the_attached_global_file(tmp_path: Path, reference: str) -> None:
-    other = {"host": _OTHER, "organization": "x"}
-    write_config_yaml(tmp_path / "other.yaml", schema_version=1, cvat=other, projects={})
-    cfg = _personal(tmp_path, schema_version=1, global_config=str(tmp_path / reference))
+def _attached_file(tmp_path: Path, kind: str) -> Path:
+    """Write the global file the personal file is attached to; only ``other-server`` can be read."""
+    path = tmp_path / "attached.yaml"
+    if kind == "other-server":
+        write_config_yaml(path, schema_version=1, cvat={"host": _OTHER, "organization": "x"}, projects={})
+    elif kind == "invalid-yaml":
+        path.write_text("cvat: [unclosed\n", encoding="utf-8")
+    elif kind == "directory":
+        path.mkdir()
+    return path
+
+
+@pytest.mark.parametrize("kind", ["other-server", "invalid-yaml", "directory", "absent"])
+def test_open_client_at_never_reads_the_attached_global_file(tmp_path: Path, kind: str) -> None:
+    # Any reader that follows the attachment fails on three of the four files.
+    cfg = _personal(tmp_path, schema_version=1, global_config=str(_attached_file(tmp_path, kind)))
     entered = _enter(cfg)
     assert (entered.host, entered.organization) == (_HOST, _ORG)
+
+
+def test_open_client_at_applies_the_personal_timeout_and_network_settings(tmp_path: Path) -> None:
+    cfg = _personal(tmp_path, network={"cvat_workers": 2})
+    with (
+        patch("cveta2.interfaces.commands._bootstrap.configure_data_timeout") as timeout,
+        patch("cveta2.interfaces.commands._bootstrap.configure_network") as network,
+    ):
+        _enter(cfg)
+    assert timeout.call_args_list == [call(30)]
+    [applied] = network.call_args_list
+    [settings] = applied.args
+    assert isinstance(settings, NetworkConfig)
+    assert settings.cvat_workers == 2
 
 
 def test_open_client_at_ignores_the_environment_address(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
