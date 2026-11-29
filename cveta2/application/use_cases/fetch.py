@@ -17,6 +17,7 @@ from cveta2.application.client import ApplicationClient as CvatClient
 from cveta2.application.client.job_cache import CachedAnnotations
 from cveta2.application.client.shared import FetchContext, TaskSkip
 from cveta2.application.ports.cache import CacheFactory, TaskCache
+from cveta2.application.ports.cache_folders import CacheFolders
 from cveta2.application.ports.execution import ConcurrentRunner
 from cveta2.application.ports.workflow_files import FetchFiles
 from cveta2.application.settings import CacheProjectSettings
@@ -43,6 +44,7 @@ class FetchDependencies:
     cache_settings: CacheProjectSettings
     cache_enabled: bool = True
     cvat_workers: int = 1
+    cache_folders: CacheFolders | None = None
 
 
 @dataclass(frozen=True)
@@ -121,6 +123,9 @@ def _promote_completed_annotations(
     deps: FetchDependencies,
 ) -> None:
     """Accept eligible tasks before normal fetch applies completion filtering."""
+    if deps.cache_folders is not None:
+        # No task changes while no shared cache folder can be read; this holds with the cache disabled too.
+        deps.cache_folders.require(write=False)
     try:
         tasks = client.list_project_tasks(target.project_id)
     except Cveta2Error as error:
@@ -130,7 +135,7 @@ def _promote_completed_annotations(
     cache = _build_task_cache(client, target.project_id, options, settings, deps=deps)
     if cache is None:
         # Disabled caching still leaves old local entries from earlier runs.
-        cache = deps.caches.create(target.project_id, None, settings, local_only=True)
+        cache = deps.caches.create(target.project_id, None, settings, local_only=True, folders=deps.cache_folders)
 
     def promote(task: TaskInfo) -> None:
         """Perform the declared workflow operation."""
@@ -222,6 +227,7 @@ def _fetch_core(  # noqa: PLR0913
     started = deps.clock()
     cache_settings = deps.cache_settings
     cache = _build_task_cache(client, project_id, options, cache_settings, deps=deps)
+    _require_cache_folders(deps, needed=cache is not None)
     if cache is not None:
         legacy = cache.remove_legacy_entries()
         if legacy:
@@ -282,11 +288,31 @@ def _build_task_cache(
     disables caching entirely.  The S3 backend uses the project's CVAT
     cloud storage prefix (never a sync-root override) unless the
     ``cache.projects.<name>.task_cache_s3`` setting points elsewhere, so
-    all users share one cache location.
+    all users share one cache location.  With shared cache folders the
+    entries live in every folder and not in the personal directory.
     """
     if not options.use_cache or not deps.cache_enabled:
         return None
-    return deps.caches.create(project_id, client.detect_project_cloud_storage(project_id), cache_settings)
+    return deps.caches.create(
+        project_id, client.detect_project_cloud_storage(project_id), cache_settings, folders=deps.cache_folders
+    )
+
+
+def _require_cache_folders(deps: FetchDependencies, *, needed: bool) -> None:
+    """Stop a fetch that needs its shared cache folders while none can be read.
+
+    Readable folders that cannot be written keep the fetch going: it warns
+    once that this run saves nothing new.
+    """
+    folders = deps.cache_folders
+    if not needed or folders is None:
+        return
+    folders.require(write=False)
+    if not folders.writable():
+        logger.warning(
+            "Ни один общий каталог кэша не доступен для записи: "
+            "новые изображения и записи кэша аннотаций в этом запуске не сохраняются."
+        )
 
 
 @dataclass

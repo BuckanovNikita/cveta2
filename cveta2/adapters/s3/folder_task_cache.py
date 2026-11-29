@@ -32,18 +32,21 @@ from cveta2.adapters.files.cache_folders import (
 )
 from cveta2.adapters.s3.task_cache import (
     _META,
+    AnnotationCacheFactory,
     CachedAnnotationsEntry,
     CachedTaskMetaEntry,
     S3CacheBackend,
     _cached_jobs,
     _parse_entry,
 )
-from cveta2.application.ports.cache import AnnotationScope, TaskMeta
+from cveta2.application.ports.cache import AnnotationScope, TaskCache, TaskMeta
 from cveta2.application.ports.cache_folders import CacheFolders
 from cveta2.application.ports.dtos import RawAnnotations, RawJob
+from cveta2.application.settings import CacheProjectSettings
 from cveta2.domain.cache import _SOURCE_S3, CACHE_SCHEMA_VERSION, CachedEntryHeader, CachedJob
 from cveta2.domain.cache_folders import TASKS_SUBDIR, project_tasks_relpath
 from cveta2.domain.models import TaskInfo
+from cveta2.domain.storage import CloudStorageInfo
 
 # Why a folder gave no bytes for an entry: there is no file, or it cannot be read.
 _Absent = Literal["missing", "unreadable"]
@@ -324,3 +327,30 @@ class FolderTaskCache:
                 if current in {"unreadable", data} or (isinstance(current, bytes) and valid(current, root)):
                     continue
             self._store(root, task.id, label, data)
+
+
+class FolderCacheFactory:
+    """Construct the task cache of a command: in its shared cache folders when it has them."""
+
+    def create(
+        self,
+        project_id: int,
+        cs_info: CloudStorageInfo | None,
+        settings: CacheProjectSettings,
+        *,
+        local_only: bool = False,
+        folders: CacheFolders | None = None,
+    ) -> TaskCache:
+        """Build a project cache, optionally without its S3 mirror.
+
+        With *folders* the entries live in every shared cache folder and the
+        personal ``tasks_root`` setting is ignored; without them this is the
+        personal single-directory cache.
+        """
+        if folders is None:
+            return AnnotationCacheFactory().create(project_id, cs_info, settings, local_only=local_only)
+        return FolderTaskCache(
+            folders,
+            project_id,
+            s3=None if local_only else S3CacheBackend.from_cloud_storage(cs_info, task_cache_s3=settings.task_cache_s3),
+        )

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import stat
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
@@ -15,6 +16,7 @@ import pytest
 from botocore.exceptions import ClientError, EndpointConnectionError, ProfileNotFound
 
 import cveta2
+import cveta2.task_cache
 from cveta2.adapters.execution.retry import RetryPolicy, configure_retries
 from cveta2.adapters.s3.task_cache import (
     CachedAnnotationsEntry,
@@ -29,26 +31,36 @@ from cveta2.application.ports.dtos import (
     RawFrame,
     RawIssue,
     RawJob,
+    RawShape,
 )
 from cveta2.application.use_cases.fetch import FetchOptions, FetchTarget
-from cveta2.application.use_cases.upload import UploadOutcome, UploadRequest
+from cveta2.application.use_cases.upload import UploadOptions, UploadOutcome, UploadPlan, UploadRequest
 from cveta2.composition.client import CvatClient
 from cveta2.composition.workflows import (
     fetch_project,
     fetch_selected_tasks,
     invalidate_local_entry,
     resolved_task,
+    upload_cvat_dataset,
     upload_dependencies,
 )
 from cveta2.domain.cache import CACHE_SCHEMA_VERSION, CachedJob
-from cveta2.domain.errors import CvatApiError, Cveta2Error
+from cveta2.domain.errors import CacheFoldersUnavailableError, CvatApiError, Cveta2Error
 from cveta2.domain.models import ProjectInfo, TaskInfo
 from cveta2.domain.storage import CloudStorageInfo
 from tests.api_helpers import _scoped
 from tests.fixtures.fake_cvat_api import FakeCvatApi
 from tests.fixtures.fake_cvat_project import LoadedFixtures
 from tests.fixtures.fake_s3 import FakeS3Client
-from tests.helpers import CFG, build_fake, csv_row, make_raw_shape, make_task, write_split_config_yaml
+from tests.helpers import (
+    CFG,
+    build_fake,
+    csv_row,
+    make_raw_shape,
+    make_task,
+    output_tree,
+    write_split_config_yaml,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -69,6 +81,7 @@ def _enable_task_cache(
 # ---------------------------------------------------------------------------
 
 _UPDATED = "2026-01-01T00:00:00"
+_SKIP_ROOT = pytest.mark.skipif(not hasattr(os, "getuid") or os.getuid() == 0, reason="root ignores permissions")
 _JOB_UPDATED = "2026-01-02T00:00:00"
 
 
@@ -1594,3 +1607,218 @@ class TestUnusableS3Mirror:
 
         assert not (cache_dir / "task_1").exists()
         assert capture_logs
+
+
+# ---------------------------------------------------------------------------
+# Shared cache folders (``cache_folders`` in the global configuration)
+# ---------------------------------------------------------------------------
+
+
+def _shapes_of(path: Path) -> list[RawShape]:
+    return CachedAnnotationsEntry.model_validate_json(path.read_bytes()).shapes
+
+
+class TestSharedCacheFolders:
+    """With ``cache_folders`` every command keeps the annotation entries in every folder."""
+
+    @staticmethod
+    def _configure(
+        fake: LoadedFixtures, tmp_path: Path, config_path: Path, *, create: bool = True, **personal: object
+    ) -> tuple[Path, Path]:
+        a, b = tmp_path / "a", tmp_path / "b"
+        if create:
+            a.mkdir()
+            b.mkdir()
+        write_split_config_yaml(
+            config_path,
+            project_ids={fake.project.name: fake.project.id},
+            global_sections={"cache_folders": [str(a), str(b)]},
+            **personal,
+        )
+        return a, b
+
+    @staticmethod
+    def _entries(root: Path, fake: LoadedFixtures) -> list[Path]:
+        task_dir = f"task_annotations/v{CACHE_SCHEMA_VERSION}/project_{fake.project.id}/task_{fake.tasks[0].id}"
+        return sorted(root.glob(f"{task_dir}/*.json"))
+
+    def test_fetch_reads_and_writes_entries_in_every_folder(
+        self, normal_fake: LoadedFixtures, tmp_path: Path, isolated_config_path: Path
+    ) -> None:
+        fake = normal_fake
+        a, b = self._configure(fake, tmp_path, isolated_config_path)
+        api = FakeCvatApi(fake)
+
+        _fetch_task_cached(api, fake, tmp_path / "out1", FetchOptions())
+        calls = (len(api.annotation_calls), len(api.job_annotation_calls))
+        _fetch_task_cached(api, fake, tmp_path / "out2", FetchOptions())
+
+        assert (len(api.annotation_calls), len(api.job_annotation_calls)) == calls
+        assert self._entries(a, fake)
+        assert self._entries(b, fake)
+        assert not get_task_cache_dir(fake.project.id).exists()
+
+    def test_fetch_ignores_personal_tasks_root_with_folders(
+        self, normal_fake: LoadedFixtures, tmp_path: Path, isolated_config_path: Path
+    ) -> None:
+        fake = normal_fake
+        a, b = self._configure(fake, tmp_path, isolated_config_path, cache={"tasks_root": str(tmp_path / "personal")})
+
+        _fetch_task_cached(FakeCvatApi(fake), fake, tmp_path / "out", FetchOptions())
+
+        assert not (tmp_path / "personal").exists()
+        assert self._entries(a, fake)
+        assert self._entries(b, fake)
+
+    def test_no_cache_writes_no_entry_in_any_folder(
+        self, normal_fake: LoadedFixtures, tmp_path: Path, isolated_config_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        fake = normal_fake
+        a, b = self._configure(fake, tmp_path, isolated_config_path)
+        monkeypatch.setenv("CVETA2_DISABLE_CACHE", "true")
+
+        _fetch_task_cached(FakeCvatApi(fake), fake, tmp_path / "out", FetchOptions())
+
+        assert self._entries(a, fake) == []
+        assert self._entries(b, fake) == []
+
+    def test_fetch_stops_when_no_folder_is_readable(
+        self, normal_fake: LoadedFixtures, tmp_path: Path, isolated_config_path: Path
+    ) -> None:
+        fake = normal_fake
+        self._configure(fake, tmp_path, isolated_config_path, create=False)
+        api = FakeCvatApi(fake)
+
+        with pytest.raises(CacheFoldersUnavailableError, match="cache_folders"):
+            _fetch_task_cached(api, fake, tmp_path / "out", FetchOptions())
+
+        assert api.job_annotation_calls == []
+        assert api.annotation_calls == []
+
+    @_SKIP_ROOT
+    def test_fetch_with_read_only_folders_warns_once_and_saves_nothing(
+        self, normal_fake: LoadedFixtures, tmp_path: Path, isolated_config_path: Path, capture_logs: list[str]
+    ) -> None:
+        fake = normal_fake
+        a, b = self._configure(fake, tmp_path, isolated_config_path)
+        a.chmod(0o555)
+        b.chmod(0o555)
+
+        _fetch_task_cached(FakeCvatApi(fake), fake, tmp_path / "out", FetchOptions())
+
+        assert len([m for m in capture_logs if "Ни один общий каталог кэша не доступен для записи" in m]) == 1
+        assert output_tree(a) == {}
+        assert output_tree(b) == {}
+
+    def test_task_operation_warns_stale_and_continues_with_one_folder_unavailable(
+        self, normal_fake: LoadedFixtures, tmp_path: Path, isolated_config_path: Path, capture_logs: list[str]
+    ) -> None:
+        fake = normal_fake
+        a, b = self._configure(fake, tmp_path, isolated_config_path)
+        api = FakeCvatApi(fake)
+        task = fake.tasks[0]
+        _fetch_task_cached(api, fake, tmp_path / "out", FetchOptions())
+        assert self._entries(a, fake)
+        shutil.rmtree(b)
+
+        with resolved_task(CvatClient(CFG, api=api), fake.project.id, fake.project.name, task.id):
+            pass
+
+        assert len([m for m in capture_logs if str(b) in m and "fetch --force" in m]) == 1
+        assert self._entries(a, fake) == []
+
+    def test_task_operation_stops_before_cvat_write_when_no_folder_is_readable(
+        self, normal_fake: LoadedFixtures, tmp_path: Path, isolated_config_path: Path
+    ) -> None:
+        fake = normal_fake
+        self._configure(fake, tmp_path, isolated_config_path, create=False)
+        api = FakeCvatApi(fake)
+
+        with pytest.raises(CacheFoldersUnavailableError):
+            resolved_task(CvatClient(CFG, api=api), fake.project.id, fake.project.name, fake.tasks[0].id)
+
+        assert api.call_counts["get_project_tasks"] == 0
+
+    def test_upload_stops_before_cvat_write_when_no_folder_is_readable(
+        self, normal_fake: LoadedFixtures, tmp_path: Path, isolated_config_path: Path
+    ) -> None:
+        fake = normal_fake
+        self._configure(fake, tmp_path, isolated_config_path, create=False)
+        api = FakeCvatApi(fake)
+        request = UploadRequest(
+            project_id=fake.project.id,
+            project_name=fake.project.name,
+            task_name="t",
+            plan=UploadPlan(annotations=pd.DataFrame(), image_names=["a.jpg"], deleted_names=[]),
+            options=UploadOptions(search_dirs=[]),
+            dataset_path="dataset.csv",
+            labels=(),
+        )
+
+        with pytest.raises(CacheFoldersUnavailableError):
+            upload_cvat_dataset(CvatClient(CFG, api=api), request)
+
+        assert sum(api.call_counts.values()) == 0
+
+    def test_upload_invalidates_every_available_folder(
+        self, normal_fake: LoadedFixtures, tmp_path: Path, isolated_config_path: Path
+    ) -> None:
+        fake = normal_fake
+        a, b = self._configure(fake, tmp_path, isolated_config_path)
+        _fetch_task_cached(FakeCvatApi(fake), fake, tmp_path / "out", FetchOptions())
+        assert self._entries(a, fake)
+        assert self._entries(b, fake)
+
+        upload_dependencies().invalidate(fake.project.id, fake.tasks[0].id, fake.project.name)
+
+        assert self._entries(a, fake) == []
+        assert self._entries(b, fake) == []
+
+    def test_force_rewrites_entries_in_every_available_folder(
+        self, normal_fake: LoadedFixtures, tmp_path: Path, isolated_config_path: Path
+    ) -> None:
+        fake = normal_fake
+        a, b = self._configure(fake, tmp_path, isolated_config_path)
+        api = FakeCvatApi(fake)
+        task = fake.tasks[0]
+        job = api.get_task_jobs(task.id)[0]
+        live_shapes = api.get_task_annotations(task.id).shapes
+        project_dir = f"task_annotations/v{CACHE_SCHEMA_VERSION}/project_{fake.project.id}"
+        entry_name = f"{project_dir}/task_{task.id}/job_{job.id}.json"
+        for root in (a, b):
+            (root / entry_name).parent.mkdir(parents=True)
+            (root / entry_name).write_bytes(_entry_bytes(task, AnnotationScope(jobs=(job,)), _shapes(4242)))
+
+        _fetch_task_cached(api, fake, tmp_path / "out", FetchOptions(force=True))
+
+        assert _shapes_of(a / entry_name) == live_shapes
+        assert _shapes_of(b / entry_name) == live_shapes
+        assert [path.name for path in self._entries(a, fake)] == [f"job_{job.id}.json", "meta.json"]
+
+    def test_public_invalidate_local_entry_clears_every_folder_without_folders_argument(
+        self, normal_fake: LoadedFixtures, tmp_path: Path, isolated_config_path: Path
+    ) -> None:
+        fake = normal_fake
+        a, b = self._configure(fake, tmp_path, isolated_config_path)
+        _fetch_task_cached(FakeCvatApi(fake), fake, tmp_path / "out", FetchOptions())
+        assert self._entries(a, fake)
+        assert self._entries(b, fake)
+
+        cveta2.task_cache.invalidate_local_entry(fake.project.id, fake.tasks[0].id, fake.project.name)
+
+        assert self._entries(a, fake) == []
+        assert self._entries(b, fake) == []
+
+    def test_public_invalidate_local_entry_warns_on_an_invalid_global_file(
+        self, normal_fake: LoadedFixtures, isolated_config_path: Path, capture_logs: list[str]
+    ) -> None:
+        fake = normal_fake
+        write_split_config_yaml(
+            isolated_config_path,
+            project_ids={fake.project.name: fake.project.id},
+            global_sections={"cache_folders": ["relative"]},
+        )
+
+        cveta2.task_cache.invalidate_local_entry(fake.project.id, fake.tasks[0].id, fake.project.name)
+
+        assert len([m for m in capture_logs if "Кэш задачи" in m]) == 1

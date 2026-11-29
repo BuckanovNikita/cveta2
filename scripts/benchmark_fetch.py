@@ -30,6 +30,7 @@ from cveta2.adapters.files.task_output import LocalWorkflowFiles
 from cveta2.adapters.s3.images import S3ImageReader
 from cveta2.adapters.s3.task_cache import TaskAnnotationCache
 from cveta2.application.client import ApplicationClient
+from cveta2.application.ports.cache_folders import CacheFolders
 from cveta2.application.ports.client import ClientSettings
 from cveta2.application.ports.dtos import (
     RawAnnotations,
@@ -145,8 +146,9 @@ class _LocalCacheFactory:
         settings: CacheProjectSettings,
         *,
         local_only: bool = False,
+        folders: CacheFolders | None = None,
     ) -> TaskAnnotationCache:
-        del project_id, cs_info, settings, local_only
+        del project_id, cs_info, settings, local_only, folders
         return self._cache
 
 
