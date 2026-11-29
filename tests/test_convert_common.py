@@ -8,6 +8,7 @@ share.
 from __future__ import annotations
 
 import errno
+import os
 import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -520,6 +521,28 @@ class TestSharedCacheFolderSearch:
         make_image(a / "images" / "o" / "p.1" / "img1.jpg")
         convert_from_yolo(tmp_path / "preds", tmp_path / "rows.csv", names_file=tmp_path / "names.yaml")
         assert len(pd.read_csv(tmp_path / "rows.csv")) == 2
+
+    @pytest.mark.skipif(not hasattr(os, "getuid") or os.getuid() == 0, reason="root ignores permissions")
+    def test_convert_from_yolo_warns_about_an_unreadable_organization_directory(
+        self, tmp_path: Path, isolated_config_path: Path, capture_logs: list[str]
+    ) -> None:
+        a, b = _two_folders(tmp_path, isolated_config_path)
+        b.mkdir()
+        (tmp_path / "preds").mkdir()
+        (tmp_path / "preds" / "img1.txt").write_text("0 0.5 0.5 0.3 0.4 0.95\n")
+        (tmp_path / "names.yaml").write_text(yaml.dump({"names": {0: "cat"}}), encoding="utf-8")
+        make_image(a / "images" / "o" / "p.1" / "img1.jpg")
+        closed = a / "images" / "closed"
+        (closed / "q.2").mkdir(parents=True)
+        closed.chmod(0o000)
+        try:
+            convert_from_yolo(tmp_path / "preds", tmp_path / "rows.csv", names_file=tmp_path / "names.yaml")
+        finally:
+            closed.chmod(0o755)
+        warnings = [message for message in capture_logs if "общего каталога кэша не читается" in message]
+        assert len(warnings) == 1
+        assert f"{closed} " in warnings[0]
+        assert len(pd.read_csv(tmp_path / "rows.csv")) == 1
 
     def test_personal_image_cache_is_not_searched_with_folders(
         self, tmp_path: Path, isolated_config_path: Path

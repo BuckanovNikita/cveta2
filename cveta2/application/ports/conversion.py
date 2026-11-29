@@ -23,7 +23,8 @@ class ConversionFiles(DatasetFiles, Protocol):
         """Find images in the ``images/`` subtrees of the shared cache folders, never under *exclude*.
 
         Returns the found paths, the sorted missing names and how many of
-        them were found in more than one project directory.
+        them were found in more than one project. Directories of one project
+        that a rename left behind count as one project.
         """
         ...
 
