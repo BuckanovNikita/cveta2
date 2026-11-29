@@ -81,8 +81,9 @@ def _warn_leftover_cache_paths(personal: "Path", selected_global: "Path | None")
     """
     try:
         paths = leftover_personal_cache_paths(personal, selected_global)
-    except (Cveta2Error, OSError, ValueError, RecursionError):
+    except (Cveta2Error, OSError, ValueError, RecursionError, RuntimeError):
         # ValueError and RecursionError: a personal file YAML cannot load is left to the command.
+        # RuntimeError: a symlink loop that Path.resolve meets in a reference on Python 3.12.
         return
     warn_ignored_personal_paths(paths)
 

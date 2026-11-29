@@ -237,6 +237,19 @@ def test_a_reference_with_an_embedded_nul_leaves_merge_running(isolated_config_p
     assert list(tmp_path.glob("config.yaml.pre-migration*.bak")) == []
 
 
+def test_a_reference_that_is_a_symlink_loop_leaves_merge_running(isolated_config_path: Path, tmp_path: Path) -> None:
+    loop = tmp_path / "loop.yaml"
+    loop.symlink_to(loop)
+    content = f"schema_version: 1\nglobal_config: {loop}\ncvat: {{username: a}}\ncache: {{images_root: /x}}\n".encode()
+    isolated_config_path.write_bytes(content)
+    old = write_dataset_csv(tmp_path / "old.csv", [csv_row("a.jpg")])
+    new = write_dataset_csv(tmp_path / "new.csv", [csv_row("b.jpg")])
+    CliApp().run(["merge", "--old", str(old), "--new", str(new), "-o", str(tmp_path / "merged.csv")])
+    assert (tmp_path / "merged.csv").exists()
+    assert isolated_config_path.read_bytes() == content
+    assert list(tmp_path.glob("config.yaml.pre-migration*.bak")) == []
+
+
 def _m3_files(directory: Path) -> Path:
     """Write an attached current personal file with a cache path, whose own global file lists a folder."""
     path = write_layout(directory, CURRENT_LAYOUTS["v0.17-attached"])
