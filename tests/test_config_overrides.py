@@ -159,9 +159,9 @@ def test_override_of_a_team_only_field_is_rejected_by_shape(tmp_path: Path, fiel
     base: dict[str, object] = {"schema_version": 1, "global_config": str(tmp_path / "team.yaml")}
 
     with pytest.raises(ManagedError, match="overrides"):
-        validate_personal({**base, "overrides": {"projects": {"retail": fields}}}, attached=True)
+        validate_personal({**base, "overrides": {"projects": {"retail": fields}}})
     with pytest.raises(ManagedError, match="overrides"):
-        validate_personal({**base, "overrides": {"cvat": {"host": "https://x.example"}}}, attached=True)
+        validate_personal({**base, "overrides": {"cvat": {"host": "https://x.example"}}})
 
 
 @pytest.mark.parametrize(
@@ -206,7 +206,9 @@ def test_override_that_collides_with_another_destination_is_rejected(tmp_path: P
 
     message = str(caught.value)
     assert "Локальные переопределения" in message
-    assert "Retail/Datasets/retail-shelves-alice" in message
+    # The rule is named; the ClearML names are input values and are not printed (ADR 0004).
+    assert "ClearML destination pairs must be unique" in message
+    assert "retail-shelves-alice" not in message
     assert "поля" not in message
 
 

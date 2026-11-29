@@ -267,7 +267,9 @@ def test_missing_parent_local_root_is_dropped(scenario: Scenario, tmp_path: Path
     assert _report(prepared)["dropped_local_roots"] == ["/nonexistent/root"]
 
 
-def test_missing_draft_local_root_is_an_error(scenario: Scenario, tmp_path: Path) -> None:
+def test_missing_draft_local_root_without_rows_is_skipped(
+    scenario: Scenario, tmp_path: Path, capture_logs: list[str]
+) -> None:
     source, options, services, _store, _classes = scenario
     write_draft(
         source,
@@ -277,9 +279,13 @@ def test_missing_draft_local_root_is_an_error(scenario: Scenario, tmp_path: Path
             "images": {"local_root": ["/nonexistent/root"]},
         },
     )
-    with pytest.raises(UploadError, match="/nonexistent/root"):
-        prepare_dataset(source, tmp_path / "prepared", options, services)
-    assert not (tmp_path / "prepared").exists()
+    prepared = tmp_path / "prepared"
+    result = prepare_dataset(source, prepared, options, services)
+    assert result.ready
+    assert "/nonexistent/root" not in result.metadata.images.local_root
+    assert "/nonexistent/root" not in yaml.safe_load((prepared / "dataset.yaml").read_text())["images"]["local_root"]
+    assert result.dropped_local_roots == ()
+    assert len([m for m in capture_logs if "/nonexistent/root" in m]) == 1
 
 
 def test_managed_parent_is_refused_at_preparation(scenario: Scenario, tmp_path: Path) -> None:

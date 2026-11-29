@@ -7,11 +7,17 @@ if TYPE_CHECKING:
 
 
 class Transfer(NamedTuple):
-    """One S3 transfer: display *name*, object *key*, local *path*."""
+    """One S3 transfer: display *name*, object *key*, local *path*.
+
+    A transfer into the shared cache folders also carries *local_name*, the
+    path of the file below the project's directory in every folder; *path*
+    then only names the file in messages.
+    """
 
     name: "str"
     key: "str"
     path: "Path"
+    local_name: "str" = ""
 
 
 class S3Client(Protocol):

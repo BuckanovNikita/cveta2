@@ -22,7 +22,6 @@ from cveta2.adapters.config.settings import (
 from cveta2.adapters.cvat.managed_feedback import CvatFeedback
 from cveta2.adapters.cvat.managed_sources import CvatSources
 from cveta2.adapters.files.bundle import LocalBundleFiles
-from cveta2.adapters.files.bundle_paths import LocalRoots
 from cveta2.adapters.files.managed_feedback import LocalFeedbackLedger, shared_ledger_path
 from cveta2.adapters.files.managed_preparation import LocalManagedPreparationFiles
 from cveta2.adapters.files.managed_sources import LocalSourceFiles
@@ -50,6 +49,7 @@ from cveta2.domain.bundle.models import (
     UploadError,
 )
 from cveta2.domain.bundle.validation import excluded_class_rows, missing_active_classes
+from cveta2.domain.cache_folders import IMAGES_SUBDIR
 from cveta2.domain.errors import Cveta2Error
 from cveta2.domain.managed.models import DatasetDefinition, ManagedError, ProjectConfig, dataset_definition
 from cveta2.domain.managed.policies import compare_frames
@@ -129,6 +129,13 @@ def _image_roots(
     definition: DatasetDefinition,
     project_config: Path | None = None,
 ) -> ImageRoots:
+    if config.cache_folders:
+        # The shared cache folders replace every personal image root, so no personal
+        # section is read and no CVAT lookup is needed.
+        return ImageRoots(
+            local_root=[str(Path(folder) / IMAGES_SUBDIR) for folder in config.cache_folders],
+            s3_root=definition.s3_roots,
+        )
     roots = []
     images = ImageCacheConfig.load(path, project_path=project_config)
     cache = CacheConfig.load(path, project_path=project_config)
@@ -391,7 +398,6 @@ def _prepared_effects(
                 registry=HttpClassApi(),
                 cvat=CvatSources(client.api, task_to_records),
                 s3=S3CsvSources(),
-                roots=LocalRoots(),
                 s3_roots=S3Roots(),
                 feedback=CvatFeedback(client.api),
                 ledger=LocalFeedbackLedger(

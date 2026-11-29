@@ -20,6 +20,7 @@ from cveta2.composition.configuration import UploadConfig
 from cveta2.composition.files import read_dataset_csv
 from cveta2.composition.workflows import (
     build_search_dirs,
+    check_cache_folders_before_task_write,
     read_exclude_names,
     upload_cvat_dataset,
 )
@@ -221,6 +222,8 @@ def run_upload(args: "argparse.Namespace") -> None:
 
     with open_client() as client:
         project_id, project_name = resolve_project(client, args.project)
+        # One folder set per command: checked here, before any CVAT write, then searched and invalidated.
+        folders = check_cache_folders_before_task_write()
         task_name = _resolve_task_name(args.name)
         selected = _resolve_labels(args.labels, df_normal, has_deleted=bool(deleted_names))
         echo_if_prompted(
@@ -247,12 +250,17 @@ def run_upload(args: "argparse.Namespace") -> None:
         )
         options = UploadOptions(
             search_dirs=build_search_dirs(
-                [args.image_dir] if args.image_dir else None, project_name, project_id=project_id
+                [args.image_dir] if args.image_dir else None,
+                project_name,
+                project_id=project_id,
+                organization=client.organization or "",
+                folders=folders,
             ),
             segment_size=upload_cfg.images_per_job,
             image_quality=upload_cfg.image_quality,
             mark_all_deleted=args.mark_all_deleted,
             complete=args.complete,
+            folder_roots=folders.roots if folders is not None else (),
         )
         request = UploadRequest(
             project_id=project_id,
@@ -264,4 +272,4 @@ def run_upload(args: "argparse.Namespace") -> None:
             labels=tuple(selected),
             resume=args.resume,
         )
-        upload_cvat_dataset(client, request)
+        upload_cvat_dataset(client, request, folders=folders)

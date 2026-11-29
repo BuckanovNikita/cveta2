@@ -572,7 +572,6 @@ def _assess(config: ProjectConfig, snapshot: ManagedSnapshot, reader: _Cvat | Cv
         registry=Mock(),
         cvat=reader,
         s3=s3,
-        roots=Mock(),
         s3_roots=Mock(),
         feedback=Mock(),
         ledger=Mock(),

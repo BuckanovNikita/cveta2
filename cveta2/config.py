@@ -19,6 +19,7 @@ from cveta2.adapters.config.settings import (
     is_interactive_disabled,
     require_interactive,
     resolve_images_cache_dir,
+    resolve_images_cache_dirs,
     should_raise_on_fetch_failure,
 )
 from cveta2.application.settings import (
@@ -47,5 +48,6 @@ __all__ = [
     "is_interactive_disabled",
     "require_interactive",
     "resolve_images_cache_dir",
+    "resolve_images_cache_dirs",
     "should_raise_on_fetch_failure",
 ]

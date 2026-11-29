@@ -1,29 +1,26 @@
-"""Authoritative shared project configuration and reviewed legacy migration.
+"""Authoritative global configuration: selection, strict reading, attachment and locked writes.
 
 Personal credentials and local paths are never merged into project policy; the
-only personal values layered over the shared file are local overrides of
-publication settings, and only when the shared file allows them. The
-migration journal records only paths and hashes; secret-bearing stages/backups
-are private files, and the shared target is always claimed exclusively.
+only personal values layered over the global file are local overrides of
+publication settings, and only when the global file allows them. Older
+personal layouts are detected here and migrated by
+``cveta2.adapters.config.migration``.
 """
 
 import copy
-import hashlib
-import json
 import os
-import re
 import secrets
 import shlex
 import stat
 import sys
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
+from typing import Final, Literal, cast
 
 import yaml
-from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
+from pydantic import ValidationError
 
 from cveta2.domain.managed.models import (
     CvatIdentity,
@@ -33,6 +30,8 @@ from cveta2.domain.managed.models import (
     ProjectDefinition,
 )
 from cveta2.domain.managed.overrides import OVERRIDABLE_PROJECT_FIELDS, LocalOverrides, apply_local_overrides
+from cveta2.domain.managed.project_keys import assign_project_keys
+from cveta2.domain.models import ProjectInfo
 
 _PERSONAL_KEYS = {
     "schema_version",
@@ -47,6 +46,20 @@ _PERSONAL_KEYS = {
 _SHARED_KEYS = {"projects", "datasets", "sync_roots", "ignore", "clearml"}
 _POLICY_KEYS = {"ignored_prefix", "task_cache_s3"}
 
+LegacyLayout = Literal["mixed", "project_config"]
+LEGACY_LAYOUT_MESSAGE: Final = "Personal configuration has an older layout; migrate it: cveta2 setup --migrate-config"
+# What only a personal file holds; a file with a project section and none of these is a global configuration.
+_PERSONAL_ONLY_KEYS: Final = frozenset(
+    {"cache", "image_cache", "network", "upload", "sync_roots", "ignore", "clearml", "global_config", "project_config"}
+)
+_PERSONAL_ONLY_CVAT_KEYS: Final = frozenset({"username", "password"})
+# What `yaml.safe_load` raises for bytes it cannot turn into a document (`ValueError` for a date such as 2024-13-45).
+_UNPARSABLE: Final = (yaml.YAMLError, UnicodeError, ValueError, RecursionError)
+
+
+class GlobalConfigAsPersonalError(ManagedError):
+    """A global configuration was given where the personal configuration belongs."""
+
 
 class SharedIdentityMismatchError(ManagedError):
     """The personal CVAT host/organization differ from an existing shared file."""
@@ -54,6 +67,10 @@ class SharedIdentityMismatchError(ManagedError):
 
 class SharedConfigConflictError(ManagedError):
     """Another writer changed the shared policy this save would overwrite."""
+
+
+class GlobalConfigExistsError(ManagedError):
+    """The new global file's path is taken; it was not replaced."""
 
 
 def _yaml_location(mark: yaml.Mark | None) -> str:
@@ -67,27 +84,38 @@ def _yaml_error_location(error: yaml.YAMLError) -> str:
     return ""
 
 
-def _check_nodes(node: yaml.Node, active: set[int], path: Path) -> None:
-    """Reject duplicate/non-string mapping keys and recursive aliases.
+def _node_problems(node: yaml.Node, active: set[int]) -> Iterator[tuple[Literal["recursive", "keys"], yaml.Mark]]:
+    """Yield each recursive alias and each bad mapping key (duplicate or not a string) with its position.
 
-    Diagnostics name the file and position, never the offending key or value.
+    A recursive node is not entered again, so the walk always ends.
     """
     if id(node) in active:
-        raise ManagedError(f"Recursive YAML configuration is unsupported: {path}{_yaml_location(node.start_mark)}")
+        yield "recursive", node.start_mark
+        return
     active.add(id(node))
     if isinstance(node, yaml.MappingNode):
         keys: set[str] = set()
         for key, value in node.value:
             if not isinstance(key, yaml.ScalarNode) or key.tag != "tag:yaml.org,2002:str" or key.value in keys:
-                raise ManagedError(
-                    f"Configuration mapping keys must be unique strings: {path}{_yaml_location(key.start_mark)}"
-                )
+                yield "keys", key.start_mark
+                continue
             keys.add(key.value)
-            _check_nodes(value, active, path)
+            yield from _node_problems(value, active)
     elif isinstance(node, yaml.SequenceNode):
         for item in node.value:
-            _check_nodes(item, active, path)
+            yield from _node_problems(item, active)
     active.remove(id(node))
+
+
+def _check_nodes(node: yaml.Node, active: set[int], path: Path) -> None:
+    """Reject duplicate/non-string mapping keys and recursive aliases.
+
+    Diagnostics name the file and position, never the offending key or value.
+    """
+    for problem, mark in _node_problems(node, active):
+        if problem == "recursive":
+            raise ManagedError(f"Recursive YAML configuration is unsupported: {path}{_yaml_location(mark)}")
+        raise ManagedError(f"Configuration mapping keys must be unique strings: {path}{_yaml_location(mark)}")
 
 
 def personal_config_path(path: Path | None = None) -> Path:
@@ -135,6 +163,75 @@ def _mixed_policy(raw: dict[str, object]) -> bool:
     )
 
 
+def _global_shaped(raw: dict[str, object]) -> bool:
+    """Tell whether *raw* has a project section and nothing that only a personal file holds."""
+    if not (raw.get("projects") or raw.get("datasets")):
+        return False
+    return not (set(raw) & _PERSONAL_ONLY_KEYS or set(_dict(raw.get("cvat"))) & _PERSONAL_ONLY_CVAT_KEYS)
+
+
+def _classify(content: bytes) -> LegacyLayout | Literal["global"] | None:
+    """Classify a migration candidate as an older layout or, by its shape, as a global configuration.
+
+    The parse is lenient (the last duplicate wins, non-string keys stay), so an old
+    file is recognized even with keys the strict reader refuses; such keys alone
+    never make a file old.
+    """
+    try:
+        raw: object = yaml.safe_load(content)
+        if not isinstance(raw, dict):
+            return None
+        raw = cast("dict[str, object]", raw)
+        version = raw.get("schema_version")
+        candidate: LegacyLayout
+        if "project_config" in raw and version in (None, 1):
+            candidate = "project_config"
+        elif version is None and _mixed_policy(raw):
+            candidate = "mixed"
+        else:
+            return None
+    except _UNPARSABLE:
+        return None
+    # A candidate always holds a key a global file forbids, unless it has the global shape.
+    return "global" if _global_shaped(raw) else candidate
+
+
+def legacy_layout(content: bytes) -> LegacyLayout | None:
+    """Recognize an older personal layout, as releases v0.1 to v0.15 wrote it, from the file's bytes alone.
+
+    ``"project_config"`` (v0.13 to v0.15) is the ``project_config`` key in a file
+    that is unversioned or ``schema_version: 1``. ``"mixed"`` (v0.1 to v0.12) is an
+    unversioned file with per-project entries. A duplicated or non-string key does
+    not make a file old on its own: such a file keeps the strict reader's error.
+    A file with the shape of a global configuration (``projects`` or ``datasets``
+    and nothing only a personal file holds) is never a marker; nor is a file that
+    does not parse.
+    """
+    layout = _classify(content)
+    return None if layout == "global" else layout
+
+
+def require_current_layout(personal: Path) -> None:
+    """Refuse an older personal layout with :class:`MigrationRequired`; never rewrite the file.
+
+    A global configuration given as the personal file is refused with
+    :class:`GlobalConfigAsPersonalError` instead: migrating it would be wrong.
+    """
+    try:
+        content = personal.read_bytes()
+    except OSError:
+        return  # the strict reader reports it
+    layout = _classify(content)
+    if layout == "global":
+        raise GlobalConfigAsPersonalError(
+            f"Configuration {personal} is a global configuration, not a personal one; "
+            f"name the personal configuration with --config or CVETA2_CONFIG "
+            f"and the global one with --global-config or CVETA2_GLOBAL_CONFIG"
+        )
+    if layout is not None:
+        raise MigrationRequired(LEGACY_LAYOUT_MESSAGE)
+
+
 def read_local_overrides(raw: dict[str, object]) -> LocalOverrides:
     """Parse the shape of the personal ``overrides`` section; whether it is allowed is decided later."""
     if "overrides" not in raw:
@@ -146,7 +243,7 @@ def read_local_overrides(raw: dict[str, object]) -> LocalOverrides:
         raise ManagedError(f"Некорректный раздел overrides личной конфигурации; поля: {fields}") from error
 
 
-def validate_personal(raw: dict[str, object], *, attached: bool = False) -> None:
+def validate_personal(raw: dict[str, object]) -> None:
     """Reject shared-owned fields; only the ``overrides`` section may layer over them."""
     if raw.get("schema_version") not in (None, 1):
         raise ManagedError("Unsupported personal configuration schema_version")
@@ -159,6 +256,8 @@ def validate_personal(raw: dict[str, object], *, attached: bool = False) -> None
         read_local_overrides(raw)
     cvat = _dict(raw.get("cvat"))
     if raw.get("schema_version") == 1:
+        if "project_config" in raw:
+            raise MigrationRequired(LEGACY_LAYOUT_MESSAGE)
         if unknown := set(raw) - _PERSONAL_KEYS:
             raise ManagedError(
                 "Personal configuration contains unsupported/shared sections: " + ", ".join(sorted(unknown))
@@ -169,8 +268,8 @@ def validate_personal(raw: dict[str, object], *, attached: bool = False) -> None
             raise ManagedError("Shared project policy/identity cannot be stored in personal configuration")
         if set(cvat) - {"username", "password", "request_timeout"}:
             raise ManagedError("Unknown personal CVAT setting")
-    elif _mixed_policy(raw) or (attached and ("host" in cvat or "organization" in cvat)):
-        raise MigrationRequired("Legacy mixed configuration requires verification: cveta2 setup --migrate-config")
+    elif _mixed_policy(raw):
+        raise MigrationRequired(LEGACY_LAYOUT_MESSAGE)
 
 
 GLOBAL_CONFIG_ENV = "CVETA2_GLOBAL_CONFIG"
@@ -200,10 +299,11 @@ def project_config_path(personal_path: Path | None = None, project_path: Path | 
     ``global_config``.
     """
     personal = personal_config_path(personal_path)
+    require_current_layout(personal)
     raw = read_config(personal, missing_ok=True)
     saved = _saved_reference(raw, personal)
     selected = project_path or global_config_from_env() or saved
-    validate_personal(raw, attached=selected is not None)
+    validate_personal(raw)
     if raw.get("schema_version") == 1 and selected is None:
         raise ManagedError(
             "В личном файле schema_version: 1, но общая конфигурация не выбрана (ключ global_config); "
@@ -219,10 +319,7 @@ def load_global_config(personal_path: Path | None = None, project_path: Path | N
         raise ManagedError(
             "Shared project configuration is not attached; use setup --global-config PATH or CVETA2_GLOBAL_CONFIG"
         )
-    try:
-        return ProjectConfig.model_validate(read_config(path))
-    except ValidationError as error:
-        raise ManagedError(_invalid_shared(f"Invalid shared project configuration {path}", error)) from error
+    return read_global_file(path)
 
 
 def optional_global_config(personal_path: Path | None = None, project_path: Path | None = None) -> ProjectConfig | None:
@@ -286,24 +383,9 @@ def _private_write(
     path: Path,
     content: bytes,
     *,
-    replace: bool = False,
     preserve_permissions: bool = False,
 ) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    if not replace:
-        # Claim the name exclusively, then fill it by atomic replacement: an
-        # interrupted write leaves at worst an empty file, never partial bytes.
-        os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
-        try:
-            claimed = _stage_bytes(path, content, "claim")
-            try:
-                claimed.replace(path)
-            finally:
-                claimed.unlink(missing_ok=True)
-        except OSError:
-            path.unlink(missing_ok=True)
-            raise
-        return
     metadata = path.stat() if preserve_permissions else None
     temporary = _stage_bytes(path, content, "replace")
     try:
@@ -324,29 +406,71 @@ def write_personal_file(path: Path, content: bytes) -> None:
     A failed write leaves the previous file untouched: the bytes go to a private
     stage beside the destination first and only a complete stage replaces it.
     """
-    _private_write(path, content, replace=True)
+    _private_write(path, content)
+
+
+def _is_empty(value: object) -> bool:
+    return value is None or (isinstance(value, str | list | dict) and not value)
+
+
+def _attachable(raw: dict[str, object]) -> dict[str, object]:
+    """Drop what is empty and so owns nothing: legacy sections, an empty address, an emptied ``cvat``."""
+    kept = {key: value for key, value in raw.items() if key not in _SHARED_KEYS or not _is_empty(value)}
+    if isinstance(kept.get("cvat"), dict):
+        cvat = {
+            key: value
+            for key, value in _dict(kept["cvat"]).items()
+            if key not in ("host", "organization") or value not in (None, "")
+        }
+        if cvat:
+            kept["cvat"] = cvat
+        else:
+            del kept["cvat"]
+    return kept
+
+
+def _plural(count: int, noun: str) -> str:
+    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
+
+
+def _attachment_obstacles(raw: dict[str, object]) -> list[str]:
+    """List what must be removed before attaching, by count and fixed key name only."""
+    obstacles: list[str] = []
+    if unknown := len(set(raw) - _PERSONAL_KEYS):
+        obstacles.append(_plural(unknown, "unknown top-level section"))
+    cvat = _dict(raw.get("cvat"))
+    if "host" in cvat or "organization" in cvat:
+        obstacles.append("cvat.host/cvat.organization")
+    if settings := len(set(cvat) - {"host", "organization", "username", "password", "request_timeout"}):
+        obstacles.append(_plural(settings, "unknown cvat setting"))
+    return obstacles
 
 
 def attach_project_config(personal_path: Path, project_path: Path) -> Path:
     """Validate and save an absolute reference without changing shared bytes."""
+    require_current_layout(personal_path)
     selected = project_path.expanduser().resolve()
-    raw = read_config(personal_path, missing_ok=True)
-    validate_personal(raw, attached=True)
-    _validated_shared_file(selected)
+    raw = _attachable(read_config(personal_path, missing_ok=True))
+    validate_personal(raw)
+    read_global_file(selected)
     return _save_attachment(personal_path, raw, selected)
 
 
-def attach_existing_project_config(personal_path: Path, project_path: Path) -> Path:
+def attach_existing_project_config(
+    personal_path: Path, project_path: Path, *, drop_personal_address: bool = False
+) -> Path:
     """Attach an existing shared file from the setup wizard.
 
     A legacy personal file carries the CVAT host and organization the wizard
     just saved.  When they equal the shared identity they are dropped in the
     same atomic personal write that adds the reference; otherwise the
-    attachment is refused.  The shared file is never rewritten.
+    attachment is refused.  With *drop_personal_address* they are dropped
+    whether or not they match.  The shared file is never rewritten.
     """
+    require_current_layout(personal_path)
     selected = project_path.expanduser().resolve()
-    raw = read_config(personal_path, missing_ok=True)
-    shared = _validated_shared_file(selected)
+    raw = _attachable(read_config(personal_path, missing_ok=True))
+    shared = read_global_file(selected)
     cvat = dict(_dict(raw.get("cvat")))
     if "host" in cvat or "organization" in cvat:
         try:
@@ -355,7 +479,7 @@ def attach_existing_project_config(personal_path: Path, project_path: Path) -> P
             )
         except ValidationError:
             personal_identity = None
-        if personal_identity != shared.cvat:
+        if not drop_personal_address and personal_identity != shared.cvat:
             raise SharedIdentityMismatchError(
                 f"CVAT host/organization in {personal_path} differ from shared configuration {selected}; "
                 "correct them in setup or choose the shared file of that server"
@@ -363,15 +487,16 @@ def attach_existing_project_config(personal_path: Path, project_path: Path) -> P
         cvat.pop("host", None)
         cvat.pop("organization", None)
         raw = {**raw, "cvat": cvat}
-    validate_personal(raw, attached=True)
+    validate_personal(raw)
     return _save_attachment(personal_path, raw, selected)
 
 
-def _validated_shared_file(selected: Path) -> ProjectConfig:
+def read_global_file(path: Path) -> ProjectConfig:
+    """Read and validate one global file as written; a personal file is never read."""
     try:
-        return ProjectConfig.model_validate(read_config(selected))
+        return ProjectConfig.model_validate(read_config(path))
     except ValidationError as error:
-        raise ManagedError(_invalid_shared(f"Invalid shared project configuration {selected}", error)) from error
+        raise ManagedError(_invalid_shared(f"Invalid shared project configuration {path}", error)) from error
 
 
 def _invalid_shared(prefix: str, error: ValidationError, fields_label: str = "fields") -> str:
@@ -388,26 +513,17 @@ def _save_attachment(personal_path: Path, raw: dict[str, object], selected: Path
     """Write the versioned personal file that references *selected*."""
     raw = {**raw, "schema_version": 1, "global_config": str(selected)}
     try:
-        validate_personal(raw, attached=True)
+        validate_personal(raw)
+    except MigrationRequired:
+        raise
     except ManagedError as error:
-        raise MigrationRequired(
-            "Legacy fields require reviewed separation before attachment: cveta2 setup --migrate-config"
+        if not (obstacles := _attachment_obstacles(raw)):
+            raise
+        raise ManagedError(
+            f"Personal configuration {personal_path} cannot be attached; remove {', '.join(obstacles)}"
         ) from error
-    _private_write(personal_path, config_yaml_bytes(raw), replace=True)
+    _private_write(personal_path, config_yaml_bytes(raw))
     return selected
-
-
-def _same_shared(path: Path, document: dict[str, object]) -> bool:
-    """Compare an existing shared file with a proposed document by meaning.
-
-    A hand-written file may omit null defaults or differ in formatting; only
-    an unvalidatable side falls back to comparing the raw mappings.
-    """
-    existing = read_config(path)
-    try:
-        return ProjectConfig.model_validate(existing) == ProjectConfig.model_validate(document)
-    except ValidationError:
-        return existing == document
 
 
 def _read_shared_bytes(path: Path) -> bytes:
@@ -415,6 +531,12 @@ def _read_shared_bytes(path: Path) -> bytes:
         return path.read_bytes()
     except OSError as error:
         raise ManagedError(f"Cannot read configuration {path}: {type(error).__name__}") from error
+
+
+_LOCK_MODE_HINT = (
+    "; the lock file must be readable and writable for everyone who writes the shared configuration: "
+    "fix its mode, or remove it while no cveta2 command is writing that configuration"
+)
 
 
 def _check_shared_policy_lock(descriptor: int, lock_path: Path) -> None:
@@ -430,8 +552,17 @@ def _check_shared_policy_lock(descriptor: int, lock_path: Path) -> None:
 
 
 def _open_shared_policy_lock(path: Path, lock_path: Path) -> int:
-    """Open a stable regular lock inode, preserving the shared file's group access."""
+    """Open a stable regular lock inode, preserving the shared file's group access.
+
+    The shared file's metadata is read first, so a path with no file fails
+    before any lock is created: a lock left there would keep its owner-only
+    mode for the file created later. A new lock takes the shared file's mode
+    and always stays readable and writable for its owner: the lock is opened
+    for writing, so the lock of a read-only shared file would otherwise shut
+    out every later writer, also after the file is made writable again.
+    """
     flags = os.O_RDWR | (os.O_NOFOLLOW if os.name == "posix" else 0)
+    shared = path.stat()
     created = False
     try:
         descriptor = os.open(lock_path, flags | os.O_CREAT | os.O_EXCL, 0o600)
@@ -443,9 +574,8 @@ def _open_shared_policy_lock(path: Path, lock_path: Path) -> int:
         if created:
             os.write(descriptor, b"0")
             if os.name == "posix":
-                shared = path.stat()
                 os.fchown(descriptor, -1, shared.st_gid)
-                os.fchmod(descriptor, stat.S_IMODE(shared.st_mode))
+                os.fchmod(descriptor, stat.S_IMODE(shared.st_mode) | stat.S_IRUSR | stat.S_IWUSR)
     except (OSError, ManagedError):
         os.close(descriptor)
         raise
@@ -464,7 +594,12 @@ def _shared_policy_lock(path: Path) -> Iterator[None]:
     try:
         descriptor = _open_shared_policy_lock(path, lock_path)
     except OSError as error:
-        raise ManagedError(f"Cannot open shared configuration lock {lock_path}: {type(error).__name__}") from error
+        # An older version gave the lock of a read-only shared file a read-only mode: say what to do with it.
+        closed = isinstance(error, PermissionError) and os.path.lexists(lock_path)
+        raise ManagedError(
+            f"Cannot open shared configuration lock {lock_path}: {type(error).__name__}"
+            + (_LOCK_MODE_HINT if closed else "")
+        ) from error
     try:
         try:
             if sys.platform == "win32":
@@ -485,13 +620,7 @@ def _shared_policy_lock(path: Path) -> Iterator[None]:
         os.close(descriptor)
 
 
-_PROJECT_KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
-_GLOBAL_SETTINGS = frozenset({"local_overrides", "cvat.host", "cvat.organization"})
-
-
-def project_key_for(name: str, project_id: int) -> str:
-    """Key a project by its CVAT name when that is a safe identifier, else by its ID."""
-    return name if _PROJECT_KEY.fullmatch(name) else f"project-{project_id}"
+_GLOBAL_SETTINGS = frozenset({"local_overrides", "cvat.host", "cvat.organization", "cache_folders"})
 
 
 def find_project_key(config: ProjectConfig, spec: str) -> str | None:
@@ -547,7 +676,7 @@ def write_shared_project_fields(  # noqa: PLR0913 - every write to the global fi
     *changes* maps a project (configuration key or decimal ID) to dotted field paths
     inside its definition, such as ``publication.clearml.dataset``; ``None``
     removes a leaf so its default applies. *settings* sets top-level values
-    (``local_overrides``, ``cvat.host``, ``cvat.organization``) and
+    (``local_overrides``, ``cvat.host``, ``cvat.organization``, ``cache_folders``) and
     *new_projects* adds definitions. *global_path* writes that file instead of
     the selected one.
 
@@ -570,6 +699,72 @@ def write_shared_project_fields(  # noqa: PLR0913 - every write to the global fi
             settings=settings or {},
             new_projects=new_projects or {},
         )
+
+
+@dataclass(frozen=True)
+class DiscoveredProjects:
+    """What adding the listed CVAT projects to one global file found and did.
+
+    *path* is the resolved global file. *added* holds the new keys in ascending
+    CVAT ID and *present* counts the distinct listed IDs that already had a
+    definition. *folders_replaced* tells that ``cache_folders`` was given and
+    differed from the file's list, so it was replaced.
+    """
+
+    path: Path
+    added: tuple[str, ...]
+    present: int
+    written: bool
+    folders_replaced: bool
+
+
+def add_discovered_projects(
+    global_path: Path,
+    discovered: Sequence[ProjectInfo],
+    *,
+    identity: CvatIdentity,
+    cache_folders: Sequence[str] | None = None,
+) -> DiscoveredProjects:
+    """Add a definition for each listed CVAT project the global file has none for.
+
+    The file is re-read under its write lock and the new keys are assigned
+    there, so they never collide with a key another writer added. Existing
+    definitions, ``local_overrides``, ``datasets`` and the address are kept;
+    ``cache_folders`` is replaced only when given and different. Nothing is
+    written when nothing changes. A file whose address is not *identity* is
+    refused with :class:`SharedConfigConflictError`. No personal file is read.
+    """
+    path = global_path.expanduser().resolve()
+    with _shared_policy_lock(path):
+        config = read_global_file(path)
+        if config.cvat != identity:
+            raise SharedConfigConflictError(
+                f"CVAT address of global configuration {path} differs from the address this command listed; "
+                "nothing was written. Repeat the command."
+            )
+        existing = {key: project.id for key, project in config.projects.items()}
+        added = assign_project_keys(discovered, existing)
+        folders = None if cache_folders is None else list(cache_folders)
+        folders_replaced = folders is not None and folders != config.cache_folders
+        result = DiscoveredProjects(
+            path=path,
+            added=tuple(added),
+            present=len({project.id for project in discovered} & set(existing.values())),
+            written=bool(added) or folders_replaced,
+            folders_replaced=folders_replaced,
+        )
+        if not result.written:
+            return result
+        document = config.model_dump(mode="json")
+        projects = cast("dict[str, object]", document["projects"])
+        for key, definition in added.items():
+            projects[key] = definition.model_dump(mode="json")
+        if folders_replaced:
+            document["cache_folders"] = folders
+        updated = _validated_change(path, document)
+        _check_writable(path)
+        _private_write(path, config_yaml_bytes(updated.model_dump()), preserve_permissions=True)
+        return result
 
 
 def _check_expected(
@@ -613,6 +808,16 @@ def _validated_change(path: Path, document: dict[str, object]) -> ProjectConfig:
         raise ManagedError(_invalid_shared(prefix, error, "поля")) from error
 
 
+def _check_writable(path: Path) -> None:
+    """Refuse a global file that has no write bit.
+
+    The mode-bit check gives a useful refusal even when an elevated process could
+    replace a read-only file through its writable parent directory.
+    """
+    if path.stat().st_mode & 0o222 == 0:
+        raise ManagedError(f"Shared project configuration is read-only: {path}")
+
+
 def _write_shared_project_fields_locked(  # noqa: PLR0913 - the locked half of write_shared_project_fields
     personal_path: Path,
     path: Path,
@@ -644,44 +849,66 @@ def _write_shared_project_fields_locked(  # noqa: PLR0913 - the locked half of w
     for setting, value in settings.items():
         _set_dotted(document, _segments(setting), value)
     updated = _validated_change(path, document)
-    # Mode-bit check gives a useful refusal even when an elevated process could
-    # replace a read-only file through its writable parent directory.
-    if path.stat().st_mode & 0o222 == 0:
-        raise ManagedError(f"Shared project configuration is read-only: {path}")
+    _check_writable(path)
     if expected is not None and _read_shared_bytes(path) != original:
         raise SharedConfigConflictError(
             f"Shared configuration {path} changed during this save; reload and repeat the change"
         )
-    _private_write(path, config_yaml_bytes(updated.model_dump()), replace=True, preserve_permissions=True)
+    _private_write(path, config_yaml_bytes(updated.model_dump()), preserve_permissions=True)
     return path
 
 
-def create_global_config(personal_path: Path, global_path: Path, identity: CvatIdentity) -> Path:
+def create_global_config(  # noqa: PLR0913 - the one exclusive creation takes the whole file
+    personal_path: Path,
+    global_path: Path,
+    identity: CvatIdentity,
+    *,
+    projects: Mapping[str, ProjectDefinition] | None = None,
+    cache_folders: Sequence[str] = (),
+    drop_personal_address: bool = False,
+) -> Path:
     """Create a new team file that allows local overrides, then attach it.
 
-    The name is claimed exclusively, so an existing file is never replaced;
-    when the attachment is refused the new file is removed again.
+    The file is written whole, with *projects* and *cache_folders* when given.
+    The name is claimed exclusively, so an existing file is never replaced
+    (:class:`GlobalConfigExistsError`). *drop_personal_address* is passed to
+    the attachment.
+
+    When the attachment is refused the new file is removed again, but only
+    while the path still names the file this call created. A file another run
+    has rewritten since then, for example to add definitions, is left in
+    place. A run that attached to the new file without rewriting it keeps a
+    reference to a file that is gone; repeating that run creates it again.
     """
+    require_current_layout(personal_path)
     global_path = global_path.expanduser().resolve()
     refusal = (
         f"Файл {global_path} уже существует; подключите его: "
         f"cveta2 setup --global-config {shlex.quote(str(global_path))}"
     )
     if global_path.exists():
-        raise ManagedError(refusal)
-    content = config_yaml_bytes(ProjectConfig(local_overrides=True, cvat=identity).model_dump())
+        raise GlobalConfigExistsError(refusal)
+    config = ProjectConfig(
+        local_overrides=True, cvat=identity, cache_folders=list(cache_folders), projects=dict(projects or {})
+    )
+    content = config_yaml_bytes(config.model_dump())
     # The team file takes the umask-default mode; it holds no credentials.
     stage = _stage_bytes(global_path, content, "create", private=False)
     try:
+        # The link shares the stage's inode, so this identity is the new file's.
+        staged = stage.stat()
         os.link(stage, global_path)
     except FileExistsError as error:
-        raise ManagedError(refusal) from error
+        raise GlobalConfigExistsError(refusal) from error
     finally:
         stage.unlink(missing_ok=True)
     try:
-        return attach_existing_project_config(personal_path, global_path)
+        return attach_existing_project_config(personal_path, global_path, drop_personal_address=drop_personal_address)
     except BaseException:
-        global_path.unlink(missing_ok=True)
+        with suppress(FileNotFoundError):
+            current = global_path.stat()
+            if (current.st_dev, current.st_ino) == (staged.st_dev, staged.st_ino):
+                global_path.unlink()
         raise
 
 
@@ -700,6 +927,7 @@ def write_local_overrides(
     result merges into a valid configuration. Removing only is always allowed,
     so a user can clean up overrides the global file does not accept.
     """
+    require_current_layout(personal_path)
     raw = read_config(personal_path, missing_ok=True)
     raw_global = load_global_config(personal_path, global_path)
     for field in changes:
@@ -718,360 +946,9 @@ def write_local_overrides(
     new_raw = copy.deepcopy(raw)
     for field, value in changes.items():
         _set_dotted(new_raw, ("overrides", "projects", project_key, *_segments(field)), value)
-    validate_personal(new_raw, attached=True)
+    validate_personal(new_raw)
     if sets_value:
         # Refuses a switched-off global file, collisions and incomplete blocks before anything is written.
         apply_local_overrides(raw_global, read_local_overrides(new_raw))
-    _private_write(personal_path, config_yaml_bytes(new_raw), replace=True)
+    _private_write(personal_path, config_yaml_bytes(new_raw))
     return personal_path
-
-
-@dataclass(frozen=True)
-class MigrationProposal:
-    """Concrete reviewed documents and source fingerprint, before any writes."""
-
-    personal_path: Path
-    shared_path: Path
-    original_hash: str
-    personal: dict[str, object]
-    shared: dict[str, object]
-    unresolved: tuple[str, ...]
-
-    def preview(self) -> dict[str, object]:
-        """Expose destination/ownership without ever printing credentials."""
-        personal = dict(self.personal)
-        cvat = _dict(personal.get("cvat"))
-        personal["cvat"] = {
-            key: "<redacted>" if key in {"username", "password"} else value for key, value in cvat.items()
-        }
-        return {
-            "personal_path": str(self.personal_path),
-            "shared_path": str(self.shared_path),
-            "personal": personal,
-            "shared": self.shared,
-            "unresolved": list(self.unresolved),
-        }
-
-
-def _digest(content: bytes) -> str:
-    return hashlib.sha256(content).hexdigest()
-
-
-def _cached_projects(personal_path: Path, organization: object) -> dict[str, list[int]]:
-    raw = read_config(personal_path.parent / "projects.yaml", missing_ok=True)
-    result: dict[str, list[int]] = {}
-    organizations = raw.get("organizations")
-    if not isinstance(organizations, list):
-        return result
-    for item in organizations:
-        entry = _dict(item)
-        if entry.get("slug", "") != (organization or ""):
-            continue
-        projects = entry.get("projects")
-        if isinstance(projects, list):
-            for value in projects:
-                project = _dict(value)
-                if isinstance(project.get("name"), str) and isinstance(project.get("id"), int):
-                    result.setdefault(str(project["name"]), []).append(cast("int", project["id"]))
-    return result
-
-
-def _migration_projects(
-    raw: dict[str, object], cached: dict[str, list[int]], unresolved: list[str]
-) -> dict[str, object]:
-    """Move only projects whose identity is supported by the discovery cache."""
-    cache = _dict(raw.get("cache"))
-    sync = _dict(raw.get("sync_roots"))
-    ignores = _dict(raw.get("ignore"))
-    cache_projects = _dict(cache.get("projects"))
-    names = set(sync) | set(ignores) | set(cache_projects) | set(cached)
-    projects: dict[str, object] = {}
-    for name in sorted(names):
-        ids = set(cached.get(name, []))
-        if len(ids) != 1:
-            unresolved.append(f"Project {name!r} requires an unambiguous cached CVAT identity")
-            continue
-        project_id = ids.pop()
-        key = project_key_for(name, project_id)
-        if key in projects:
-            unresolved.append(
-                f"Project key collision for {name!r}: {key!r}; review the legacy identities before migration"
-            )
-            continue
-        policies = _dict(cache_projects.get(name))
-        entries = ignores.get(name, [])
-        ignore_rows: list[dict[str, JsonValue]] = []
-        if isinstance(entries, list):
-            for value in entries:
-                if isinstance(value, int) and not isinstance(value, bool):
-                    ignore_rows.append({"id": value, "name": ""})
-                elif isinstance(value, str) and value.strip().isdigit():
-                    ignore_rows.append({"id": int(value), "name": ""})
-                elif isinstance(value, dict):
-                    try:
-                        ignore_rows.append(
-                            {
-                                "id": int(value["id"]),
-                                "name": str(value.get("name", "")),
-                                "description": str(value.get("description", "")),
-                                "silent": bool(value.get("silent")),
-                            }
-                        )
-                    except (KeyError, TypeError, ValueError):
-                        unresolved.append(f"Invalid ignored-task record for {name!r}")
-                else:
-                    unresolved.append(f"Unclassified ignored-task record for {name!r}")
-        projects[key] = {
-            "id": project_id,
-            # Legacy readers treat a blank value as "not configured".
-            "sync_root": sync.get(name) or None,
-            "ignore": ignore_rows,
-            **{field: policies.get(field) or None for field in _POLICY_KEYS},
-        }
-    return projects
-
-
-def _unknown_legacy_fields(raw: dict[str, object]) -> list[str]:
-    """Report unsupported nested fields instead of discarding their values."""
-    paths = [
-        f"cvat.{key}"
-        for key in set(_dict(raw.get("cvat"))) - {"host", "organization", "username", "password", "request_timeout"}
-    ]
-    cache = _dict(raw.get("cache"))
-    paths.extend(f"cache.{key}" for key in set(cache) - {"images_root", "tasks_root", "projects"})
-    for name, fields in _dict(cache.get("projects")).items():
-        paths.extend(
-            f"cache.projects.{name}.{key}"
-            for key in set(_dict(fields)) - {"images_root", "tasks_root", "ignored_prefix", "task_cache_s3"}
-        )
-    return sorted(paths)
-
-
-def _migrate_cache_bindings[T](values: dict[str, T], keys: dict[str, str], unresolved: list[str]) -> dict[str, T]:
-    """Re-key known project paths without merging two local bindings."""
-    migrated = {keys.get(name, name): value for name, value in values.items()}
-    if len(migrated) != len(values):
-        unresolved.append("Colliding cache keys: review the local directory bindings before migration")
-        return values
-    return migrated
-
-
-def migration_proposal(personal_path: Path, project_path: Path | None = None) -> MigrationProposal:
-    """Split known legacy fields without inventing project identities."""
-    personal_path = personal_path.expanduser().resolve()
-    original = personal_path.read_bytes()
-    raw = read_config(personal_path)
-    if raw.get("schema_version") == 1:
-        selected = project_config_path(personal_path, project_path)
-        if selected is None:
-            raise ManagedError("Versioned personal configuration has no shared reference")
-        return MigrationProposal(
-            personal_path,
-            selected,
-            _digest(original),
-            raw,
-            load_global_config(personal_path, selected).model_dump(),
-            (),
-        )
-    cvat = _dict(raw.get("cvat"))
-    unresolved = [f"Unclassified legacy field remains in backup: {field}" for field in _unknown_legacy_fields(raw)]
-    host = cvat.get("host") or os.environ.get("CVAT_HOST")
-    if not isinstance(host, str) or not host:
-        unresolved.append("CVAT host is missing")
-        host = "http://unresolved.invalid"
-    organization = cvat.get("organization")
-    cached = _cached_projects(personal_path, organization)
-    projects = _migration_projects(raw, cached, unresolved)
-    keys = {name: project_key_for(name, ids[0]) for name, ids in cached.items() if len(set(ids)) == 1}
-    cache = _dict(raw.get("cache"))
-    cache_projects = _dict(cache.get("projects"))
-    known = {
-        "cvat",
-        "cache",
-        "image_cache",
-        "sync_roots",
-        "ignore",
-        "network",
-        "upload",
-        "global_config",
-    }
-    unknown = set(raw) - known
-    if unknown:
-        unresolved.append("Unclassified legacy sections remain only in backup: " + ", ".join(sorted(unknown)))
-    personal = {key: value for key, value in raw.items() if key in {"image_cache", "network", "upload"}}
-    if isinstance(personal.get("image_cache"), dict):
-        personal["image_cache"] = _migrate_cache_bindings(_dict(raw["image_cache"]), keys, unresolved)
-    personal["cvat"] = {key: value for key, value in cvat.items() if key in {"username", "password", "request_timeout"}}
-    local_cache = {key: value for key, value in cache.items() if key in {"images_root", "tasks_root"}}
-    local_projects = {
-        name: {key: value for key, value in _dict(fields).items() if key in {"images_root", "tasks_root"}}
-        for name, fields in cache_projects.items()
-    }
-    local_cache["projects"] = _migrate_cache_bindings(
-        {name: fields for name, fields in local_projects.items() if fields}, keys, unresolved
-    )
-    if local_cache:
-        personal["cache"] = local_cache
-    shared_path = (project_path or personal_path.with_name("project-config.yaml")).expanduser().resolve()
-    personal.update(schema_version=1, global_config=str(shared_path))
-    shared: dict[str, object] = {
-        "schema_version": 1,
-        "cvat": {"host": host, "organization": organization},
-        "projects": projects,
-        "datasets": {},
-    }
-    if not unresolved:
-        try:
-            shared = ProjectConfig.model_validate(shared).model_dump()
-        except ValidationError as error:
-            unresolved.extend(
-                "Invalid shared value requires review: " + ".".join(str(part) for part in issue["loc"])
-                for issue in error.errors()
-            )
-    if shared_path.exists() and not _same_shared(shared_path, shared):
-        unresolved.append("Existing shared configuration differs; reconcile it explicitly before migration")
-    return MigrationProposal(
-        personal_path,
-        shared_path,
-        _digest(original),
-        personal,
-        shared,
-        tuple(unresolved),
-    )
-
-
-def _journal_path(personal_path: Path) -> Path:
-    return personal_path.with_name(f"{personal_path.name}.migration.json")
-
-
-class _MigrationJournal(BaseModel):
-    """Paths and hashes of one approved activation; never file contents."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    shared_path: Path
-    staged_shared: Path
-    staged_personal: Path
-    shared_hash: str
-    personal_hash: str
-    original_hash: str
-
-
-def _journal_recovery_hint(journal_path: Path, personal_path: Path) -> str:
-    return (
-        f"check {personal_path} and the shared file (restore the personal file from its .bak backup "
-        f"if it is damaged), then delete {journal_path} and run setup --migrate-config again"
-    )
-
-
-def _read_journal(journal_path: Path, personal_path: Path) -> _MigrationJournal:
-    """Parse the journal, turning damaged content into an actionable error."""
-    try:
-        return _MigrationJournal.model_validate_json(journal_path.read_bytes())
-    except (OSError, ValidationError) as error:
-        raise ManagedError(
-            f"Migration journal {journal_path} is unreadable or damaged ({type(error).__name__}); "
-            f"{_journal_recovery_hint(journal_path, personal_path)}"
-        ) from error
-
-
-def _read_stage(stage: Path, journal_path: Path, personal_path: Path) -> bytes:
-    try:
-        return stage.read_bytes()
-    except FileNotFoundError as error:
-        raise ManagedError(
-            f"Migration journal {journal_path} references a missing stage {stage}; "
-            f"{_journal_recovery_hint(journal_path, personal_path)}"
-        ) from error
-
-
-def recover_migration(personal_path: Path) -> bool:
-    """Complete a previously approved activation using verified staged bytes."""
-    journal_path = _journal_path(personal_path)
-    if not journal_path.exists():
-        return False
-    journal = _read_journal(journal_path, personal_path)
-    shared = journal.shared_path
-    staged_shared = journal.staged_shared
-    staged_personal = journal.staged_personal
-    if shared.exists():
-        if _digest(shared.read_bytes()) != journal.shared_hash:
-            raise ManagedError("Migration recovery found a conflicting shared file")
-    else:
-        if _digest(_read_stage(staged_shared, journal_path, personal_path)) != journal.shared_hash:
-            raise ManagedError("Migration shared stage changed")
-        os.link(staged_shared, shared)
-    current_hash = _digest(personal_path.read_bytes())
-    if current_hash != journal.personal_hash:
-        if current_hash != journal.original_hash:
-            raise ManagedError("Personal configuration changed during migration recovery")
-        if _digest(_read_stage(staged_personal, journal_path, personal_path)) != journal.personal_hash:
-            raise ManagedError("Migration personal stage changed")
-        staged_personal.replace(personal_path)
-    staged_personal.unlink(missing_ok=True)
-    staged_shared.unlink(missing_ok=True)
-    journal_path.unlink()
-    return True
-
-
-def _claim_migration_journal(proposal: MigrationProposal, personal_bytes: bytes, shared_bytes: bytes) -> None:
-    """Claim one approved transaction without replacing another writer's journal."""
-    staged_personal = _stage_bytes(proposal.personal_path, personal_bytes, "migration")
-    try:
-        # The shared stage becomes the team file through a hard link, so it
-        # takes the umask-default mode; the personal stage holds credentials.
-        staged_shared = _stage_bytes(proposal.shared_path, shared_bytes, "migration", private=False)
-    except OSError:
-        staged_personal.unlink(missing_ok=True)
-        raise
-    journal = {
-        "shared_path": str(proposal.shared_path),
-        "staged_shared": str(staged_shared),
-        "staged_personal": str(staged_personal),
-        "shared_hash": _digest(shared_bytes),
-        "personal_hash": _digest(personal_bytes),
-        "original_hash": proposal.original_hash,
-    }
-    try:
-        _private_write(_journal_path(proposal.personal_path), json.dumps(journal).encode())
-    except FileExistsError as error:
-        staged_personal.unlink(missing_ok=True)
-        staged_shared.unlink(missing_ok=True)
-        raise ManagedError("Another approved migration is active; run setup --migrate-config again") from error
-    except OSError:
-        staged_personal.unlink(missing_ok=True)
-        staged_shared.unlink(missing_ok=True)
-        raise
-
-
-def activate_migration(proposal: MigrationProposal) -> Path:
-    """Activate only the exact approved proposal, retaining a private backup."""
-    if proposal.unresolved:
-        raise ManagedError("Migration has unresolved settings: " + "; ".join(proposal.unresolved))
-    if recover_migration(proposal.personal_path):
-        return proposal.shared_path
-    original = proposal.personal_path.read_bytes()
-    if _digest(original) != proposal.original_hash:
-        raise ManagedError("Configuration changed after migration preview; review again")
-    validate_personal(proposal.personal, attached=True)
-    ProjectConfig.model_validate(proposal.shared)
-    shared_bytes, personal_bytes = (
-        config_yaml_bytes(proposal.shared),
-        config_yaml_bytes(proposal.personal),
-    )
-    if proposal.shared_path.exists() and proposal.shared_path.read_bytes() != shared_bytes:
-        # Compare semantics as a pre-existing human file may use other formatting.
-        if not _same_shared(proposal.shared_path, proposal.shared):
-            raise ManagedError("Existing shared file differs; it will not be overwritten")
-        shared_bytes = proposal.shared_path.read_bytes()
-    if proposal.personal == read_config(proposal.personal_path):
-        return proposal.shared_path
-    backup = proposal.personal_path.with_name(f"{proposal.personal_path.name}.pre-v1-{proposal.original_hash[:12]}.bak")
-    if backup.exists():
-        if backup.read_bytes() != original:
-            raise ManagedError("Migration backup conflicts")
-    else:
-        _private_write(backup, original)
-    _claim_migration_journal(proposal, personal_bytes, shared_bytes)
-    recover_migration(proposal.personal_path)
-    return proposal.shared_path

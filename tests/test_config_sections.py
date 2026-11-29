@@ -11,11 +11,7 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from cveta2.adapters.config.project import (
-    activate_migration,
-    load_project_config,
-    migration_proposal,
-)
+from cveta2.adapters.config.project import load_project_config
 from cveta2.adapters.config.settings import (
     CacheConfig,
     CacheProjectSettings,
@@ -27,12 +23,12 @@ from cveta2.adapters.config.settings import (
     _parse_int_env,
 )
 from cveta2.domain.managed.models import MigrationRequired
-from tests.helpers import write_config_yaml
+from tests.helpers import write_config_yaml, write_split_config_yaml
 
 
 def _attach_shared_fixture(path: Path, names: tuple[str, ...] = ()) -> None:
-    """Upgrade fixture policy through a real reviewed migration proposal."""
-    data = yaml.safe_load(path.read_bytes())
+    """Rewrite a one-file fixture as a current personal file attached to a global file beside it."""
+    data = yaml.safe_load(path.read_bytes()) or {}
     cvat = data.setdefault("cvat", {})
     cvat.setdefault("host", "http://localhost:8080")
     projects = (
@@ -42,17 +38,8 @@ def _attach_shared_fixture(path: Path, names: tuple[str, ...] = ()) -> None:
         | set(data.get("image_cache", {}))
         | set(data.get("cache", {}).get("projects", {}))
     )
-    path.write_text(yaml.safe_dump(data), encoding="utf-8")
-    cache = {
-        "organizations": [
-            {
-                "slug": cvat.get("organization", ""),
-                "projects": [{"id": index, "name": name} for index, name in enumerate(sorted(projects), start=1)],
-            }
-        ]
-    }
-    (path.parent / "projects.yaml").write_text(yaml.safe_dump(cache), encoding="utf-8")
-    activate_migration(migration_proposal(path, path.with_name(path.stem + "-shared.yaml")))
+    project_ids = {name: index for index, name in enumerate(sorted(projects), start=1)}
+    write_split_config_yaml(path, project_ids=project_ids, **data)
 
 
 def test_load_config_with_image_cache(tmp_path: Path) -> None:

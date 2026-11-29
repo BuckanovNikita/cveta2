@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pandas as pd
 import pytest
 
 from cveta2.adapters.config.settings import cache_dir_for_project
+from cveta2.adapters.files.cache_folders import SharedCacheFolders
 from cveta2.adapters.files.dataset import enrich_dataframe_paths, populate_record_paths
+from cveta2.adapters.files.image_search import resolve_images
 from cveta2.application.use_cases.upload import (
     _warn_missing_images,
     build_upload_plan,
@@ -18,7 +21,7 @@ from cveta2.application.use_cases.upload import (
 from cveta2.composition.workflows import build_search_dirs, read_exclude_names
 from cveta2.domain.errors import Cveta2Error
 from cveta2.domain.models import ProjectAnnotations
-from tests.helpers import make_bbox, make_cs_info
+from tests.helpers import make_bbox, make_cs_info, write_split_config_yaml
 
 # ---------------------------------------------------------------------------
 # read_exclude_names
@@ -359,6 +362,92 @@ def test_build_search_dirs(  # noqa: PLR0913, PLR0917
     assert any("Не указан --image-dir" in m for m in capture_logs) is warns
 
 
+def test_upload_searches_image_dir_then_every_readable_folder(tmp_path: Path) -> None:
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    folders = SharedCacheFolders([a, b])
+    assert build_search_dirs([tmp_path / "d"], "proj", project_id=7, organization="o", folders=folders) == [
+        (tmp_path / "d").resolve(),
+        a / "images/o/proj.7",
+        b / "images/o/proj.7",
+    ]
+
+
+def test_upload_search_skips_a_missing_folder(tmp_path: Path) -> None:
+    (tmp_path / "a").mkdir()
+    folders = SharedCacheFolders([tmp_path / "a", tmp_path / "b"])
+    assert build_search_dirs(None, "proj", project_id=7, organization="", folders=folders) == [
+        tmp_path / "a" / "images" / "%empty" / "proj.7"
+    ]
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid") or os.getuid() == 0, reason="root ignores permissions")
+def test_upload_search_skips_an_unreadable_project_directory_with_a_warning(
+    tmp_path: Path, capture_logs: list[str]
+) -> None:
+    a, b = tmp_path / "a", tmp_path / "b"
+    for root in (a, b):
+        (root / "images" / "%empty" / "proj.7").mkdir(parents=True)
+        (root / "images" / "%empty" / "proj.7" / "x.jpg").write_bytes(root.name.encode())
+    folders = SharedCacheFolders([a, b])
+    search_dirs = build_search_dirs(None, "proj", project_id=7, organization="", folders=folders)
+    closed = a / "images" / "%empty" / "proj.7"
+    closed.chmod(0o000)
+    try:
+        found, missing = resolve_images(["x.jpg"], search_dirs, folder_roots=folders.roots)
+    finally:
+        closed.chmod(0o755)
+    assert found == {"x.jpg": b / "images" / "%empty" / "proj.7" / "x.jpg"}
+    assert missing == []
+    warnings = [message for message in capture_logs if "общего каталога кэша не читается" in message]
+    assert len(warnings) == 1
+    assert f"{closed} " in warnings[0]
+    assert "PermissionError" in warnings[0]
+
+
+def test_upload_search_takes_the_global_organization_when_none_is_given(
+    tmp_path: Path, isolated_config_path: Path
+) -> None:
+    a = tmp_path / "a"
+    a.mkdir()
+    write_split_config_yaml(
+        isolated_config_path,
+        project_ids={"proj": 7},
+        cvat={"organization": "my-team"},
+        global_sections={"cache_folders": [str(a)]},
+    )
+    folders = SharedCacheFolders([a])
+    assert build_search_dirs(None, "proj", project_id=7, folders=folders)[0] == a / "images/my-team/proj.7"
+
+
+def test_upload_search_with_folders_ignores_the_personal_image_directories(
+    tmp_path: Path, isolated_config_path: Path, capture_logs: list[str]
+) -> None:
+    a = tmp_path / "a"
+    a.mkdir()
+    personal = tmp_path / "personal"
+    personal.mkdir()
+    write_split_config_yaml(
+        isolated_config_path,
+        project_ids={"proj": 7},
+        image_cache={"proj": str(personal)},
+        cache={"images_root": str(tmp_path / "root")},
+        global_sections={"cache_folders": [str(a)]},
+    )
+    folders = SharedCacheFolders([a])
+    assert build_search_dirs(None, "proj", project_id=7, organization="", folders=folders) == [
+        a / "images" / "%empty" / "proj.7"
+    ]
+    assert capture_logs == []
+
+
+def test_upload_search_with_folders_needs_the_project_id(tmp_path: Path) -> None:
+    folders = SharedCacheFolders([tmp_path])
+    with pytest.raises(ValueError, match="project_id"):
+        build_search_dirs(None, "proj", organization="", folders=folders)
+
+
 # ---------------------------------------------------------------------------
 # populate_record_paths
 # ---------------------------------------------------------------------------
@@ -444,3 +533,97 @@ def test_invalid_resolved_path_reports_the_original_frame_name(tmp_path: Path, e
             make_cs_info(prefix="images"),
             cache,
         )
+
+
+def _one_frame() -> ProjectAnnotations:
+    return ProjectAnnotations(annotations=[make_bbox(image_name="1.jpg")], deleted_images=[])
+
+
+def test_image_path_names_first_folder_holding_the_file(tmp_path: Path) -> None:
+    result = _one_frame()
+    a, b = tmp_path / "a", tmp_path / "b"
+    b.mkdir()
+    (b / "1.jpg").write_bytes(b"x")
+    a.mkdir()
+    populate_record_paths(result, make_cs_info(prefix="images"), [a, b])
+    assert result.annotations[0].image_path == str(b / "1.jpg")
+
+
+def test_image_path_prefers_the_earlier_folder_when_several_hold_the_file(tmp_path: Path) -> None:
+    result = _one_frame()
+    a, b = tmp_path / "a", tmp_path / "b"
+    for directory in (a, b):
+        directory.mkdir()
+        (directory / "1.jpg").write_bytes(b"x")
+    populate_record_paths(result, make_cs_info(prefix="images"), (a, b))
+    assert result.annotations[0].image_path == str(a / "1.jpg")
+
+
+def test_image_path_keeps_configured_spelling_of_symlinked_folder(tmp_path: Path) -> None:
+    result = _one_frame()
+    real = tmp_path / "real"
+    real.mkdir()
+    (real / "1.jpg").write_bytes(b"x")
+    link = tmp_path / "mount"
+    link.symlink_to(real, target_is_directory=True)
+    populate_record_paths(result, make_cs_info(prefix="images"), [link])
+    assert result.annotations[0].image_path == str(link / "1.jpg")
+
+
+def test_image_path_empty_when_no_folder_holds_the_file(tmp_path: Path) -> None:
+    result = _one_frame()
+    populate_record_paths(result, make_cs_info(prefix="images"), [tmp_path, tmp_path / "absent"])
+    assert not result.annotations[0].image_path
+    assert result.annotations[0].s3_image_path == "images/1.jpg"
+
+
+def test_image_path_skips_a_symlinked_file_in_a_folder(tmp_path: Path) -> None:
+    result = _one_frame()
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    (tmp_path / "secret").write_bytes(b"secret")
+    (a / "1.jpg").symlink_to(tmp_path / "secret")
+    (b / "1.jpg").write_bytes(b"x")
+    populate_record_paths(result, make_cs_info(prefix="images"), [a, b])
+    assert result.annotations[0].image_path == str(b / "1.jpg")
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid") or os.getuid() == 0, reason="root ignores permissions")
+def test_image_path_skips_an_unreadable_file_in_a_folder(tmp_path: Path) -> None:
+    result = _one_frame()
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    (a / "1.jpg").write_bytes(b"x")
+    (a / "1.jpg").chmod(0o000)
+    (b / "1.jpg").write_bytes(b"x")
+    try:
+        populate_record_paths(result, make_cs_info(prefix="images"), [a, b])
+    finally:
+        (a / "1.jpg").chmod(0o644)
+    assert result.annotations[0].image_path == str(b / "1.jpg")
+
+
+def test_image_path_skips_a_folder_whose_subdirectory_leads_outside(tmp_path: Path) -> None:
+    record = make_bbox(image_name="1.jpg", frame_path="nested/1.jpg")
+    result = ProjectAnnotations(annotations=[record], deleted_images=[])
+    a, b, outside = tmp_path / "a", tmp_path / "b", tmp_path / "outside"
+    a.mkdir()
+    outside.mkdir()
+    (outside / "1.jpg").write_bytes(b"secret")
+    (a / "nested").symlink_to(outside, target_is_directory=True)
+    (b / "nested").mkdir(parents=True)
+    (b / "nested" / "1.jpg").write_bytes(b"x")
+    populate_record_paths(result, make_cs_info(prefix="images"), [a, b])
+    assert record.image_path == str(b / "nested" / "1.jpg")
+
+
+def test_single_directory_image_path_is_still_resolved(tmp_path: Path) -> None:
+    result = _one_frame()
+    real = tmp_path / "real"
+    real.mkdir()
+    (real / "1.jpg").write_bytes(b"x")
+    (tmp_path / "mount").symlink_to(real, target_is_directory=True)
+    populate_record_paths(result, make_cs_info(prefix="images"), tmp_path / "mount")
+    assert result.annotations[0].image_path == str((tmp_path / "real" / "1.jpg").resolve())

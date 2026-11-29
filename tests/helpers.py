@@ -36,17 +36,17 @@ from cveta2.interfaces.cli import CliApp
 from tests.fixtures.fake_cvat_api import FakeCvatApi, job_position_for_status
 from tests.fixtures.fake_cvat_project import (
     FakeProjectConfig,
+    LoadedFixtures,
     build_fake_project,
     task_indices_by_names,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Sequence
+    from collections.abc import Callable, Iterator, Mapping, Sequence
     from pathlib import Path
 
     import pytest
 
-    from tests.fixtures.fake_cvat_project import LoadedFixtures
     from tests.fixtures.fake_s3 import FakeS3Client
 
 CFG: Final = CvatConfig(host="http://fake-cvat", username="test-user", password="test-password")
@@ -138,6 +138,32 @@ def patch_cli_client(
         yield client
 
 
+def listing_api(first: ProjectInfo, *others: ProjectInfo, list_failures: int = 0) -> FakeCvatApi:
+    """Build a fake CVAT whose ``list_projects`` answers ``[first, *others]``.
+
+    Its first *list_failures* calls of ``list_projects`` fail.
+    """
+    api = FakeCvatApi(
+        LoadedFixtures(project=first, tasks=[], labels=[], task_data={}),
+        flaky={"list_projects": list_failures},
+    )
+    api.other_projects = list(others)
+    return api
+
+
+def recording_factory(api: Any, seen: list[CvatConfig]) -> Callable[[CvatConfig], CvatClient]:
+    """Build a ``CvatClient`` constructor for ``patch_cli_client(factory=...)``.
+
+    It appends each configuration it is given to *seen*, then returns a client backed by *api*.
+    """
+
+    def factory(cfg: CvatConfig) -> CvatClient:
+        seen.append(cfg)
+        return CvatClient(cfg, api=api)
+
+    return factory
+
+
 def fetch_all_annotations(
     client: CvatClient,
     project_id: int,
@@ -194,12 +220,14 @@ def write_split_config_yaml(
     path: Path,
     *,
     project_ids: dict[str, int],
+    global_sections: Mapping[str, object] | None = None,
     **sections: Any,
 ) -> Path:
     """Build explicit shared/personal fixtures without weakening legacy loaders.
 
     Tests supply actual fake project IDs; this helper never discovers or invents
     identities. Legacy-input regression tests must continue using write_config_yaml.
+    *global_sections* are merged into the top level of the written global file.
     """
     import copy
 
@@ -224,15 +252,38 @@ def write_split_config_yaml(
             "ignore": [{"id": entry, "name": ""} if isinstance(entry, int) else entry for entry in entries],
         }
     shared_path = path.with_name(path.stem + "-projects.yaml")
-    write_config_yaml(
-        shared_path,
-        schema_version=1,
-        cvat={"host": host, "organization": organization},
-        projects=projects,
-        datasets={},
-    )
+    shared: dict[str, object] = {
+        "schema_version": 1,
+        "cvat": {"host": host, "organization": organization},
+        "projects": projects,
+        "datasets": {},
+    }
+    shared.update(global_sections or {})
+    write_config_yaml(shared_path, **shared)
     personal.update(schema_version=1, global_config=str(shared_path), cvat=cvat)
     return write_config_yaml(path, **personal)
+
+
+def add_cache_folders(global_path: Path, folders: Sequence[Path]) -> None:
+    """Rewrite the global file at *global_path* with *folders* as its ``cache_folders``."""
+    data = yaml.safe_load(global_path.read_text(encoding="utf-8"))
+    data["cache_folders"] = [str(folder) for folder in folders]
+    write_config_yaml(global_path, **data)
+
+
+def detach_to_environment(personal: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Select the global file of *personal* by ``CVETA2_GLOBAL_CONFIG`` instead of its own key.
+
+    *personal* is a file written by ``write_split_config_yaml``; it is rewritten without
+    ``schema_version`` and ``global_config``, so the pre-flight never removes its cache paths.
+    Returns the global file.
+    """
+    raw = yaml.safe_load(personal.read_text(encoding="utf-8"))
+    del raw["schema_version"]
+    shared: Path = personal.parent / raw.pop("global_config")
+    write_config_yaml(personal, **raw)
+    monkeypatch.setenv("CVETA2_GLOBAL_CONFIG", str(shared))
+    return shared
 
 
 def make_image(path: Path, width: int = 640, height: int = 480) -> Path:

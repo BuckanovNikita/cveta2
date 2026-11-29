@@ -11,11 +11,14 @@ from typing import TYPE_CHECKING, Any, override
 from unittest.mock import MagicMock
 
 import pytest
+import yaml
 from botocore.exceptions import NoCredentialsError
 
+from cveta2.adapters.config.project import read_config
 from cveta2.adapters.s3.images import S3ImageReader
 from cveta2.composition.client import FetchContext
 from cveta2.domain.models import ProjectAnnotations
+from cveta2.domain.storage import DownloadStats
 from cveta2.interfaces.cli import CliApp
 from tests.fixtures.fake_s3 import FakeS3Client
 from tests.helpers import (
@@ -24,6 +27,7 @@ from tests.helpers import (
     make_cs_info,
     mock_client_ctx,
     patch_cli_client,
+    write_split_config_yaml,
     write_test_config,
 )
 
@@ -118,3 +122,101 @@ def test_fetch_reports_missing_s3_credentials_without_traceback(
         )
 
     assert_clean_s3_exit(exited, missing, "frames-bucket", "project/raw")
+
+
+def _folders_client() -> MagicMock:
+    client = _fetch_images_client()
+    client.organization = "my-team"
+    client.download_images_to_folders.return_value = DownloadStats(total=0)
+    return client
+
+
+def _folders_config(config: Path, folders: list[Path]) -> None:
+    """Write a configuration whose global file lists *folders* as its shared cache folders."""
+    write_split_config_yaml(
+        config,
+        project_ids={"coco8-dev": 1},
+        cvat={"username": "u", "password": "p"},
+        global_sections={"cache_folders": [str(folder) for folder in folders]},
+    )
+
+
+def test_fetch_never_prompts_for_an_image_directory_with_folders(
+    tmp_path: Path, test_config: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "a").mkdir()
+    _folders_config(test_config, [tmp_path / "a"])
+    monkeypatch.setattr("builtins.input", lambda *_args: pytest.fail("prompted"))
+    mock_client = _folders_client()
+
+    with patch_cli_client(mock_client):
+        CliApp().run(["fetch", "--project", "1", "--output-dir", str(tmp_path / "out")])
+
+    mock_client.download_images.assert_not_called()
+    mock_client.download_images_to_folders.assert_called_once()
+    assert "image_cache" not in read_config(test_config)
+
+
+def test_fetch_task_downloads_into_the_folders_without_prompting(
+    tmp_path: Path, test_config: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "a").mkdir()
+    _folders_config(test_config, [tmp_path / "a"])
+    monkeypatch.setattr("builtins.input", lambda *_args: pytest.fail("prompted"))
+    mock_client = _folders_client()
+
+    with patch_cli_client(mock_client):
+        CliApp().run(["fetch-task", "--project", "1", "--task", "5", "--output-dir", str(tmp_path / "out")])
+
+    mock_client.download_images.assert_not_called()
+    mock_client.download_images_to_folders.assert_called_once()
+    assert "image_cache" not in read_config(test_config)
+
+
+@pytest.mark.parametrize("command", [["fetch"], ["fetch-task", "--task", "5"]])
+def test_images_dir_override_replaces_folders_for_one_run(
+    tmp_path: Path, test_config: Path, command: list[str]
+) -> None:
+    (tmp_path / "a").mkdir()
+    _folders_config(test_config, [tmp_path / "a"])
+    mock_client = _folders_client()
+
+    with patch_cli_client(mock_client):
+        CliApp().run(
+            [*command, "--project", "1", "--output-dir", str(tmp_path / "out"), "--images-dir", str(tmp_path / "x")]
+        )
+
+    mock_client.download_images_to_folders.assert_not_called()
+    assert mock_client.download_images.call_args.args[1] == (tmp_path / "x").resolve()
+    assert not (tmp_path / "a" / "images").exists()
+
+
+def test_no_images_with_folders_downloads_nothing(tmp_path: Path, test_config: Path) -> None:
+    (tmp_path / "a").mkdir()
+    _folders_config(test_config, [tmp_path / "a"])
+    mock_client = _folders_client()
+    mock_client.detect_project_cloud_storage.return_value = make_cs_info(bucket="bkt", prefix="data/proj")
+
+    with patch_cli_client(mock_client):
+        CliApp().run(["fetch", "--project", "1", "--output-dir", str(tmp_path / "out"), "--no-images"])
+
+    mock_client.download_images_to_folders.assert_not_called()
+    mock_client.download_images.assert_not_called()
+    images = yaml.safe_load((tmp_path / "out" / "dataset.yaml").read_text(encoding="utf-8"))["images"]
+    assert images["s3_root"] == ["s3://bkt/data/proj"]
+    assert "local_root" not in images
+    assert not (tmp_path / "a" / "images").exists()
+
+
+def test_fetch_never_recreates_a_missing_first_folder(tmp_path: Path, test_config: Path) -> None:
+    """An unmounted first folder is skipped: nothing is downloaded into a directory made in its place."""
+    (tmp_path / "b").mkdir()
+    _folders_config(test_config, [tmp_path / "a", tmp_path / "b"])
+    mock_client = _folders_client()
+
+    with patch_cli_client(mock_client):
+        CliApp().run(["fetch", "--project", "1", "--output-dir", str(tmp_path / "out")])
+
+    mock_client.download_images.assert_not_called()
+    assert mock_client.download_images_to_folders.call_args.args[1].readable() == (tmp_path / "b",)
+    assert not (tmp_path / "a").exists()

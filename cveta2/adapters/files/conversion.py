@@ -1,6 +1,7 @@
 """Local conversion file access, image discovery, and owned-output lifecycle."""
 
 import json
+from collections.abc import Sequence
 from itertools import product
 from pathlib import Path
 
@@ -13,7 +14,15 @@ from cveta2.adapters.files.dataset import (
     read_text_utf8,
     write_text_utf8,
 )
-from cveta2.adapters.files.image_search import resolve_images
+from cveta2.adapters.files.image_search import (
+    _inside,
+    _warn_unreadable,
+    folder_location,
+    real_directory_below,
+    real_file_below,
+    resolve_images,
+    resolve_images_in_cache_folders,
+)
 from cveta2.adapters.files.materialization import _link_or_copy
 from cveta2.domain.conversion import (
     _IMAGE_EXTENSIONS,
@@ -30,14 +39,20 @@ from cveta2.domain.output import CSV_WRITE_OPTIONS, format_counts_ru
 _STEM_LOOKUP_EXTENSIONS = (*_IMAGE_EXTENSIONS, ".tif")
 
 
-def _image_in_dir_by_stem(directory: Path, stem: str) -> Path | None:
+def _image_in_dir_by_stem(directory: Path, stem: str, folder_root: Path | None = None) -> Path | None:
     """Find ``<stem><ext>`` in *directory* with a case-insensitive suffix.
 
     Fixed probes keep the lookup proportional to the extension list rather
     than the directory size. Preserve lower-, upper- and title-case priority
-    before trying the remaining suffix variants.
+    before trying the remaining suffix variants. With *folder_root*, the
+    shared cache folder *directory* lies in, nothing is reached through a
+    symlink below that root: a linked level is no directory and a linked
+    file is no file.
     """
-    if not directory.is_dir():
+    if folder_root is not None:
+        if not real_directory_below(folder_root, directory):
+            return None
+    elif not directory.is_dir():
         return None
     for ext in _STEM_LOOKUP_EXTENSIONS:
         suffixes = [ext, ext.upper(), ext.title()]
@@ -46,7 +61,8 @@ def _image_in_dir_by_stem(directory: Path, stem: str) -> Path | None:
         )
         for suffix in dict.fromkeys(suffixes):
             candidate = directory / f"{stem}{suffix}"
-            if candidate.is_file():
+            # The directory is real, so only the file itself is left to rule out as a link.
+            if candidate.is_file() if folder_root is None else real_file_below(directory, candidate):
                 return candidate
     return None
 
@@ -55,14 +71,35 @@ def _find_image_by_stem(
     stem: str,
     search_dirs: list[Path],
     subdirs: list[str] | None = None,
+    *,
+    folder_roots: Sequence[Path] = (),
+    closed: set[Path] | None = None,
 ) -> Path | None:
     """Find an image file by stem across search dirs and common extensions.
 
-    Searches flat dirs first, then one level of subdirs.
+    Searches flat dirs first, then one level of subdirs. A directory that
+    lies under one of *folder_roots*, the configured shared cache folders, is
+    searched without following a symlink below that folder's root; when it
+    cannot be read it is reported in a warning and skipped. *closed* keeps
+    such directories between calls, so each is reported and tried once.
     """
     for search_dir in search_dirs:
-        for directory in (search_dir, *(search_dir / sub for sub in subdirs or [])):
-            found = _image_in_dir_by_stem(directory, stem)
+        for typed in (search_dir, *(search_dir / sub for sub in subdirs or [])):
+            location = folder_location(typed, folder_roots)
+            if location is None:
+                found = _image_in_dir_by_stem(typed, stem)
+            else:
+                # Inside a folder the directory is searched as an absolute path without ``..``.
+                folder_root, directory = location
+                if closed is not None and directory in closed:
+                    continue
+                try:
+                    found = _image_in_dir_by_stem(directory, stem, folder_root)
+                except OSError as error:
+                    _warn_unreadable(directory, error)
+                    if closed is not None:
+                        closed.add(directory)
+                    continue
             if found is not None:
                 return found
     return None
@@ -335,7 +372,7 @@ class LocalConversionFiles(LocalDatasetFiles):
     """Concrete effects required by conversion workflows."""
 
     resolve_images = staticmethod(resolve_images)
-    find_image_by_stem = staticmethod(_find_image_by_stem)
+    resolve_images_in_cache_folders = staticmethod(resolve_images_in_cache_folders)
     image_size = staticmethod(_get_image_size)
     write_conversion_csv = staticmethod(_write_csv)
     load_yaml = staticmethod(_load_yaml)
@@ -353,15 +390,49 @@ class LocalConversionFiles(LocalDatasetFiles):
     materialize_image = staticmethod(_link_or_copy)
     write_output_text = staticmethod(write_text_utf8)
 
+    def __init__(self) -> None:
+        """Start with no directory of a shared cache folder known as unreadable."""
+        # Directories that a stem lookup could not read: each is reported once, then skipped.
+        self._closed: set[Path] = set()
+
+    def find_image_by_stem(
+        self,
+        stem: str,
+        search_dirs: list[Path],
+        subdirs: list[str] | None = None,
+        *,
+        folder_roots: Sequence[Path] = (),
+    ) -> Path | None:
+        """Find an image by stem; an unreadable directory of a shared cache folder is reported once per instance."""
+        return _find_image_by_stem(stem, search_dirs, subdirs, folder_roots=folder_roots, closed=self._closed)
+
     @staticmethod
     def dataset_yaml_available(path: Path) -> bool:
         """Check whether the dataset YAML exists."""
         return path.is_file()
 
     @staticmethod
-    def image_available(path: Path) -> bool:
-        """Check whether a declared image exists."""
-        return path.is_file()
+    def image_available(path: Path, *, exclude: Path | None = None, folder_roots: Sequence[Path] = ()) -> bool:
+        """Check whether a declared image exists and its real location is not under *exclude*.
+
+        A path under one of *folder_roots*, the configured shared cache
+        folders, must be a regular file that no symlink below that folder's
+        root leads to; one that cannot be looked at is not available either.
+        Nor is one written with a ``..`` component: the caller reads the path
+        as written, and only a path without ``..`` is read the way it was checked.
+        """
+        location = folder_location(path, folder_roots)
+        if location is None:
+            exists = path.is_file()
+        else:
+            folder_root, checked = location
+            if checked != path:
+                return False
+            try:
+                exists = real_file_below(folder_root, path)
+            except OSError:
+                return False
+        return exists and not _inside(path, exclude.resolve() if exclude is not None else None)
 
     @staticmethod
     def prediction_labels(path: Path) -> list[Path]:

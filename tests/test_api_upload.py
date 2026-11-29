@@ -1,5 +1,6 @@
 """Public API upload contracts."""
 
+import os
 from importlib import import_module
 from typing import TYPE_CHECKING, ClassVar
 
@@ -21,6 +22,7 @@ from tests.helpers import (
     make_cs_info,
     write_config_yaml,
     write_dataset_csv,
+    write_split_config_yaml,
 )
 
 if TYPE_CHECKING:
@@ -242,6 +244,120 @@ class TestUploadApi:
         assert api.writes.job_updates == [
             (result.task_id, "acceptance", "completed"),
         ]
+
+    def test_api_upload_warns_once_for_ignored_personal_paths(
+        self, normal_fake: "LoadedFixtures", tmp_path: "Path", isolated_config_path: "Path", capture_logs: list[str]
+    ) -> None:
+        a = tmp_path / "a"
+        a.mkdir()
+        write_split_config_yaml(
+            isolated_config_path,
+            project_ids={normal_fake.project.name: normal_fake.project.id},
+            cache={"images_root": "/sentinel-root/images"},
+            global_sections={"cache_folders": [str(a)]},
+        )
+        _api, connection = _scoped(normal_fake, cloud_storage=make_cs_info(cs_id=7, bucket="b", prefix="images"))
+
+        cveta2.upload(self._dataset(tmp_path), project=normal_fake.project.id, name="t", connection=connection)
+
+        leftovers = [m for m in capture_logs if "(cache_folders):" in m]
+        assert len(leftovers) == 1
+        assert "/sentinel-root" not in leftovers[0]
+
+    def test_api_upload_searches_the_project_directory_of_a_shared_cache_folder(
+        self, normal_fake: "LoadedFixtures", tmp_path: "Path", isolated_config_path: "Path"
+    ) -> None:
+        fake = normal_fake
+        a = tmp_path / "a"
+        project_dir = a / "images" / "%empty" / f"{fake.project.name}.{fake.project.id}"
+        project_dir.mkdir(parents=True)
+        (project_dir / "b.jpg").write_bytes(b"jpeg")
+        write_split_config_yaml(
+            isolated_config_path,
+            project_ids={fake.project.name: fake.project.id},
+            global_sections={"cache_folders": [str(a)]},
+        )
+        _api, connection = _scoped(fake, cloud_storage=make_cs_info(cs_id=7, bucket="b", prefix="images"))
+
+        cveta2.upload(self._dataset(tmp_path), project=fake.project.id, name="t", connection=connection)
+
+        assert [sorted(call) for call in _RecordingUploader.calls] == [["b.jpg"]]
+
+    @pytest.mark.parametrize("below", ["", "2026-10"])
+    def test_api_upload_never_stages_a_linked_file_of_a_shared_cache_folder(
+        self, normal_fake: "LoadedFixtures", tmp_path: "Path", isolated_config_path: "Path", below: str
+    ) -> None:
+        fake = normal_fake
+        a = tmp_path / "a"
+        project_dir = a / "images" / "%empty" / f"{fake.project.name}.{fake.project.id}"
+        (project_dir / below).mkdir(parents=True, exist_ok=True)
+        private = tmp_path / "private-key"
+        private.write_bytes(b"PRIVATE")
+        (project_dir / below / "a.jpg").symlink_to(private)
+        (project_dir / below / "b.jpg").write_bytes(b"jpeg")
+        write_split_config_yaml(
+            isolated_config_path,
+            project_ids={fake.project.name: fake.project.id},
+            global_sections={"cache_folders": [str(a)]},
+        )
+        _api, connection = _scoped(fake, cloud_storage=make_cs_info(cs_id=7, bucket="b", prefix="images"))
+
+        cveta2.upload(self._dataset(tmp_path), project=fake.project.id, name="t", connection=connection)
+
+        assert _RecordingUploader.calls == [{"b.jpg": project_dir / below / "b.jpg"}]
+
+    def test_api_upload_never_enters_a_linked_project_directory_of_a_shared_cache_folder(
+        self, normal_fake: "LoadedFixtures", tmp_path: "Path", isolated_config_path: "Path", capture_logs: list[str]
+    ) -> None:
+        fake = normal_fake
+        a = tmp_path / "a"
+        outside = tmp_path / "home"
+        outside.mkdir()
+        (outside / "a.jpg").write_bytes(b"PRIVATE")
+        project_dir = a / "images" / "%empty" / f"{fake.project.name}.{fake.project.id}"
+        project_dir.parent.mkdir(parents=True)
+        project_dir.symlink_to(outside, target_is_directory=True)
+        write_split_config_yaml(
+            isolated_config_path,
+            project_ids={fake.project.name: fake.project.id},
+            global_sections={"cache_folders": [str(a)]},
+        )
+        _api, connection = _scoped(fake, cloud_storage=make_cs_info(cs_id=7, bucket="b", prefix="images"))
+
+        cveta2.upload(self._dataset(tmp_path), project=fake.project.id, name="t", connection=connection)
+
+        assert _RecordingUploader.calls == []
+        warnings = [message for message in capture_logs if "общего каталога кэша не читается" in message]
+        assert len(warnings) == 1
+        assert f"{project_dir} " in warnings[0]
+
+    @pytest.mark.skipif(not hasattr(os, "getuid") or os.getuid() == 0, reason="root ignores permissions")
+    def test_api_upload_goes_on_past_an_unreadable_project_directory_of_one_folder(
+        self, normal_fake: "LoadedFixtures", tmp_path: "Path", isolated_config_path: "Path", capture_logs: list[str]
+    ) -> None:
+        fake = normal_fake
+        a, b = tmp_path / "a", tmp_path / "b"
+        relative = f"images/%empty/{fake.project.name}.{fake.project.id}"
+        for root in (a, b):
+            (root / relative).mkdir(parents=True)
+            (root / relative / "b.jpg").write_bytes(root.name.encode())
+        write_split_config_yaml(
+            isolated_config_path,
+            project_ids={fake.project.name: fake.project.id},
+            global_sections={"cache_folders": [str(a), str(b)]},
+        )
+        _api, connection = _scoped(fake, cloud_storage=make_cs_info(cs_id=7, bucket="b", prefix="images"))
+        (a / relative).chmod(0o000)
+        try:
+            result = cveta2.upload(self._dataset(tmp_path), project=fake.project.id, name="t", connection=connection)
+        finally:
+            (a / relative).chmod(0o755)
+
+        assert result.task_id > 0
+        assert _RecordingUploader.calls == [{"b.jpg": b / relative / "b.jpg"}]
+        warnings = [message for message in capture_logs if "общего каталога кэша не читается" in message]
+        assert len(warnings) == 1
+        assert f"{a / relative} " in warnings[0]
 
     def test_image_dirs_are_searched_for_local_files(self, normal_fake: "LoadedFixtures", tmp_path: "Path") -> None:
         """``image_dirs`` only matters through ``build_search_dirs``."""

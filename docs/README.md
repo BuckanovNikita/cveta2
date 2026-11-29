@@ -10,7 +10,7 @@
 
 Настройка:
 
-- [setup](commands/setup.md) — логин и пароль CVAT, подключение общей конфигурации, кэш изображений и аннотаций ([image cache](../GLOSSARY.md), [annotation cache](../GLOSSARY.md)), настройки публикации ([publication settings](../GLOSSARY.md)).
+- [setup](commands/setup.md) — логин и пароль CVAT, подключение общей конфигурации, кэш изображений и аннотаций ([image cache](../GLOSSARY.md), [annotation cache](../GLOSSARY.md)), настройки публикации ([publication settings](../GLOSSARY.md)). Если общая конфигурация задаёт [общие каталоги кэша](images-and-cache.md#общие-каталоги-кэша), личные пути кэша не задаются.
 - [doctor](commands/doctor.md) — проверка конфигурации, ключей S3, подключения ClearML и прав на кэш.
 
 Выгрузка из CVAT:
@@ -55,6 +55,6 @@
   - [0012. Keep a noninteractive Python API behind stable public names](adr/0012-public-python-and-cli-boundaries.md)
 - [Формат данных](dataset-format.md) — столбцы CSV, файлы полной выгрузки ([partition outputs](../GLOSSARY.md)), каталог подготовленного датасета.
 - [Управляемый датасет: полный цикл и файлы](managed-dataset-flow.md) — десять шагов от записи в общей конфигурации до второй версии в ClearML; каталоги и файлы, которые читает и пишет каждый шаг.
-- [Кэш изображений и аннотаций](images-and-cache.md) — кэш изображений, кэш аннотаций (локально и в S3), манифест загрузки ([upload manifest](../GLOSSARY.md)).
+- [Кэш изображений и аннотаций](images-and-cache.md) — кэш изображений, кэш аннотаций (локально и в S3), общие каталоги кэша команды ([shared cache folder](../GLOSSARY.md)), манифест загрузки ([upload manifest](../GLOSSARY.md)).
 - [Python API](python-api.md) — `Connection`, `CvatClient`, исключения, функции без отдельной команды.
 - [Глоссарий продукта](../GLOSSARY.md) — термины разметки, подготовки и публикации датасетов с русскими названиями.

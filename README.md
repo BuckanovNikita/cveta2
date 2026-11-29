@@ -37,12 +37,18 @@ ClearML SDK ставится вместе с пакетом, а его подк�
 
 ## Быстрый старт
 
+Общую конфигурацию команды один раз создаёт тот, кто настраивает cveta2 для команды: `cveta2 setup --global --global-config /team/global-config.yaml --from-cvat --cache-folder /mnt/disk01/cveta2-cache` ([подробнее](docs/commands/setup.md#создание-общего-файла-из-cvat---from-cvat)). Остальные подключают готовый файл:
+
 ```bash
-cveta2 setup --global-config ~/team/project-config.yaml   # подключить общую конфигурацию команды
+cveta2 setup --global-config /team/global-config.yaml     # подключить общую конфигурацию команды
 cveta2 setup                                               # логин, пароль CVAT и пути кэша (в терминале)
 cveta2 doctor                                              # проверить настройки
 cveta2 fetch -p "Retail shelves" -o output/                # выгрузить разметку в CSV, изображения — в кэш
 ```
+
+Если общая конфигурация задаёт общие каталоги кэша ([shared cache folder](GLOSSARY.md)), пути кэша у себя
+задавать не нужно: `cveta2 setup` их не спрашивает, а изображения и кэш аннотаций хранятся в каталогах команды
+(см. [Общие каталоги кэша](docs/images-and-cache.md#общие-каталоги-кэша)).
 
 `fetch` пишет в `output/` четыре CSV-файла; их состав описан в
 [формате данных](docs/dataset-format.md). Перед конвертацией в YOLO или COCO назначьте [split](GLOSSARY.md):

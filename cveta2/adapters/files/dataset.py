@@ -1,5 +1,7 @@
 """CSV writers and record path population shared by fetch/upload workflows."""
 
+import os
+import stat
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -69,10 +71,36 @@ def read_dataset_csv(
     return df
 
 
+def _first_holder(directories: Sequence[Path], local_rel: str, *, original: str) -> str | None:
+    """Name *local_rel* in the first of *directories* that holds it as a regular file this user can read.
+
+    The path keeps the spelling of the directory and is not resolved, so one
+    shared cache folder gives the same ``image_path`` on every machine. A
+    file this user cannot read is skipped, as the image transfers skip it:
+    a later directory may hold a copy that can be opened. A link at the
+    file is skipped, and so is a directory in which a linked subdirectory
+    leads outside it, so a link planted below a project directory of a
+    shared cache folder never becomes a path that ``upload`` or
+    ``convert`` would read. The levels of the directory itself are not
+    walked: a link at one of them (``images``, the organization or the
+    project directory of a shared cache folder) is followed.
+    """
+    for directory in directories:
+        candidate = directory / local_rel
+        try:
+            if not stat.S_ISREG(os.lstat(candidate).st_mode) or not os.access(candidate, os.R_OK):
+                continue
+            _confined_destination(directory, local_rel, original=original)
+        except (OSError, Cveta2Error):
+            continue
+        return str(candidate)
+    return None
+
+
 def populate_record_paths(
     result: ProjectAnnotations,
     cs_info: CloudStorageInfo | None,
-    images_dir: Path | None,
+    images_dir: Path | Sequence[Path] | None,
     ignored_prefix: str | None = None,
 ) -> None:
     """Set ``s3_image_path`` and ``image_path`` on all annotation/deleted records.
@@ -81,6 +109,10 @@ def populate_record_paths(
     the CVAT frame name was nested).  The local path mirrors the S3 layout
     below the storage prefix; with *ignored_prefix* set, only that leading
     key part is stripped instead (keeping more of the S3 hierarchy).
+
+    One directory gives the resolved path of the existing file.  Several
+    directories give the path in the first of them that holds the file,
+    spelled as that directory was given (see :func:`_first_holder`).
 
     Records are per annotation, not per image, so an image carrying ten
     boxes used to cost ten identical ``exists``/``resolve`` pairs.  They are
@@ -97,8 +129,11 @@ def populate_record_paths(
         if images_dir is not None:
             local_rel = _local_name_from_key(key, ignored_prefix or prefix, original=frame_ref)
             if local_rel not in resolved:
-                local = _confined_destination(images_dir, local_rel, original=frame_ref)
-                resolved[local_rel] = str(local.resolve()) if local.exists() else None
+                if isinstance(images_dir, Path):
+                    local = _confined_destination(images_dir, local_rel, original=frame_ref)
+                    resolved[local_rel] = str(local.resolve()) if local.exists() else None
+                else:
+                    resolved[local_rel] = _first_holder(images_dir, local_rel, original=frame_ref)
             found = resolved[local_rel]
             if found is not None:
                 record.image_path = found

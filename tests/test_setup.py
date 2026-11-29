@@ -17,10 +17,9 @@ import yaml
 
 from cveta2.adapters.config.project import (
     SharedConfigConflictError,
-    activate_migration,
     load_global_config,
     load_project_config,
-    migration_proposal,
+    read_config,
     write_shared_project_fields,
 )
 from cveta2.adapters.config.settings import CacheConfig, CvatConfig, ImageCacheConfig
@@ -31,7 +30,14 @@ from cveta2.interfaces.cli import main
 from cveta2.interfaces.commands import setup as setup_cmd
 from cveta2.interfaces.commands.interactive import _questionary, primitives, wizard
 from cveta2.interfaces.commands.setup import run_setup
-from tests.helpers import CFG, mock_client_ctx, parse_cli_args, patch_cli_client, write_config_yaml
+from tests.helpers import (
+    CFG,
+    add_cache_folders,
+    mock_client_ctx,
+    parse_cli_args,
+    patch_cli_client,
+    write_config_yaml,
+)
 
 if TYPE_CHECKING:
     import argparse
@@ -119,7 +125,7 @@ def test_unattended_setup_exits_while_input_pipe_is_still_open(tmp_path: Path) -
 
 
 def _legacy_config(tmp_path: Path) -> Path:
-    """Write a personal config that `--migrate-config` can split without open questions."""
+    """Write an old single-file personal config with one per-project entry."""
     write_config_yaml(
         tmp_path / "projects.yaml",
         organizations=[{"slug": "team", "name": "Team", "projects": [{"id": 7, "name": "Main project"}]}],
@@ -131,7 +137,8 @@ def _legacy_config(tmp_path: Path) -> Path:
     )
 
 
-def test_unattended_migration_exits_while_input_pipe_is_still_open(tmp_path: Path) -> None:
+def test_unattended_migration_never_waits_on_an_open_input_pipe(tmp_path: Path) -> None:
+    """The migration asks nothing: it rewrites the old file, then fails on the missing global file."""
     config = _legacy_config(tmp_path)
     original = config.read_bytes()
     read_fd, write_fd = os.pipe()
@@ -156,10 +163,12 @@ def test_unattended_migration_exits_while_input_pipe_is_still_open(tmp_path: Pat
         )
     assert result.returncode == 1
     assert result.stdout == ""
-    assert "cveta2 setup --help" in result.stderr
     assert "Подтвердить" not in result.stderr
-    assert config.read_bytes() == original
+    assert str(tmp_path / "team.yaml") in result.stderr
     assert not (tmp_path / "team.yaml").exists()
+    backups = list(tmp_path.glob("config.yaml.pre-migration*.bak"))
+    assert [backup.read_bytes() for backup in backups] == [original]
+    assert "sync_roots" not in yaml.safe_load(config.read_text(encoding="utf-8"))
 
 
 def test_setup_with_a_closed_stdin_stream_exits_with_the_hint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -304,21 +313,23 @@ def two_projects(monkeypatch: pytest.MonkeyPatch) -> list[ProjectInfo]:
 
 
 def write_cache_config(config_path: Path, image_cache: dict[str, str]) -> None:
+    """Write a current personal file attached to ``project-config.yaml`` with alpha (1) and beta (2)."""
+    global_file = write_config_yaml(
+        config_path.with_name("project-config.yaml"),
+        schema_version=1,
+        cvat={"host": "http://localhost:8080", "organization": None},
+        projects={"alpha": {"id": 1}, "beta": {"id": 2}},
+    )
     write_config_yaml(
         config_path,
-        cvat={"host": "http://localhost:8080"},
+        schema_version=1,
+        global_config=str(global_file.resolve()),
         image_cache=image_cache,
     )
     write_config_yaml(
         config_path.parent / "projects.yaml",
-        organizations=[
-            {
-                "slug": "",
-                "projects": [{"id": 1, "name": "alpha"}, {"id": 2, "name": "beta"}],
-            }
-        ],
+        organizations=[{"slug": "", "projects": [{"id": 1, "name": "alpha"}, {"id": 2, "name": "beta"}]}],
     )
-    activate_migration(migration_proposal(config_path))
 
 
 def run_wizard(monkeypatch: pytest.MonkeyPatch, config_path: Path, answers: list[str], *extra: str) -> list[str]:
@@ -488,6 +499,16 @@ def test_global_wizard_adds_a_new_project_definition(tmp_path: Path, monkeypatch
     assert gamma.publication is not None
     assert gamma.publication.clearml.dataset == "alpha-ds"
     assert gamma.publication.empty_classes == [12, 13]
+
+
+def test_global_wizard_keys_a_taken_name_by_id(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cfg = tmp_path / "config.yaml"
+    write_cache_config(cfg, {})  # the global file has alpha (1) and beta (2)
+    monkeypatch.setattr(setup_cmd, "resolve_setup_project", lambda *_args: (400, "alpha"))
+    run_wizard(monkeypatch, cfg, _ALPHA_TEAM_ANSWERS, "--global", "-p", "400")
+    projects = load_global_config(cfg).projects
+    assert projects["project-400"].id == 400
+    assert projects["alpha"].id == 1
 
 
 def test_global_wizard_without_changes_leaves_the_file_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -700,3 +721,99 @@ def test_setup_with_closed_stdin_is_a_typed_interactive_error(
 
     assert "CVETA2_NO_INTERACTIVE=true." not in str(caught.value)
     assert not (tmp_path / "config.yaml").exists()
+
+
+def test_personal_wizard_prints_the_creation_command_for_a_missing_global_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_logs: list[str]
+) -> None:
+    config_path = tmp_path / "config.yaml"
+    missing = tmp_path / "team" / "global.yaml"
+    monkeypatch.setattr(setup_cmd, "load_projects_cache", lambda _path: [ProjectInfo(id=1, name="alpha")])
+    patch_password(monkeypatch)
+    # host, organization slug, username, missing global file; then cache root, alpha, tasks root.
+    feed_inputs(monkeypatch, ["", "acme", "user1", str(missing), "", "", ""])
+
+    run_setup(_args(config_path))
+
+    assert not missing.exists()
+    assert not missing.parent.exists()
+    assert "global_config" not in yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    # primitives.path returns the answer expanded and resolved; it creates nothing.
+    assert any("cveta2 setup --global --global-config" in m and str(missing.resolve()) in m for m in capture_logs)
+
+
+@pytest.mark.usefixtures("two_projects")
+def test_personal_wizard_skips_the_cache_stage_with_folders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_info_logs: list[str]
+) -> None:
+    config_path = tmp_path / "config.yaml"
+    write_cache_config(config_path, {})
+    add_cache_folders(config_path.with_name("project-config.yaml"), [tmp_path / "f"])
+    monkeypatch.setattr(setup_cmd, "_ensure_projects_list", lambda *_args: pytest.fail("projects listed"))
+
+    prompts = run_wizard(monkeypatch, config_path, ["user1"])
+
+    assert not any("Корневая директория кэша" in prompt for prompt in prompts)
+    assert len([m for m in capture_info_logs if str(tmp_path / "f") in m and "общих каталогах кэша" in m]) == 1
+    raw = read_config(config_path)
+    assert "cache" not in raw
+    assert not raw.get("image_cache")
+    assert not (tmp_path / "f").exists()
+
+
+def test_personal_wizard_with_project_contacts_no_cvat_with_folders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_path = tmp_path / "config.yaml"
+    write_cache_config(config_path, {})
+    add_cache_folders(config_path.with_name("project-config.yaml"), [tmp_path / "f"])
+    monkeypatch.setattr(setup_cmd, "open_client", lambda *_args, **_kwargs: pytest.fail("CVAT contacted"))
+
+    prompts = run_wizard(monkeypatch, config_path, ["user1"], "-p", "alpha")
+
+    assert len(prompts) == 1
+
+
+def test_personal_wizard_skips_the_cache_stage_after_attaching_in_the_same_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_path = write_config_yaml(
+        tmp_path / "config.yaml", cvat={"host": "http://localhost:8080", "username": "u", "password": "p"}
+    )
+    global_path = write_config_yaml(
+        tmp_path / "team.yaml",
+        schema_version=1,
+        cvat={"host": "http://localhost:8080", "organization": None},
+        projects={},
+        cache_folders=[str(tmp_path / "f")],
+    )
+
+    # host (default kept), organization (empty, confirmed), username, then the path at "Общий YAML проектов"
+    prompts = run_wizard(monkeypatch, config_path, ["", "", "y", "user1", str(global_path)])
+
+    assert not any("Корневая директория кэша" in prompt for prompt in prompts)
+    assert read_config(config_path)["global_config"] == str(global_path.resolve())
+
+
+def test_reset_prints_the_folders_and_exits_zero_without_a_terminal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_info_logs: list[str]
+) -> None:
+    monkeypatch.setenv("CVETA2_NO_INTERACTIVE", "true")
+    config_path = tmp_path / "config.yaml"
+    write_cache_config(config_path, {})
+    add_cache_folders(config_path.with_name("project-config.yaml"), [tmp_path / "f"])
+    before = config_path.read_bytes()
+
+    run_setup(_args(config_path, "--reset"))
+
+    assert len([m for m in capture_info_logs if str(tmp_path / "f") in m and "общих каталогах кэша" in m]) == 1
+    assert config_path.read_bytes() == before
+
+
+def test_reset_without_folders_still_needs_a_terminal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CVETA2_NO_INTERACTIVE", "true")
+    config_path = tmp_path / "config.yaml"
+    write_cache_config(config_path, {})
+
+    with pytest.raises(InteractiveModeRequiredError):
+        run_setup(_args(config_path, "--reset"))

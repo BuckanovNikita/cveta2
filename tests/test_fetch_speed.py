@@ -90,7 +90,7 @@ def test_full_fetch_prunes_from_single_complete_inventory(
         _seed(cache, task_id)
     target = FetchTarget(fake.project.id, fake.project.name, tmp_path / "output")
     options = FetchOptions(completed_only=True, ignore_task_ids={fake.tasks[2].id})
-    deps = fetch_dependencies(target, options)
+    deps = fetch_dependencies(target, options, organization="")
     monkeypatch.setattr(type(deps.caches), "create", lambda *_args, **_kwargs: cache)
 
     fetch_project(
@@ -114,7 +114,7 @@ def test_task_csv_effects_are_opt_in(normal_fake: "LoadedFixtures", tmp_path: Pa
     sentinel.write_bytes(b"pre-existing")
     target = FetchTarget(fake.project.id, fake.project.name, tmp_path)
     options = FetchOptions(use_cache=False, save_tasks=save_tasks)
-    deps = fetch_dependencies(target, options)
+    deps = fetch_dependencies(target, options, organization="")
     files = Mock(wraps=LocalWorkflowFiles())
     client = CvatClient(CvatConfig(), api=FakeCvatApi(fake))
 
@@ -256,7 +256,7 @@ def test_task_summary_reports_skipped_and_incomplete_without_cache(
         client, "fetch_task_through", Mock(side_effect=[(complete, False), TaskSkip.SERVER_ERROR, (incomplete, False)])
     )
     target = FetchTarget(fake.project.id, fake.project.name, tmp_path)
-    deps = fetch_dependencies(target, FetchOptions(use_cache=False))
+    deps = fetch_dependencies(target, FetchOptions(use_cache=False), organization="")
     clock = Mock(side_effect=[100.0, 110.0, 112.0, 120.0, 124.0, 130.0, 135.0, 150.0])
 
     _fetch_and_save_tasks(
@@ -291,7 +291,7 @@ def test_empty_complete_inventory_prunes_every_orphan(
     _seed(cache, 999)
     target = FetchTarget(1, "fake", tmp_path / "out")
     options = FetchOptions()
-    deps = fetch_dependencies(target, options)
+    deps = fetch_dependencies(target, options, organization="")
     monkeypatch.setattr(type(deps.caches), "create", lambda *_args, **_kwargs: cache)
 
     fetch_project(
@@ -315,7 +315,7 @@ def test_numeric_project_fetch_does_not_prune_without_complete_inventory(
     _seed(cache, 999)
     target = FetchTarget(normal_fake.project.id, normal_fake.project.name, tmp_path / "out")
     options = FetchOptions(task_selector=[normal_fake.tasks[0].id])
-    deps = fetch_dependencies(target, options)
+    deps = fetch_dependencies(target, options, organization="")
     monkeypatch.setattr(type(deps.caches), "create", lambda *_args, **_kwargs: cache)
 
     fetch_project(
@@ -336,7 +336,7 @@ def test_deletion_after_inventory_is_pruned_next_run(
     cache = TaskAnnotationCache(tmp_path / "cache")
     target = FetchTarget(normal_fake.project.id, normal_fake.project.name, tmp_path / "out")
     options = FetchOptions()
-    deps = fetch_dependencies(target, options)
+    deps = fetch_dependencies(target, options, organization="")
     monkeypatch.setattr(type(deps.caches), "create", lambda *_args, **_kwargs: cache)
     original_get_issues = api.get_task_issues
 
@@ -377,7 +377,7 @@ def test_empty_task_summary_reports_elapsed_time(tmp_path: Path, capture_info_lo
     client = CvatClient(CvatConfig(), api=api)
     target = FetchTarget(1, "fake", tmp_path)
     deps = replace(
-        fetch_dependencies(target, FetchOptions()),
+        fetch_dependencies(target, FetchOptions(), organization=""),
         clock=Mock(side_effect=[100.0, 107.0]),
     )
 
@@ -408,7 +408,7 @@ def test_incomplete_live_issues_are_reported_and_not_cached(
     cache.get_meta.return_value = None
     target = FetchTarget(normal_fake.project.id, normal_fake.project.name, Path("unused"))
     deps = replace(
-        fetch_dependencies(target, FetchOptions()),
+        fetch_dependencies(target, FetchOptions(), organization=""),
         clock=Mock(side_effect=[100.0, 103.0]),
     )
     stats = _FetchStats(lock=Lock())

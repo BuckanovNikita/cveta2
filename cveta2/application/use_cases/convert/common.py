@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import pandas as pd
 from loguru import logger
 
 from cveta2.application.ports.conversion import ConversionFiles
@@ -71,6 +72,27 @@ class _SizeCache:
         return self._cached
 
 
+def _existing_image_paths(
+    df: pd.DataFrame, files: ConversionFiles, *, exclude: Path, folder_roots: Sequence[Path]
+) -> dict[str, Path]:
+    """Return, per image name, the ``image_path`` of its first row that names an existing file outside *exclude*.
+
+    A path inside one of *folder_roots* that a symlink below the root leads to is not taken.
+    """
+    if "image_path" not in df:
+        return {}
+    found: dict[str, Path] = {}
+    absent: set[str] = set()
+    for name, value in zip(df["image_name"], df["image_path"], strict=True):
+        if name in found or not isinstance(value, str) or value in absent or not Path(value).is_absolute():
+            continue
+        if files.image_available(Path(value), exclude=exclude, folder_roots=folder_roots):
+            found[name] = Path(value)
+        else:
+            absent.add(value)
+    return found
+
+
 def prepare_export(  # noqa: PLR0913
     dataset: str | Path,
     output_dir: str | Path,
@@ -79,10 +101,21 @@ def prepare_export(  # noqa: PLR0913
     files: ConversionFiles,
     link_mode: str,
     label_start: int,
+    cache_images_roots: Sequence[Path] = (),
+    use_image_paths: bool = False,
+    cache_folder_roots: Sequence[Path] = (),
 ) -> ExportContext:
     """Load CSV, validate splits, build label map, and resolve images.
 
     *label_start* controls the first class ID (0 for YOLO, 1 for COCO).
+    *use_image_paths* is set when shared cache folders are configured, also
+    when none of them is available: an image is then first taken from a
+    row's existing ``image_path``. The rest is searched in *image_dirs*, then
+    in *cache_images_roots*, the ``images/`` subtrees of the readable
+    folders, where a name found in more than one project counts as missing.
+    *cache_folder_roots* are all configured shared cache folders: inside
+    them no step takes a file that a symlink below the folder root leads to.
+    A file inside *output_dir* is never taken, by ``image_path`` or by search.
     Raises ``Cveta2Error`` when an image is found in no search directory, so
     an export never starts with an image it cannot place.
     """
@@ -105,7 +138,23 @@ def prepare_export(  # noqa: PLR0913
 
     search_dirs = [Path(directory) for directory in image_dirs or ()]
     # The previous output must never serve as its own image source.
-    found, missing = files.resolve_images(set(df["image_name"].unique()), search_dirs, exclude=out_dir)
+    found = (
+        _existing_image_paths(df, files, exclude=out_dir, folder_roots=cache_folder_roots) if use_image_paths else {}
+    )
+    located, missing = files.resolve_images(
+        set(df["image_name"].unique()) - found.keys(), search_dirs, exclude=out_dir, folder_roots=cache_folder_roots
+    )
+    found.update(located)
+    if cache_images_roots and missing:
+        located, missing, ambiguous = files.resolve_images_in_cache_folders(
+            missing, cache_images_roots, exclude=out_dir
+        )
+        found.update(located)
+        if ambiguous:
+            logger.warning(
+                f"Имена изображений найдены в нескольких каталогах проектов общих каталогов кэша ({ambiguous}) — "
+                "такие изображения считаются ненайденными; укажите --image-dir."
+            )
     if missing:
         raise Cveta2Error(
             f"Ошибка: не найдено {len(missing)} изображений: {preview_names(missing)}. Выгрузка не начата."

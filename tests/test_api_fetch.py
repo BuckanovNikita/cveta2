@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import pandas as pd
 import pytest
+import yaml
 from botocore.exceptions import ClientError
 
 import cveta2
@@ -595,3 +596,155 @@ def test_fetch_forwards_skip_validation(normal_fake: "LoadedFixtures", tmp_path:
             connection=fake_connection(normal_fake),
         )
     assert service.call_args.args[2].skip_validation is enabled
+
+
+# ---------------------------------------------------------------------------
+# Shared cache folders (``cache_folders`` in the global configuration)
+# ---------------------------------------------------------------------------
+
+_IMAGE_NAMES = [
+    "000000000009.jpg",
+    "000000000025.jpg",
+    "000000000030.jpg",
+    "000000000034.jpg",
+    "000000000036.jpg",
+    "000000000042.jpg",
+    "000000000049.jpg",
+    "000000000061.jpg",
+]
+_FOLDER_STORAGE = make_cs_info(bucket="bkt", prefix="data/proj", endpoint_url="")
+
+
+def _folder_bucket(monkeypatch: pytest.MonkeyPatch) -> FakeS3Client:
+    objects = {f"data/proj/{name}": b"IMG" for name in _IMAGE_NAMES}
+    s3 = FakeS3Client(objects, keyed_by_bucket=False)
+    monkeypatch.setattr("cveta2.adapters.s3.download.make_s3_client", lambda _endpoint=None: s3)
+    return s3
+
+
+def _folders_config(config: "Path", fake: "LoadedFixtures", folders: "list[Path]", **sections: object) -> "Path":
+    """Write a configuration whose global file lists *folders* as its shared cache folders."""
+    return write_split_config_yaml(
+        config,
+        project_ids={fake.project.name: fake.project.id},
+        global_sections={"cache_folders": [str(folder) for folder in folders]},
+        **sections,
+    )
+
+
+def test_api_fetch_uses_cache_folders_without_images_dir(
+    normal_fake: "LoadedFixtures", tmp_path: "Path", isolated_config_path: "Path", monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = normal_fake
+    _folder_bucket(monkeypatch)
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    _folders_config(isolated_config_path, fake, [a, b])
+    _api, connection = _scoped(fake, cloud_storage=_FOLDER_STORAGE)
+
+    cveta2.fetch(fake.project.name, tmp_path / "out", connection=connection)
+
+    assert any((tmp_path / "a" / "images").rglob(_IMAGE_NAMES[0]))
+    assert any((tmp_path / "b" / "images").rglob(_IMAGE_NAMES[0]))
+
+
+def test_api_fetch_task_uses_cache_folders_without_images_dir(
+    normal_fake: "LoadedFixtures", tmp_path: "Path", isolated_config_path: "Path", monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = normal_fake
+    _folder_bucket(monkeypatch)
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    _folders_config(isolated_config_path, fake, [a, b])
+    _api, connection = _scoped(fake, cloud_storage=_FOLDER_STORAGE)
+
+    df = cveta2.fetch_task([fake.tasks[0].id], tmp_path / "out", connection=connection)
+
+    assert any((tmp_path / "b" / "images").rglob(_IMAGE_NAMES[0]))
+    paths = [value for value in df["image_path"] if isinstance(value, str) and value]
+    assert paths
+    assert all(path.startswith(str(a / "images")) for path in paths)
+
+
+@pytest.mark.parametrize("entry", _ENTRY_POINTS)
+def test_api_fetch_warns_once_for_ignored_personal_paths(
+    normal_fake: "LoadedFixtures", tmp_path: "Path", isolated_config_path: "Path", entry: str, capture_logs: list[str]
+) -> None:
+    fake = normal_fake
+    (tmp_path / "a").mkdir()
+    _folders_config(isolated_config_path, fake, [tmp_path / "a"], cache={"images_root": "/sentinel-root/images"})
+
+    _api, connection = _scoped(fake)
+
+    _run_entry(entry, fake, tmp_path / "out", connection, download_images=False)
+
+    leftovers = [m for m in capture_logs if "(cache_folders):" in m]
+    assert len(leftovers) == 1
+    assert "cache.images_root" in leftovers[0]
+    assert "/sentinel-root" not in leftovers[0]
+
+
+@pytest.mark.parametrize("entry", _ENTRY_POINTS)
+def test_api_images_dir_overrides_folders(
+    normal_fake: "LoadedFixtures",
+    tmp_path: "Path",
+    isolated_config_path: "Path",
+    monkeypatch: pytest.MonkeyPatch,
+    entry: str,
+) -> None:
+    fake = normal_fake
+    _folder_bucket(monkeypatch)
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    _folders_config(isolated_config_path, fake, [a, b])
+    _api, connection = _scoped(fake, cloud_storage=_FOLDER_STORAGE)
+
+    rows, _tasks = _run_entry(entry, fake, tmp_path / "out", connection, images_dir=tmp_path / "x")
+
+    assert (tmp_path / "x" / _IMAGE_NAMES[0]).read_bytes() == b"IMG"
+    assert not any((a / "images").rglob("*.jpg"))
+    assert not any((b / "images").rglob("*.jpg"))
+    paths = [value for value in rows["image_path"] if isinstance(value, str) and value]
+    assert paths
+    assert all(path.startswith(str(tmp_path / "x")) for path in paths)
+
+
+def test_api_download_disabled_with_folders_downloads_nothing(
+    normal_fake: "LoadedFixtures", tmp_path: "Path", isolated_config_path: "Path", monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``download_images=False`` with shared cache folders: no download, no ``image_path``, no local root."""
+    fake = normal_fake
+    s3 = _folder_bucket(monkeypatch)
+    a = tmp_path / "a"
+    a.mkdir()
+    _folders_config(isolated_config_path, fake, [a])
+    _api, connection = _scoped(fake, cloud_storage=_FOLDER_STORAGE)
+
+    result = cveta2.fetch(fake.project.name, tmp_path / "out", connection=connection, download_images=False)
+
+    assert s3.get_calls == []
+    assert not (a / "images").exists()
+    assert len(result.dataset) > 0
+    assert result.dataset["image_path"].isna().all()
+    images = yaml.safe_load((tmp_path / "out" / "dataset.yaml").read_text(encoding="utf-8"))["images"]
+    assert images["s3_root"] == ["s3://bkt/data/proj"]
+    assert "local_root" not in images
+
+
+def test_fetch_never_recreates_a_missing_first_folder(
+    normal_fake: "LoadedFixtures", tmp_path: "Path", monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unmounted first folder is skipped; the configuration is the one the connection names."""
+    fake = normal_fake
+    _folder_bucket(monkeypatch)
+    (tmp_path / "b").mkdir()
+    config = _folders_config(tmp_path / "explicit.yaml", fake, [tmp_path / "a", tmp_path / "b"])
+    _api, connection = _scoped(fake, cloud_storage=_FOLDER_STORAGE, config_path=config)
+
+    cveta2.fetch(fake.project.name, tmp_path / "out", connection=connection)
+
+    assert any((tmp_path / "b" / "images").rglob(_IMAGE_NAMES[0]))
+    assert not (tmp_path / "a").exists()

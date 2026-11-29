@@ -92,13 +92,16 @@ def _write_dataset_yaml(
     )
 
 
-def convert_to_yolo(
+def convert_to_yolo(  # noqa: PLR0913
     dataset: str | Path,
     output_dir: str | Path,
     *,
     image_dirs: Sequence[str | Path] | None = None,
     files: ConversionFiles,
     link_mode: Literal["auto", "reflink", "hardlink", "symlink", "copy"] = "auto",
+    cache_images_roots: Sequence[Path] = (),
+    use_image_paths: bool = False,
+    cache_folder_roots: Sequence[Path] = (),
 ) -> Path:
     """Convert cveta2 dataset.csv to YOLO detection format.
 
@@ -111,6 +114,9 @@ def convert_to_yolo(
         link_mode=link_mode,
         label_start=0,
         files=files,
+        cache_images_roots=cache_images_roots,
+        use_image_paths=use_image_paths,
+        cache_folder_roots=cache_folder_roots,
     )
 
     files.validate_yolo_output(ctx)
@@ -257,12 +263,18 @@ def _from_yolo_dataset(
 
 
 def _prediction_images(
-    input_dir: Path, search_dirs: list[Path], unreadable: list[Path], *, files: ConversionFiles
+    input_dir: Path,
+    search_dirs: list[Path],
+    unreadable: list[Path],
+    *,
+    files: ConversionFiles,
+    folder_roots: Sequence[Path],
 ) -> list[tuple[list[list[float]], Path]]:
     """Pair the boxes of every non-empty prediction file with its image, in file order.
 
-    Raises ``Cveta2Error`` when a prediction file has no image, before any
-    image is read.
+    Inside *folder_roots*, the configured shared cache folders, an image a
+    symlink leads to is not taken. Raises ``Cveta2Error`` when a prediction
+    file has no image, before any image is read.
     """
     label_files = files.prediction_labels(input_dir)
     if not label_files:
@@ -274,7 +286,9 @@ def _prediction_images(
         labels = _labels_or_skip(label_path, unreadable, files=files)
         if not labels:
             continue
-        img_path = files.find_image_by_stem(label_path.stem, [input_dir, *search_dirs], subdirs=["images"])
+        img_path = files.find_image_by_stem(
+            label_path.stem, [input_dir, *search_dirs], subdirs=["images"], folder_roots=folder_roots
+        )
         if img_path is None:
             missing.append(label_path.stem)
         else:
@@ -294,12 +308,13 @@ def _from_yolo_predictions(  # noqa: PLR0913
     image_dirs: Sequence[str | Path] | None,
     read_all_sizes: bool,
     files: ConversionFiles,
+    folder_roots: Sequence[Path],
 ) -> None:
     """Convert bare YOLO prediction .txt files to CSV."""
     class_names = files.load_class_names(names_file) if names_file else {}
     search_dirs = [Path(directory) for directory in image_dirs or ()]
     unreadable: list[Path] = []
-    predictions = _prediction_images(input_dir, search_dirs, unreadable, files=files)
+    predictions = _prediction_images(input_dir, search_dirs, unreadable, files=files, folder_roots=folder_roots)
 
     sizes = _SizeCache(files=files, read_all=read_all_sizes)
 
@@ -336,9 +351,12 @@ def convert_from_yolo(  # noqa: PLR0913
     names_file: str | Path | None = None,
     read_all_sizes: bool = True,
     image_dirs: Sequence[str | Path] | None = None,
+    cache_folder_roots: Sequence[Path] = (),
 ) -> Path:
     """Convert YOLO detection format to cveta2 CSV.
 
+    *cache_folder_roots* are the configured shared cache folders: prediction
+    mode takes no image inside them that a symlink below the root leads to.
     Returns the output CSV path.
     """
     in_dir = Path(input_dir)
@@ -363,5 +381,6 @@ def convert_from_yolo(  # noqa: PLR0913
             image_dirs=image_dirs,
             read_all_sizes=read_all_sizes,
             files=files,
+            folder_roots=cache_folder_roots,
         )
     return output_path

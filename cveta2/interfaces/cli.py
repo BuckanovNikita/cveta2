@@ -4,13 +4,14 @@ import argparse
 import sys
 from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, version
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from loguru import logger
 from pydantic import ValidationError
 
 from cveta2.composition.runtime import cli_external_failures
 from cveta2.domain.errors import Cveta2Error
+from cveta2.interfaces.commands._preflight import migrate_before_command
 from cveta2.interfaces.commands.convert import configure_convert, run_convert
 from cveta2.interfaces.commands.doctor import configure_doctor, run_doctor
 from cveta2.interfaces.commands.fetch import (
@@ -58,9 +59,12 @@ class OperationalFailure:
 
 @dataclass(frozen=True, slots=True)
 class CommandSpec:
-    """One CLI subcommand: name, help, argument wiring and handler.
+    """One CLI subcommand: name, help, argument wiring, handler and pre-flight mode.
 
     Without *operational_failure* a failed command ends with its message and status 1.
+    ``preflight`` says what a blocked migration of the personal file does before the handler:
+    ``"stop"`` ends the command as any other failure of it does, and ``"warn"`` (commands that
+    never read the personal file) only warns.
     """
 
     name: str
@@ -69,6 +73,7 @@ class CommandSpec:
     configure: "Callable[[argparse.ArgumentParser], None] | None" = None
     subcommands: "tuple[CommandSpec, ...]" = ()
     operational_failure: OperationalFailure | None = None
+    preflight: Literal["stop", "warn"] = "stop"
 
 
 def _command_specs() -> "tuple[CommandSpec, ...]":
@@ -91,12 +96,14 @@ def _command_specs() -> "tuple[CommandSpec, ...]":
             "Проверить CSV или подготовить набор.",
             run_verify,
             configure_verify,
+            preflight="warn",
         ),
         CommandSpec(
             "upload-dataset",
             "Опубликовать проверенный набор в ClearML.",
             run_upload_dataset,
             configure_upload_dataset,
+            preflight="warn",
         ),
         CommandSpec(
             "fetch",
@@ -134,6 +141,7 @@ def _command_specs() -> "tuple[CommandSpec, ...]":
             "Merge two dataset CSV files. For images in both, new annotations win.",
             run_merge,
             configure_merge,
+            preflight="warn",
         ),
         CommandSpec(
             "ignore",
@@ -211,7 +219,9 @@ def _register(
         for sub in spec.subcommands:
             _register(nested, sub)
     else:
-        parser.set_defaults(handler=spec.handler, operational_failure=spec.operational_failure)
+        parser.set_defaults(
+            handler=spec.handler, operational_failure=spec.operational_failure, preflight=spec.preflight
+        )
 
 
 class CliApp:
@@ -231,6 +241,7 @@ class CliApp:
             # A checkout can run with just the dependencies installed.
             installed_version = "cveta2 (uninstalled source tree)"
         parser.add_argument("--version", action="version", version=installed_version)
+        parser.set_defaults(personal_migration=None)
         subparsers = parser.add_subparsers(dest="command", required=True)
         for spec in _command_specs():
             _register(subparsers, spec)
@@ -246,11 +257,15 @@ class CliApp:
         ``operational_failure`` logs them under its caption and exits with its
         status instead.  External SDK failures (S3) are translated to such
         errors first; the Python API keeps raising them unchanged.
+        An older personal file is migrated first (``args.personal_migration``);
+        a blocked migration ends the command like any other failure of it.
         """
         handler: Callable[[argparse.Namespace], None] = args.handler
         failure: OperationalFailure | None = args.operational_failure
         try:
             with cli_external_failures():
+                mode: Literal["stop", "warn"] = getattr(args, "preflight", "stop")
+                args.personal_migration = migrate_before_command(args, obstacle=mode)
                 handler(args)
         except (Cveta2Error, ValidationError, OSError) as error:
             if failure is not None:

@@ -1,6 +1,6 @@
 """Filesystem contract for task outputs and upload image lookup."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Protocol
 
@@ -30,7 +30,7 @@ class FetchFiles(Protocol):
         self,
         result: ProjectAnnotations,
         cs_info: CloudStorageInfo | None,
-        images_dir: Path | None,
+        images_dir: Path | Sequence[Path] | None,
         ignored_prefix: str | None = None,
     ) -> None:
         """Populate downloaded image paths after annotation caching."""
@@ -66,8 +66,15 @@ class UploadFiles(Protocol):
         """Read excluded frame names from the optional CSV."""
         ...
 
-    def resolve_images(self, image_names: Iterable[str], search_dirs: list[Path]) -> tuple[dict[str, Path], list[str]]:
-        """Find local named images in ordered search directories."""
+    def resolve_images(
+        self, image_names: Iterable[str], search_dirs: list[Path], *, folder_roots: Sequence[Path] = ()
+    ) -> tuple[dict[str, Path], list[str]]:
+        """Find local named images in ordered search directories.
+
+        A directory under one of *folder_roots*, the configured shared cache
+        folders, is searched without following a symlink below that root, and
+        is skipped with a warning when it cannot be read.
+        """
         ...
 
 

@@ -40,6 +40,19 @@ def test_build_draft_matches_design_example() -> None:
     )
 
 
+def test_draft_lists_every_folder_directory_in_order() -> None:
+    dirs = [Path("/mnt/disk01/cveta2-cache/images/o/p.7"), Path("/mnt/disk02/cveta2-cache/images/o/p.7")]
+    draft = build_draft(publication(), STORAGE, dirs)
+    assert draft.images is not None
+    assert draft.images.local_root == [str(d) for d in dirs]
+
+
+def test_draft_without_any_folder_directory_has_no_local_root() -> None:
+    draft = build_draft(publication(), STORAGE, [])
+    assert draft.images is not None
+    assert draft.images.local_root == []
+
+
 def test_build_draft_prefers_configured_output_uri_and_s3_roots() -> None:
     settings = publication("s3://other/.clearml").model_copy(update={"s3_roots": ["s3://x/y"]})
     draft = build_draft(settings, STORAGE, None)

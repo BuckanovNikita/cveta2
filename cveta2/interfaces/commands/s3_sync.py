@@ -9,8 +9,12 @@ from cveta2.composition.configuration import (
     ImageCacheConfig,
     images_cache_dir_from,
     optional_global_config,
+    resolve_cache_locations,
 )
-from cveta2.domain.errors import Cveta2Error
+from cveta2.composition.files import open_cache_folders
+from cveta2.composition.workflows import project_cloud_storage
+from cveta2.domain.cache_folders import project_images_relpath
+from cveta2.domain.errors import CacheFoldersUnavailableError, Cveta2Error
 from cveta2.interfaces.commands._bootstrap import open_client
 from cveta2.interfaces.commands._helpers import (
     resolve_project_and_cloud_storage,
@@ -18,9 +22,11 @@ from cveta2.interfaces.commands._helpers import (
 
 if TYPE_CHECKING:
     import argparse
-    from pathlib import Path
+    from pathlib import Path, PurePosixPath
 
+    from cveta2.application.ports.cache_folders import CacheFolders
     from cveta2.composition.client import CvatClient
+    from cveta2.composition.configuration import CacheLocations
     from cveta2.domain.storage import CloudStorageInfo
 
 
@@ -32,7 +38,8 @@ def configure_s3_sync(parser: "argparse.ArgumentParser") -> None:
     add_project_arg(
         parser,
         help_text=(
-            "Sync only this project (name from image_cache config). If omitted, syncs every configured project."
+            "Sync only this project (name from image_cache config). If omitted, syncs every configured project. "
+            "Required when the global configuration lists cache_folders."
         ),
     )
     parser.add_argument(
@@ -49,10 +56,16 @@ def configure_s3_sync(parser: "argparse.ArgumentParser") -> None:
 
 
 class SyncTarget(NamedTuple):
-    """Where one project's images live locally, and how to lay them out."""
+    """Where one project's images live locally, and how to lay them out.
 
-    cache_dir: "Path"
+    With shared cache folders there is no single directory: the images go to
+    *relative_dir* of every folder in *folders*.
+    """
+
+    cache_dir: "Path | None"
     ignored_prefix: str | None
+    folders: "CacheFolders | None" = None
+    relative_dir: "PurePosixPath | None" = None
 
 
 def _sync_target(
@@ -69,7 +82,16 @@ def run_s3_sync(args: "argparse.Namespace") -> None:
     if args.root and not project_filter:
         raise Cveta2Error("Ошибка: --root требует явного указания проекта через --project.")
 
-    failures = _sync_one(project_filter, args.root) if project_filter else _sync_all(args.root)
+    locations = resolve_cache_locations()
+    if not locations.configured:
+        failures = _sync_one(project_filter, args.root) if project_filter else _sync_all(args.root)
+    elif project_filter:
+        failures = _sync_one_to_folders(project_filter, args.root, locations)
+    else:
+        raise Cveta2Error(
+            "Ошибка: заданы общие каталоги кэша (cache_folders) — s3-sync синхронизирует один проект: "
+            "укажите --project P."
+        )
     if failures:
         raise Cveta2Error("\n".join(failures))
 
@@ -89,6 +111,42 @@ def _sync_one(project_filter: str, sync_root: "str | None") -> list[str]:
                 f"в конфигурацию (cveta2 setup --images-root PATH или "
                 f"cveta2 setup -p <проект> --images-dir PATH)."
             )
+        failure = _sync_project(client, project_id, project_name, cs_info, target)
+    return [failure] if failure else []
+
+
+def _storage_root(cs_info: "CloudStorageInfo | None") -> tuple[str, str] | None:
+    """Name the bucket and prefix a storage reads, however the prefix was spelled."""
+    return (cs_info.bucket, cs_info.prefix.strip("/")) if cs_info is not None else None
+
+
+def _sync_one_to_folders(project_filter: str, sync_root: "str | None", locations: "CacheLocations") -> list[str]:
+    """Sync the requested project into every shared cache folder; return its failure, if any.
+
+    The project's directory is named by the organization the project was
+    found in, so an ``ORG/PROJECT`` spec fills that organization's directory.
+    """
+    with open_client() as client:
+        project_id, project_name, cs_info = resolve_project_and_cloud_storage(
+            client, project_filter, sync_root=sync_root
+        )
+        folders = open_cache_folders(locations=locations)
+        if folders is None:
+            raise CacheFoldersUnavailableError(
+                "No shared cache folder in cache_folders can be written; "
+                "check permissions and free space: cveta2 doctor"
+            )
+        folders.require(write=True)
+        if sync_root and _storage_root(cs_info) != _storage_root(
+            project_cloud_storage(client, project_id, project_name)
+        ):
+            logger.warning(
+                "--root отличается от корня синхронизации проекта: "
+                "общие каталоги кэша получат объекты из другого корня."
+            )
+        relative_dir = project_images_relpath(client.organization or "", project_name, project_id)
+        ignored_prefix = CacheConfig.load().for_project(project_name, project_id).ignored_prefix
+        target = SyncTarget(None, ignored_prefix, folders, relative_dir)
         failure = _sync_project(client, project_id, project_name, cs_info, target)
     return [failure] if failure else []
 
@@ -160,12 +218,23 @@ def _sync_project(
     if cs_info is None:
         logger.warning(f"Проект {project_name!r}: cloud storage не найден — пропускаем.")
         return None
-    stats = client.sync_project_images(
-        project_id,
-        target.cache_dir,
-        project_cloud_storage=cs_info,
-        ignored_prefix=target.ignored_prefix,
-    )
+    if target.folders is not None and target.relative_dir is not None:
+        stats = client.sync_project_images_to_folders(
+            project_id,
+            target.folders,
+            target.relative_dir,
+            project_cloud_storage=cs_info,
+            ignored_prefix=target.ignored_prefix,
+        )
+    elif target.cache_dir is not None:
+        stats = client.sync_project_images(
+            project_id,
+            target.cache_dir,
+            project_cloud_storage=cs_info,
+            ignored_prefix=target.ignored_prefix,
+        )
+    else:
+        raise TypeError("SyncTarget needs cache_dir, or folders with relative_dir")
     logger.info(f"Проект {project_name!r}: {stats.summary()}")
     if not stats.failed:
         return ""

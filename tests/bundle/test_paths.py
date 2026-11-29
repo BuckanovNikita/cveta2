@@ -36,12 +36,61 @@ def test_malformed_or_relative_image_paths_block(value: object) -> None:
         LocalRoots().uncovered_paths(pd.DataFrame({"image_path": [value]}), ImageRoots())
 
 
-def test_every_root_is_checked(tmp_path: Path) -> None:
-    with pytest.raises(UploadError):
-        LocalRoots().uncovered_paths(
-            pd.DataFrame({"image_path": [str(tmp_path / "image.png")]}),
-            ImageRoots(local_root=[str(tmp_path), str(tmp_path / "missing")]),
-        )
+def test_every_root_is_checked_and_an_unused_missing_root_is_skipped(tmp_path: Path, capture_logs: list[str]) -> None:
+    frame = pd.DataFrame({"image_path": [str(tmp_path / "image.png")]})
+    roots = ImageRoots(local_root=[str(tmp_path), str(tmp_path / "missing")])
+    assert LocalRoots().uncovered_paths(frame, roots) == []
+    assert len([m for m in capture_logs if str(tmp_path / "missing") in m]) == 1
+
+
+def test_unavailable_root_without_rows_is_skipped_with_one_warning(tmp_path: Path, capture_logs: list[str]) -> None:
+    frame = pd.DataFrame({"image_path": [str(tmp_path / "image.png")]})
+    usable = LocalRoots().usable_local_roots(frame, [str(tmp_path), str(tmp_path / "missing")])
+    assert usable == [str(tmp_path.resolve())]
+    assert len([m for m in capture_logs if str(tmp_path / "missing") in m]) == 1
+
+
+def test_unavailable_root_holding_a_row_is_reported_as_today(tmp_path: Path) -> None:
+    frame = pd.DataFrame({"image_path": [str(tmp_path / "missing" / "image.png")]})
+    with pytest.raises(UploadError, match="Cannot use local root"):
+        LocalRoots().usable_local_roots(frame, [str(tmp_path / "missing")])
+
+
+@pytest.mark.parametrize("row_spelling", ["real", "configured"])
+def test_unavailable_root_spelled_through_a_link_holds_a_row_of_either_spelling(
+    tmp_path: Path, capture_logs: list[str], row_spelling: str
+) -> None:
+    real = tmp_path / "disk" / "cache"
+    link = tmp_path / "mnt-cache"
+    # The disk is not mounted: the link is there, its target is gone.
+    link.symlink_to(real, target_is_directory=True)
+    # Single-directory fetch writes the resolved path; the draft keeps the root as configured.
+    row = {"real": real, "configured": link}[row_spelling] / "x.jpg"
+    frame = pd.DataFrame({"image_path": [str(row)]})
+    for root in (str(link), str(real)):
+        with pytest.raises(UploadError, match="Cannot use local root"):
+            LocalRoots().uncovered_paths(frame, ImageRoots(local_root=[root]))
+    assert [message for message in capture_logs if "корень пропущен" in message] == []
+
+
+def test_unavailable_relative_root_holds_a_row_below_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_logs: list[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    frame = pd.DataFrame({"image_path": [str(tmp_path / "missing" / "x.jpg")]})
+    with pytest.raises(UploadError, match="Cannot use local root"):
+        LocalRoots().usable_local_roots(frame, ["missing"])
+    assert capture_logs == []
+
+
+def test_a_frame_without_image_path_holds_no_rows(tmp_path: Path) -> None:
+    assert LocalRoots().usable_local_roots(pd.DataFrame({"x": [1]}), [str(tmp_path / "missing")]) == []
+
+
+@pytest.mark.parametrize("root", ["", "bad\x00root"])
+def test_an_empty_or_malformed_root_is_reported_as_today(root: str) -> None:
+    with pytest.raises(UploadError, match="nonempty directory paths"):
+        LocalRoots().usable_local_roots(pd.DataFrame({"x": [1]}), [root])
 
 
 def test_s3_roots_are_independent_and_boundary_checked() -> None:

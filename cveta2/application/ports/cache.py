@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
+from cveta2.application.ports.cache_folders import CacheFolders
 from cveta2.application.ports.dtos import RawAnnotations, RawDataMeta, RawIssue, RawJob
 from cveta2.application.settings import CacheProjectSettings
 from cveta2.domain.models import TaskInfo
@@ -83,8 +84,13 @@ class CacheFactory(Protocol):
         settings: CacheProjectSettings,
         *,
         local_only: bool = False,
+        folders: CacheFolders | None = None,
     ) -> TaskCache:
-        """Build a project cache, optionally restricting it to local files."""
+        """Build a project cache, optionally restricting it to local files.
+
+        *folders* are the shared cache folders of the command; with them
+        the entries live in every folder and not in the personal directory.
+        """
         ...
 
 

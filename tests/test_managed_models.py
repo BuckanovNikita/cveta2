@@ -420,7 +420,7 @@ def test_existing_definition_fingerprint_is_unchanged() -> None:
     assert _fingerprints()[1] == "0ae2d127ec5a4fad5f76e52ae031b7c83de2d81c30420d71bdb0f9b13689936e"
 
 
-_COLLISION = "ClearML destination pairs must be unique: Retail/Datasets/retail-shelves"
+_COLLISION = "ClearML destination pairs must be unique"
 
 
 def _shelves_dataset(clearml: dict[str, str]) -> dict[str, Any]:
@@ -433,13 +433,23 @@ def _shelves_dataset(clearml: dict[str, str]) -> dict[str, Any]:
 
 def test_destination_pairs_unique_across_projects_and_datasets() -> None:
     raw = _global(datasets={"shelves": _shelves_dataset({"project": "Retail/Datasets", "dataset": "retail-shelves"})})
-    with pytest.raises(ValidationError, match=_COLLISION):
+    with pytest.raises(ValidationError, match=_COLLISION) as caught:
         ProjectConfig.model_validate(raw)
+    # The rule is named without the ClearML names, which are input values.
+    assert caught.value.errors()[0]["msg"] == f"Value error, {_COLLISION}"
 
     raw = _global()
     raw["projects"]["second"] = {"id": 124, "publication": copy.deepcopy(_PUBLICATION)}
     with pytest.raises(ValidationError, match=_COLLISION):
         ProjectConfig.model_validate(raw)
+
+
+def test_unknown_source_project_is_refused_without_naming_it() -> None:
+    dataset = _shelves_dataset({"project": "Other", "dataset": "other"})
+    dataset["sources"] = [{"name": "retail", "type": "cvat", "project": "sentinel-key"}]
+    with pytest.raises(ValidationError) as caught:
+        ProjectConfig.model_validate(_global(datasets={"shelves": dataset}))
+    assert caught.value.errors()[0]["msg"] == "Value error, Unknown shared project in a dataset source"
 
 
 def test_dataset_clearml_accepts_optional_output_uri() -> None:

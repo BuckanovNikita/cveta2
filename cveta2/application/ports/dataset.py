@@ -28,7 +28,7 @@ class DatasetFiles(Protocol):
         self,
         result: ProjectAnnotations,
         cs_info: CloudStorageInfo | None,
-        images_dir: Path | None,
+        images_dir: Path | Sequence[Path] | None,
         ignored_prefix: str | None = None,
     ) -> None:
         """Resolve annotation record paths against local images."""

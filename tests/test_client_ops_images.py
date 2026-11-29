@@ -9,11 +9,14 @@ already, so the fallback branch and the prefix argument were unpinned.
 
 from __future__ import annotations
 
+from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock
 
+from cveta2.adapters.files.cache_folders import SharedCacheFolders
 from cveta2.application.ports.cvat import CvatApiPort
 from cveta2.domain.models import ProjectAnnotations
+from cveta2.domain.storage import DownloadStats
 from tests.fixtures.fake_s3 import FakeS3Client
 from tests.helpers import client_with_api, make_bbox, make_cs_info
 
@@ -162,3 +165,76 @@ class TestSyncProjectImagesStorageResolution:
         api.get_project_cloud_storage.assert_called_once_with(11)
         assert (stats.total, stats.downloaded) == (1, 1)
         assert (tmp_path / "a.jpg").read_bytes() == b"A"
+
+
+def test_download_images_to_folders_detects_project_storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _bucket(monkeypatch, {"data/img.jpg": b"img"})
+    client, api = _client(detected=make_cs_info(bucket="bkt", prefix="data"))
+    (tmp_path / "a").mkdir()
+    folders = SharedCacheFolders([tmp_path / "a"])
+    stats = client.download_images_to_folders(_one_image(), folders, PurePosixPath("images/o/p.7"), project_id=7)
+    assert stats.downloaded == 1
+    assert (tmp_path / "a" / "images" / "o" / "p.7" / "img.jpg").read_bytes() == b"img"
+    api.get_project_cloud_storage.assert_called_once_with(7)
+
+
+def test_download_images_to_folders_uses_the_given_storage_and_prefix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _bucket(monkeypatch, {"raw/sub/b.jpg": b"B"})
+    client, api = _client(detected=_EMPTY_STORAGE)
+    folders = SharedCacheFolders([tmp_path])
+    stats = client.download_images_to_folders(
+        _one_image("b.jpg"),
+        folders,
+        PurePosixPath("images/o/p.7"),
+        project_id=7,
+        project_cloud_storage=make_cs_info(bucket="bkt", prefix="raw/sub"),
+        ignored_prefix="raw",
+    )
+    assert stats.downloaded == 1
+    assert (tmp_path / "images" / "o" / "p.7" / "sub" / "b.jpg").read_bytes() == b"B"
+    api.get_project_cloud_storage.assert_not_called()
+
+
+def test_download_images_to_folders_without_a_project_id_detects_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _bucket(monkeypatch, {"data/img.jpg": b"img"})
+    client, api = _client()
+    stats = client.download_images_to_folders(_one_image(), SharedCacheFolders([tmp_path]), PurePosixPath("images/o/p"))
+    assert (stats.downloaded, stats.failed) == (0, 1)
+    api.get_project_cloud_storage.assert_not_called()
+
+
+def test_sync_project_images_to_folders_skips_a_project_without_storage(tmp_path: Path) -> None:
+    client, _api = _client(detected=None)
+    folders = SharedCacheFolders([tmp_path])
+    assert client.sync_project_images_to_folders(7, folders, PurePosixPath("images/o/p.7")) == DownloadStats(total=0)
+
+
+def test_sync_project_images_to_folders_fills_the_folders_from_the_detected_storage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_info_logs: list[str]
+) -> None:
+    _bucket(monkeypatch, {"synced/sub/a.jpg": b"A"})
+    client, api = _client(detected=make_cs_info(bucket="bkt", prefix="synced"))
+    folders = SharedCacheFolders([tmp_path, tmp_path / "absent"])
+    stats = client.sync_project_images_to_folders(11, folders, PurePosixPath("images/o/p.11"), ignored_prefix="synced")
+    assert stats == DownloadStats(downloaded=1, total=1)
+    assert (tmp_path / "images" / "o" / "p.11" / "sub" / "a.jpg").read_bytes() == b"A"
+    api.get_project_cloud_storage.assert_called_once_with(11)
+    assert len([m for m in capture_info_logs if "в общие каталоги кэша (1)" in m]) == 1
+
+
+def test_sync_project_images_to_folders_uses_the_given_storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _bucket(monkeypatch, {"other/a.jpg": b"A"})
+    client, api = _client(detected=_EMPTY_STORAGE)
+    stats = client.sync_project_images_to_folders(
+        11,
+        SharedCacheFolders([tmp_path]),
+        PurePosixPath("images/o/p.11"),
+        project_cloud_storage=make_cs_info(bucket="bkt", prefix="other"),
+    )
+    assert stats.downloaded == 1
+    assert (tmp_path / "images" / "o" / "p.11" / "a.jpg").read_bytes() == b"A"
+    api.get_project_cloud_storage.assert_not_called()

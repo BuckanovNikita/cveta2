@@ -11,27 +11,33 @@ import yaml
 from loguru import logger
 from pydantic import BaseModel, Field, PrivateAttr, field_validator
 
+from cveta2.adapters.config.cache_locations import resolve_cache_locations
 from cveta2.adapters.config.project import (
     config_yaml_bytes,
     optional_global_config,
     optional_project_config,
+    require_current_layout,
     write_personal_file,
     write_shared_project_fields,
 )
+from cveta2.adapters.files.cache_folders import folder_state
 from cveta2.application.settings import (
     CacheProjectSettings,
     IgnoredTask,
     _none_if_falsy,
 )
+from cveta2.domain.cache_folders import encode_cache_component
 from cveta2.domain.errors import (
     Cveta2Error,
     InteractiveModeRequiredError,
     MissingCredentialsError,
 )
-from cveta2.domain.managed.models import ManagedError, MigrationRequired, ProjectConfig, ProjectDefinition
+from cveta2.domain.managed.models import CvatIdentity, ManagedError, MigrationRequired, ProjectConfig, ProjectDefinition
 
 CONFIG_DIR = Path.home() / ".config" / "cveta2"
 CONFIG_PATH = CONFIG_DIR / "config.yaml"
+# Personal files whose leftover CVAT address was already reported in this process.
+_ADDRESS_WARNED: set[Path] = set()
 
 
 def _env_flag(name: str, expected: str) -> bool:
@@ -460,7 +466,11 @@ class CvatConfig(BaseModel):
 
     @classmethod
     def from_file(cls, path: Path = CONFIG_PATH) -> Self:
-        """Load config from a YAML file.  Returns empty config if file is missing."""
+        """Load config from a YAML file.  Returns empty config if file is missing.
+
+        An older personal layout raises :class:`MigrationRequired`; the file is not changed.
+        """
+        require_current_layout(path)
         cfg = cls._from_cvat_section(_load_raw_yaml(path))
         cfg._source_path = path  # noqa: SLF001 - this factory owns the model source
         if cfg.password:
@@ -503,7 +513,11 @@ class CvatConfig(BaseModel):
 
     @classmethod
     def load(cls, config_path: Path | None = None, *, project_path: Path | None = None) -> "CvatConfig":
-        """Merge preset, file, and env: preset < file < env."""
+        """Merge preset, file, and env: preset < file < env.
+
+        With a global file selected, its CVAT address wins; a leftover personal
+        address is reported once per personal file in a process.
+        """
         preset_data = _load_preset_data()
         preset_cfg = cls._from_cvat_section(preset_data)
         path = get_config_path(config_path)
@@ -516,9 +530,29 @@ class CvatConfig(BaseModel):
                 env_cfg.organization is not None and env_cfg.organization != identity.organization
             ):
                 raise ManagedError("CVAT identity environment overrides conflict with shared project configuration")
+            if (file_cfg.host or file_cfg.organization) and path not in _ADDRESS_WARNED:
+                _ADDRESS_WARNED.add(path)
+                logger.warning(
+                    f"В личном файле {path} задан адрес CVAT (cvat.host, cvat.organization), но выбрана общая "
+                    "конфигурация: используется её адрес. Убрать адрес из личного файла: "
+                    "cveta2 setup --global-config PATH, если адреса совпадают; "
+                    "иначе удалите ключи cvat.host и cvat.organization вручную."
+                )
             file_cfg = file_cfg.model_copy(update={"host": identity.host, "organization": identity.organization})
             env_cfg = env_cfg.model_copy(update={"host": "", "organization": None})
         return preset_cfg.merge(file_cfg).merge(env_cfg)
+
+    @classmethod
+    def for_address(cls, config_path: Path | None, identity: CvatIdentity) -> "CvatConfig":
+        """Build the configuration of a login at the CVAT address *identity*.
+
+        Credentials and the timeout come from the personal file, then the
+        environment. Neither the bundled preset nor any global file is read,
+        so this works before the global file exists and while another one is
+        attached.
+        """
+        personal = cls.from_file(get_config_path(config_path)).merge(cls.from_env())
+        return personal.model_copy(update={"host": identity.host, "organization": identity.organization})
 
     def save_to_file(self, path: Path = CONFIG_PATH) -> Path:
         """Write config to a YAML file, preserving all non-``cvat`` sections."""
@@ -527,7 +561,7 @@ class CvatConfig(BaseModel):
         shared = optional_project_config(path)
         if shared is not None and (self.host != shared.cvat.host or self.organization != shared.cvat.organization):
             raise ManagedError("CVAT identity must be changed in shared project configuration")
-        # An empty host is never written: the key alone would mark the file as legacy-attached.
+        # An empty host is never written: readers treat it as absent, so the key would only add noise.
         cvat_data: dict[str, str | float] = {"host": self.host} if shared is None and self.host else {}
         if self.organization and shared is None:
             cvat_data["organization"] = self.organization
@@ -651,10 +685,7 @@ class CacheConfig(SectionConfig):
 
 def cache_dir_for_project(root: Path, project_name: str) -> Path:
     """Return a contained cache component, percent-encoding unsafe characters."""
-    safe = project_name.replace("%", "%25").replace("/", "%2F").replace("\\", "%5C").replace("\x00", "%00")
-    if safe in {"", ".", ".."}:
-        safe = "%empty" if not safe else safe.replace(".", "%2E")
-    destination = root / safe
+    destination = root / encode_cache_component(project_name)
     if not destination.resolve().is_relative_to(root.resolve()):
         raise Cveta2Error(f"Путь кэша проекта {project_name!r} выходит за корень {root}")
     return destination
@@ -680,11 +711,7 @@ def images_cache_dir_from(
     return None
 
 
-def resolve_images_cache_dir(
-    project_name: str,
-    config_path: Path | None = None,
-    project_id: int | None = None,
-) -> Path | None:
+def _personal_images_cache_dir(project_name: str, config_path: Path | None, project_id: int | None) -> Path | None:
     """Load the ``image_cache`` and ``cache`` sections and resolve the dir."""
     return images_cache_dir_from(
         ImageCacheConfig.load(config_path),
@@ -692,6 +719,70 @@ def resolve_images_cache_dir(
         project_name,
         project_id,
     )
+
+
+def resolve_images_cache_dir(
+    project_name: str,
+    config_path: Path | None = None,
+    project_id: int | None = None,
+    *,
+    organization: str | None = None,
+) -> Path | None:
+    """Return the directory that holds the images of a project.
+
+    When the global file lists shared cache folders, this is the project's
+    directory in the first folder, whether or not it exists; its name
+    contains the CVAT project ID, so *project_id* is required
+    (``Cveta2Error`` without it). *organization* ``None`` means the global
+    file's organization and ``""`` the personal workspace.
+
+    Without shared cache folders the ``image_cache`` and ``cache`` sections
+    of the personal file decide, *organization* is not used, and the result
+    is ``None`` when neither names a directory.
+    """
+    locations = resolve_cache_locations(get_config_path(config_path))
+    if not locations.configured:
+        return _personal_images_cache_dir(project_name, config_path, project_id)
+    if project_id is None:
+        raise Cveta2Error(
+            "resolve_images_cache_dir: with cache_folders configured, pass project_id: "
+            "the image directory name contains the CVAT project ID"
+        )
+    return locations.project_image_dirs(project_name, project_id, organization)[0]
+
+
+def resolve_images_cache_dirs(
+    project_name: str,
+    config_path: Path | None = None,
+    project_id: int | None = None,
+    *,
+    organization: str | None = None,
+) -> list[Path]:
+    """Return every directory that may hold the images of a project, in the order they are searched.
+
+    When the global file lists shared cache folders, this is the project's
+    directory in each folder that can be read right now, in list order; a
+    folder that is missing or unreadable is left out. *project_id* and
+    *organization* are as in :func:`resolve_images_cache_dir`.
+
+    Without shared cache folders the result is the single directory of
+    :func:`resolve_images_cache_dir`, or an empty list when none is configured.
+    """
+    locations = resolve_cache_locations(get_config_path(config_path))
+    if not locations.configured:
+        single = _personal_images_cache_dir(project_name, config_path, project_id)
+        return [] if single is None else [single]
+    if project_id is None:
+        raise Cveta2Error(
+            "resolve_images_cache_dirs: with cache_folders configured, pass project_id: "
+            "the image directory name contains the CVAT project ID"
+        )
+    directories = locations.project_image_dirs(project_name, project_id, organization)
+    return [
+        directory
+        for folder, directory in zip(locations.folders, directories, strict=True)
+        if folder_state(folder) in {"ok", "read_only"}
+    ]
 
 
 class SyncRootsConfig(_ProjectsSection):
@@ -844,14 +935,23 @@ class NetworkConfig(SectionConfig):
     retry_max_wait: float = Field(default=30.0, gt=0)
 
     @classmethod
-    def resolve(cls, config_path: Path | None = None, *, project_path: Path | None = None) -> Self:
+    def resolve(
+        cls, config_path: Path | None = None, *, project_path: Path | None = None, personal_only: bool = False
+    ) -> Self:
         """Load the section, then let environment variables override it.
 
         ``SectionConfig.load`` reads the config file only; these knobs are
         the ones an operator wants to change for a single run on a slow or
         rate-limited link, so they get an env override too.
+
+        With *personal_only* the base is the personal file's own ``network``
+        section: no global file is read, selected or attached.
         """
-        base = cls.load(config_path, project_path=project_path)
+        if personal_only:
+            section = _load_raw_yaml(get_config_path(config_path)).get(cls.section_key)
+            base = cls.model_validate(section) if isinstance(section, dict) else cls()
+        else:
+            base = cls.load(config_path, project_path=project_path)
         return cls(
             s3_workers=_parse_int_env("CVETA2_S3_WORKERS") or base.s3_workers,
             cvat_workers=_parse_int_env("CVETA2_CVAT_WORKERS") or base.cvat_workers,

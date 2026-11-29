@@ -10,6 +10,7 @@ import pytest
 
 from cveta2.adapters.config.settings import CvatConfig, ImageCacheConfig
 from cveta2.interfaces.commands.doctor import run_doctor
+from tests.helpers import write_split_config_yaml
 
 
 def _use_clearml_file(monkeypatch: pytest.MonkeyPatch, config_file: Path) -> None:
@@ -55,6 +56,26 @@ def test_run_doctor_cache_flag_requests_a_fix() -> None:
     ):
         run_doctor(argparse.Namespace(cache=True))
     check.assert_called_once_with(fix=True)
+
+
+def test_doctor_exits_one_when_no_folder_is_readable(
+    tmp_path: Path, isolated_config_path: Path, capture_logs: list[str]
+) -> None:
+    """Shared cache folders that are all unreadable fail the required configuration check."""
+    write_split_config_yaml(
+        isolated_config_path,
+        project_ids={"proj": 5},
+        global_sections={"cache_folders": [str(tmp_path / "gone"), str(tmp_path / "also-gone")]},
+        cvat={"username": "u", "password": "p"},
+    )
+    with (
+        patch("cveta2.interfaces.commands.doctor.check_aws_credentials", return_value=True),
+        patch("cveta2.interfaces.commands.doctor.check_clearml_configuration", return_value=True),
+        pytest.raises(SystemExit) as caught,
+    ):
+        run_doctor()
+    assert caught.value.code == 1
+    assert any("ни один общий каталог кэша" in message for message in capture_logs)
 
 
 @pytest.mark.filterwarnings("ignore::pyparsing.warnings.PyparsingDeprecationWarning")  # the SDK's own parser

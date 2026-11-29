@@ -1,5 +1,6 @@
 """The editable dataset draft written by ``fetch`` and the resolution of preparation values."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -39,9 +40,12 @@ def s3_root_of(storage: CloudStorageInfo) -> str:
 def build_draft(
     publication: PublicationSettings | None,
     storage: CloudStorageInfo | None,
-    images_dir: Path | None,
+    images_dir: Path | Sequence[Path] | None,
 ) -> DatasetDraft:
-    """Prefill a draft from the project's publication settings, its storage and the image directory."""
+    """Prefill a draft from the project's publication settings, its storage and the image directory.
+
+    Several image directories become the local roots in the order given.
+    """
     project = dataset = output_uri = None
     if publication is not None:
         project = publication.clearml.project
@@ -55,7 +59,12 @@ def build_draft(
         s3_roots = list(publication.s3_roots)
     elif storage is not None:
         s3_roots = [s3_root_of(storage)]
-    local_roots = [str(images_dir)] if images_dir is not None else []
+    if images_dir is None:
+        local_roots = []
+    elif isinstance(images_dir, Path):
+        local_roots = [str(images_dir)]
+    else:
+        local_roots = [str(directory) for directory in images_dir]
     return DatasetDraft(
         clearml=destination if destination != DraftDestination() else None,
         api_url=publication.api_url if publication is not None else None,

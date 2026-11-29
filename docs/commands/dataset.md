@@ -148,7 +148,7 @@ dataset publish        -> новая версия в ClearML
 | `Ошибка операции с набором данных: Shared project configuration is not attached; use setup --global-config PATH or CVETA2_GLOBAL_CONFIG` | Общая конфигурация не подключена. Передайте `--global-config`, задайте `CVETA2_GLOBAL_CONFIG` или подключите файл через `setup`: см. [configuration.md](../configuration.md). |
 | `Ошибка операции с набором данных: Unknown managed dataset: <имя>` | В разделе `datasets` нет такого ключа. Проверьте имя через `cveta2 dataset list`. |
 | `Ошибка операции с набором данных: Invalid shared project configuration <путь>; fields: datasets.<имя>.sources.<номер>` | У источника `cvat` нет `project` или задан `uri`; у `s3-csv` адрес не вида `s3://bucket/key.csv`. |
-| `Ошибка операции с набором данных: Invalid shared project configuration <путь>: Value error, <причина>` | Нарушено правило всего файла, и сообщение называет причину: `ClearML destination pairs must be unique: <проект>/<датасет>` — пара `clearml.project` + `clearml.dataset` повторяется; `CVAT project identities must be unique` — у проектов одинаковые `id`; `Project and dataset keys must be safe identifiers` — ключ проекта или датасета недопустимого вида; `Unknown shared project: <ключ>` — источник `cvat` ссылается на ключ, которого нет в `projects`. |
+| `Ошибка операции с набором данных: Invalid shared project configuration <путь>: Value error, <причина>` | Нарушено правило всего файла, и сообщение называет причину: `ClearML destination pairs must be unique` — пара `clearml.project` + `clearml.dataset` повторяется; `CVAT project identities must be unique` — у проектов одинаковые `id`; `Project and dataset keys must be safe identifiers` — ключ проекта или датасета недопустимого вида; `Unknown shared project in a dataset source` — источник `cvat` ссылается на ключ, которого нет в `projects`. Сами имена и ключи сообщение не печатает. |
 
 ## list
 
@@ -451,7 +451,7 @@ cveta2 dataset prepare [--config CONFIG] [--global-config GLOBAL_CONFIG] [--json
 
 - уникальные непустые имена столбцов;
 - столбцы профиля проверки ([verification profile](../../GLOSSARY.md)) `clearml-yolo`: `image_name`, `image_path`, `instance_label`, `bbox_x_tl`, `bbox_y_tl`, `bbox_x_br`, `bbox_y_br`. Столбец `split` заполняете вы для новых изображений; у изображений, уже опубликованных в родительском датасете, cveta2 запишет опубликованный split;
-- в `image_path` у каждой строки абсолютный путь к локальному файлу изображения. Без столбца `image_path` или `image_name`, с пустым либо относительным путём в `image_path` или с пустым `image_name` подготовка останавливается с ошибкой (см. «Частые ошибки»); без другого столбца профиля она записывает каталог со структурной ошибкой. Файл должен лежать внутри разрешённых локальных корней: `cache.images_root` личной конфигурации и, для каждого проекта-источника, его каталог кэша изображений ([image cache](../../GLOSSARY.md)) `image_cache.<проект>` и корень `cache.projects.<проект>.images_root`, если они заданы (см. [images-and-cache.md](../images-and-cache.md)). Каждый такой каталог должен существовать. cveta2 считает SHA-256 содержимого изображения; файл, который не читается, подготовку не останавливает: его строки отклоняет проверка изображений;
+- в `image_path` у каждой строки абсолютный путь к локальному файлу изображения. Без столбца `image_path` или `image_name`, с пустым либо относительным путём в `image_path` или с пустым `image_name` подготовка останавливается с ошибкой (см. «Частые ошибки»); без другого столбца профиля она записывает каталог со структурной ошибкой. Файл должен лежать внутри разрешённых локальных корней: `cache.images_root` личной конфигурации и, для каждого проекта-источника, его каталог кэша изображений ([image cache](../../GLOSSARY.md)) `image_cache.<проект>` и корень `cache.projects.<проект>.images_root`, если они заданы (см. [images-and-cache.md](../images-and-cache.md)). Если общая конфигурация задаёт общие каталоги кэша (`cache_folders`), разрешённые локальные корни — `<каталог>/images` каждого общего каталога кэша, в порядке списка; личные `cache.images_root`, `image_cache` и `cache.projects.<проект>.images_root` не используются. Корень, который недоступен на этой машине, останавливает подготовку, только если в нём лежит `image_path` хотя бы одной строки; недоступный корень без строк пропускается с предупреждением (см. «Частые ошибки»), а `dataset.yaml` подготовки по-прежнему его перечисляет. cveta2 считает SHA-256 содержимого изображения; файл, который не читается, подготовку не останавливает: его строки отклоняет проверка изображений;
 - если есть столбец `s3_image_path`, каждый непустой путь должен лежать внутри одного из корней `s3_roots`, а значение без `s3://` (ключ без имени бакета) не должно подходить к корням двух разных бакетов;
 - одно и то же `image_name` не может указывать на изображения с разным содержимым;
 - чтобы ошибку можно было отправить в CVAT, сохраните у строки `source_id`, `source_task_id`, `source_frame_id` (и, если оставили, `source_project_id`) из выгрузки. Без них ошибка считается не связанной с кадром (`unmapped_errors`);
@@ -583,7 +583,7 @@ Split — ваш: cveta2 никогда не назначает его сам. �
 | `Upload image_path must be an absolute local path: '<значение>'` | В `image_path` пустое значение или относительный путь. Укажите абсолютный путь к файлу. |
 | `Managed CSV lacks required columns: ['image_name']` | В преобразованном CSV нет столбца `image_name`. Добавьте его. |
 | `Invalid image filename at row <номер>` | В строке пустое `image_name`; номер строки считается от 0, без строки заголовка. Заполните имя. |
-| `Cannot use local root '<каталог>': <причина>` | Каталог кэша изображений из личной конфигурации не существует или недоступен. Создайте его или поправьте конфигурацию. |
+| `Cannot use local root '<каталог>': <причина>` | Разрешённый локальный корень (каталог кэша изображений из личной конфигурации или, с `cache_folders`, `<каталог>/images` общего каталога кэша), в котором лежит `image_path` хотя бы одной строки, не существует или недоступен. Для каталога из личной конфигурации создайте его или поправьте личную конфигурацию. Для общего каталога кэша проверьте, что он подключён (смонтирован) и доступен для чтения. |
 | `Transformed images are outside approved roots: [...]` | Пути `image_path` вне разрешённых локальных корней. Положите изображения в кэш изображений или поправьте пути. |
 | `S3 image path is outside approved S3 roots: ...` | Значение `s3_image_path` не попадает ни в один корень `s3_roots`, или ключ без имени бакета подходит к корням двух разных бакетов. |
 | `Image overlap requires source selection or exclusion: <sha256>; sources=[...]` | Изображение пришло из нескольких источников. Добавьте решение в `overlaps`. |
@@ -595,6 +595,8 @@ Split — ваш: cveta2 никогда не назначает его сам. �
 | `Invalid dataset metadata <путь>/dataset.yaml: <поле>: <сообщение Pydantic>` или `Cannot parse <путь>/dataset.yaml: ...` | `dataset.yaml` последней версии в ClearML не читается как метаданные датасета или как YAML. Без `--first` подготовка останавливается. Если это версия, сделанная не через `dataset publish`, начните управляемую историю с `--first`. |
 | `Source parent changed; fetch the managed dataset again` | После `fetch` в ClearML появилась новая версия датасета. Сделайте новый `fetch` и `prepare`. |
 | `Source snapshot lacks class-registry records; fetch and prepare again`, `Source snapshot lacks the CVAT server identity; fetch and prepare again`, `Source snapshot lacks CVAT label definitions: <источник>; fetch and prepare again` | В `source-snapshot.yaml` нет записей реестра классов, адреса CVAT или меток источника CVAT: выгрузка сделана старой версией cveta2. Сделайте новый `fetch` и `prepare`. |
+
+Разрешённый локальный корень, который недоступен на этой машине и в котором не лежит `image_path` ни одной строки, подготовку не останавливает: команда предупреждает `Локальный корень <корень> недоступен на этой машине, а image_path ни одной строки в нём нет — корень пропущен.` и продолжает, а `dataset.yaml` подготовки по-прежнему перечисляет этот корень.
 
 ### Из Python
 
@@ -809,7 +811,7 @@ cveta2 dataset publish [--config CONFIG] [--global-config GLOBAL_CONFIG] [--json
 3. Копирует `dataset.csv`, `dataset.yaml` и `tasks.yaml` во временный каталог. Все следующие проверки идут по этой копии, и публикуется она же: правка файлов подготовки, сделанная во время публикации, в версию не попадёт.
 4. Проверяет текущие строки и `dataset.yaml`, по порядку:
    1. имена и номера классов совпадают с реестром классов с `api_url` из `dataset.yaml`; остальные поля реестра (порог, флаги) не сравниваются;
-   2. корни изображений из `dataset.yaml` покрывают пути изображений, локальные корни существуют, корни `s3_roots` доступны; изображения читаются только после этой проверки;
+   2. корни изображений из `dataset.yaml` покрывают пути изображений, локальные корни существуют (недоступный корень, в котором не лежит `image_path` ни одной строки, пропускается с предупреждением), корни `s3_roots` доступны; изображения читаются только после этой проверки;
    3. ни одно изображение (по SHA-256 содержимого) не стоит в нескольких split;
    4. у каждой строки заполнен split;
    5. строки с текущими изображениями проходят проверку `clearml-yolo` без очистки;
@@ -918,6 +920,8 @@ cveta2 dataset publish [--config CONFIG] [--global-config GLOBAL_CONFIG] [--json
 | `CVAT tasks completed after fetch: <источник>/<задача>, …; fetch the managed dataset again` | После `fetch` задачи завершили: их принятой разметки нет в выгрузке. Сделайте новый `fetch` и `prepare`. |
 | `CVAT feedback delivery failed; retry report-errors before publication` | Замечание не доставлено. Запустите `report-errors`, посмотрите `failed`. |
 | `ClearML parent changed during feedback; prepare again` | Пока доставлялись замечания, в ClearML появилась новая версия. Сделайте новый `fetch` и `prepare`. |
+
+Разрешённый локальный корень из `images.local_root`, который недоступен на этой машине и в котором не лежит `image_path` ни одной строки, публикацию не останавливает: команда предупреждает `Локальный корень <корень> недоступен на этой машине, а image_path ни одной строки в нём нет — корень пропущен.` и продолжает.
 
 ### Из Python
 

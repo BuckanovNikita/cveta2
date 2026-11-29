@@ -8,7 +8,7 @@ ones as not applied.
 """
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal, cast
 
@@ -36,20 +36,25 @@ type ValueOrigin = Literal["default", "personal", "global", "override", "environ
 
 _HIDDEN = "***"
 _PROJECT_FIELDS = ("id", "sync_root", "ignored_prefix", "task_cache_s3")
+# Personal cache paths that shared cache folders replace; every ``image_cache.*`` row is one too.
+_CACHE_ROOT_KEYS = frozenset({"cache.images_root", "cache.tasks_root"})
 
 
 @dataclass(frozen=True)
 class ListedValue:
     """One listed configuration value.
 
-    ``applied`` is false only for a local override that the global file does
-    not allow: it is shown, but the readers do not use it.
+    ``applied`` is false for a value that is shown although the readers do
+    not use it: a local override that the global file does not allow
+    (``reason`` is ``None``), or a personal cache path while the global file
+    lists shared cache folders (``reason`` is ``"cache_folders"``).
     """
 
     key: str
     value: str
     origin: ValueOrigin
     applied: bool = True
+    reason: Literal["cache_folders"] | None = None
 
 
 _URL_FIELDS = frozenset(
@@ -203,6 +208,16 @@ def _projects(
             lister.values.append(ListedValue(".".join(path), _render(path, value), "override", applied=False))
 
 
+def _without_personal_cache(values: list[ListedValue]) -> list[ListedValue]:
+    """Mark the personal cache paths as not applied: shared cache folders are used instead."""
+    return [
+        replace(row, applied=False, reason="cache_folders")
+        if row.key in _CACHE_ROOT_KEYS or row.key.startswith("image_cache.")
+        else row
+        for row in values
+    ]
+
+
 def list_configuration(
     personal_path: Path, *, global_path: Path | None = None, project: str | None = None, live_name: str | None = None
 ) -> list[ListedValue]:
@@ -211,7 +226,8 @@ def list_configuration(
     *global_path* selects the global file like ``--global-config``; nothing
     is attached. With *project* (a key, name or ID) only that project's
     entries and its ``image_cache`` path are listed. ``ignore`` and
-    ``datasets`` are not listed.
+    ``datasets`` are not listed. When the global file lists shared cache
+    folders, the personal cache paths are listed as not applied.
     """
     selected = project_config_path(personal_path, global_path)
     personal = read_config(personal_path, missing_ok=True)
@@ -222,13 +238,15 @@ def list_configuration(
     effective = apply_local_overrides(shared, overrides) if shared is not None and applied else shared
     image_cache = ImageCacheConfig.model_validate({"projects": personal.get("image_cache") or {}}).projects
     lister = _Lister(personal, raw_shared)
+    folders = shared is not None and bool(shared.cache_folders)
     if project is None:
         _cvat(lister, personal, shared)
         _sections(lister, personal, image_cache)
         if shared is not None and effective is not None:
             lister.add(("local_overrides",), shared.local_overrides)
+            lister.add(("cache_folders",), shared.cache_folders or None)
             _projects(lister, effective, overrides, applied=applied, keys=list(effective.projects))
-        return lister.values
+        return _without_personal_cache(lister.values) if folders else lister.values
     key = find_project_key(shared, project) if shared is not None else None
     name = key or project
     if name not in image_cache and live_name is not None:
@@ -239,4 +257,4 @@ def list_configuration(
         lister.personal_value(("image_cache", name), image_cache[name])
     if effective is not None and key is not None:
         _projects(lister, effective, overrides, applied=applied, keys=[key])
-    return lister.values
+    return _without_personal_cache(lister.values) if folders else lister.values

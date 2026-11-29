@@ -1,5 +1,6 @@
 """Project promotion contracts over stateful CVAT and real task caches."""
 
+import os
 import shutil
 import threading
 from dataclasses import replace
@@ -21,7 +22,8 @@ from cveta2.application.ports.cache import AnnotationScope
 from cveta2.application.ports.dtos import RawAnnotations, RawDataMeta, RawFrame, RawJob
 from cveta2.application.use_cases.fetch import FetchOptions, FetchTarget
 from cveta2.composition.workflows import fetch_project
-from cveta2.domain.errors import CvatApiError, Cveta2Error
+from cveta2.domain.cache import CACHE_SCHEMA_VERSION
+from cveta2.domain.errors import CacheFoldersUnavailableError, CvatApiError, Cveta2Error
 from cveta2.domain.models import (
     ProjectInfo,
     TaskInfo,
@@ -597,3 +599,68 @@ def test_promotion_without_an_s3_client_aborts_before_task_mutation(
         _run(api, tmp_path / "output", use_cache=True, config_path=config)
     assert api.update_attempts == []
     assert api.annotation_calls == []
+
+
+_SKIP_ROOT = pytest.mark.skipif(not hasattr(os, "getuid") or os.getuid() == 0, reason="root ignores permissions")
+
+
+def _shared_folders(tmp_path: Path, config_path: Path, *, create: bool = True) -> tuple[Path, Path]:
+    """List two shared cache folders in the global file of the promotion project."""
+    a, b = tmp_path / "a", tmp_path / "b"
+    if create:
+        a.mkdir()
+        b.mkdir()
+    write_split_config_yaml(
+        config_path, project_ids={"promotion": 1}, global_sections={"cache_folders": [str(a), str(b)]}
+    )
+    return a, b
+
+
+def _folder_entry_dir(root: Path) -> Path:
+    return root / f"task_annotations/v{CACHE_SCHEMA_VERSION}/project_1/task_11"
+
+
+def test_skip_validation_with_no_cache_still_clears_every_folder(tmp_path: Path, isolated_config_path: Path) -> None:
+    a, b = _shared_folders(tmp_path, isolated_config_path)
+    for root in (a, b):
+        _folder_entry_dir(root).mkdir(parents=True)
+        (_folder_entry_dir(root) / "job_101.json").write_bytes(b"{}")
+    api = PromotionApi({11: [_job(101)]})
+
+    _run(api, tmp_path / "out", use_cache=False)
+
+    assert not _folder_entry_dir(a).exists()
+    assert not _folder_entry_dir(b).exists()
+    assert api.writes.job_updates == [(101, "acceptance", "completed")]
+
+
+def test_skip_validation_stops_before_the_first_cvat_write_when_no_folder_is_readable(
+    tmp_path: Path, isolated_config_path: Path
+) -> None:
+    _shared_folders(tmp_path, isolated_config_path, create=False)
+    api = PromotionApi({11: [_job(101)]})
+
+    with pytest.raises(CacheFoldersUnavailableError):
+        _run(api, tmp_path / "out")
+
+    assert api.writes.job_updates == []
+    assert api.call_counts["get_project_tasks"] == 0
+    assert not (tmp_path / "out").exists()
+
+
+@_SKIP_ROOT
+def test_skip_validation_with_read_only_folders_warns_stale_and_continues(
+    tmp_path: Path, isolated_config_path: Path, monkeypatch: pytest.MonkeyPatch, capture_logs: list[str]
+) -> None:
+    a, b = _shared_folders(tmp_path, isolated_config_path)
+    a.chmod(0o555)
+    b.chmod(0o555)
+    api = PromotionApi({11: [_job(101)]})
+    monkeypatch.setenv("CVETA2_DISABLE_CACHE", "false")
+    monkeypatch.setattr("cveta2.adapters.s3.task_cache.make_s3_client", lambda _endpoint: FakeS3Client())
+
+    _run(api, tmp_path / "out", use_cache=True, config_path=isolated_config_path)
+
+    assert len([m for m in capture_logs if "fetch --force" in m]) == 2
+    assert len([m for m in capture_logs if "Ни один общий каталог кэша не доступен для записи" in m]) == 1
+    assert api.writes.job_updates == [(101, "acceptance", "completed")]

@@ -1,5 +1,6 @@
 """Infrastructure contracts for explicit dataset preparation and publication."""
 
+from collections.abc import Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
@@ -79,6 +80,14 @@ class RootChecks(Protocol):
 
     def check_local_root(self, root: str) -> str:
         """Return a canonical existing directory."""
+        ...
+
+    def usable_local_roots(self, frame: pd.DataFrame, roots: Sequence[str]) -> list[str]:
+        """Return the canonical available roots in input order.
+
+        An unavailable root under which no row's ``image_path`` lies is
+        skipped with a warning; one that holds a row raises ``UploadError``.
+        """
         ...
 
     def uncovered_paths(self, frame: pd.DataFrame, roots: ImageRoots) -> list[str]:

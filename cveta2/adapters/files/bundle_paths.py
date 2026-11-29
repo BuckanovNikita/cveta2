@@ -1,10 +1,12 @@
 """Local path coverage and independent S3-reference containment checks."""
 
 import os
+from collections.abc import Sequence
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import pandas as pd
+from loguru import logger
 
 from cveta2.domain.bundle.models import ImageRoots, UploadError
 from cveta2.domain.verification.cells import is_missing
@@ -47,6 +49,33 @@ def _s3_parts(value: str, *, root: bool = False) -> tuple[str, tuple[str, ...]]:
     return parsed.netloc, parts
 
 
+def _holds_row(frame: pd.DataFrame, root: str) -> bool:
+    """Whether an absolute ``image_path`` of *frame* lies under *root*, in any spelling of the two.
+
+    The root is unavailable, so nothing below it can be looked at: the root
+    and each path are compared as written and with their symlinks resolved
+    as far as they exist. A row that names the real location of a root
+    spelled through a link (also a link whose target is gone), or the other
+    way round, is therefore held by that root. A frame without a unique
+    ``image_path`` column holds no rows. A root whose ``~`` cannot be
+    expanded counts as holding one, so its error is reported.
+    """
+    if "image_path" not in frame or not frame.columns.is_unique:
+        return False
+    try:
+        base = Path(root).expanduser()
+    except RuntimeError:
+        return True
+    bases = {base.absolute(), Path(os.path.realpath(base))}
+    return any(
+        path.is_relative_to(spelling)
+        for value in frame["image_path"]
+        if isinstance(value, str) and "\x00" not in value and Path(value).is_absolute()
+        for path in (Path(value), Path(os.path.realpath(value)))
+        for spelling in bases
+    )
+
+
 class LocalRoots:
     """Filesystem checks own canonicalization; S3 checks perform no remote effects."""
 
@@ -67,9 +96,29 @@ class LocalRoots:
             raise UploadError(f"Cannot use local root {root!r}: {error}") from error
         return str(path)
 
+    def usable_local_roots(self, frame: pd.DataFrame, roots: Sequence[str]) -> list[str]:
+        """Return the canonical paths of the roots available on this machine, in input order.
+
+        An unavailable root is skipped with one warning when no row's
+        ``image_path`` lies under it. An unavailable root that holds a row, an
+        empty root and one with a NUL byte raise as ``check_local_root`` does.
+        """
+        usable: list[str] = []
+        for root in roots:
+            try:
+                usable.append(self.check_local_root(root))
+            except UploadError:
+                if not root or "\x00" in root or _holds_row(frame, root):
+                    raise
+                logger.warning(
+                    f"Локальный корень {root} недоступен на этой машине, "
+                    "а image_path ни одной строки в нём нет — корень пропущен."
+                )
+        return usable
+
     def uncovered_paths(self, frame: pd.DataFrame, roots: ImageRoots) -> list[str]:
         """Find canonical paths outside independently approved local roots."""
-        approved = [Path(self.check_local_root(root)) for root in roots.local_root]
+        approved = [Path(root) for root in self.usable_local_roots(frame, roots.local_root)]
         if "image_path" not in frame or not frame.columns.is_unique:
             raise UploadError("Upload CSV must have a unique image_path column")
         uncovered: dict[str, None] = {}
