@@ -79,8 +79,11 @@ def _first_holder(directories: Sequence[Path], local_rel: str, *, original: str)
     file this user cannot read is skipped, as the image transfers skip it:
     a later directory may hold a copy that can be opened. A link at the
     file is skipped, and so is a directory in which a linked subdirectory
-    leads outside: a link planted in a shared folder never becomes a path
-    that ``upload`` or ``convert`` would read.
+    leads outside it, so a link planted below a project directory of a
+    shared cache folder never becomes a path that ``upload`` or
+    ``convert`` would read. The levels of the directory itself are not
+    walked: a link at one of them (``images``, the organization or the
+    project directory of a shared cache folder) is followed.
     """
     for directory in directories:
         candidate = directory / local_rel
