@@ -9,4 +9,4 @@ This dataset is intended for use with Ultralytics YOLOv8.
 
 Docs: https://docs.ultralytics.com
 Community: https://community.ultralytics.com
-GitHub: https://github.com/ultralytics/ultralytics
+GitHub: `ultralytics/ultralytics`

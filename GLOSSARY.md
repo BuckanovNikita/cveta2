@@ -1,6 +1,6 @@
 # cveta2 product glossary
 
-Use these English and Russian terms for CVAT annotation, dataset preparation and ClearML publication. For build, test and release terminology, see the [engineering glossary](docs/adr/engineering/glossary.md).
+Use these English and Russian terms for CVAT annotation, dataset preparation and ClearML publication. For build, test and release terminology, see `docs/adr/engineering/glossary.md`.
 
 ## Language
 
@@ -136,17 +136,17 @@ _Avoid_: option, setting flag
 ### Images and caches
 
 **Image cache**:
-The local directory where a project's images are downloaded, set per project in the `image_cache` section or falling back to a directory named after the project under the project's `cache.projects.<name>.images_root` or else `cache.images_root` ([how it is chosen](docs/images-and-cache.md#как-выбирается-каталог-проекта)). With shared cache folders, it lives in every folder (see Shared cache folder).
+The local directory where a project's images are downloaded, set per project in the `image_cache` section or falling back to a directory named after the project under the project's `cache.projects.<name>.images_root` or else `cache.images_root`. With shared cache folders, it lives in every folder (see Shared cache folder).
 _Russian_: кэш изображений
 _Avoid_: image folder, local mirror, download dir
 
 **Annotation cache**:
-Stored annotations of completed CVAT jobs, one entry per job (or one per task whose jobs cannot be separated) plus the task's frame metadata and issues, reused while the task's update time and each covered job's identity, frame range, stage, state and update time are unchanged; kept locally and, when the project has CVAT cloud storage or `task_cache_s3` names a full `s3://` location, in S3 ([where](docs/images-and-cache.md#где-хранится)). With shared cache folders, it lives in every folder (see Shared cache folder).
+Stored annotations of completed CVAT jobs, one entry per job (or one per task whose jobs cannot be separated) plus the task's frame metadata and issues, reused while the task's update time and each covered job's identity, frame range, stage, state and update time are unchanged; kept locally and, when the project has CVAT cloud storage or `task_cache_s3` names a full `s3://` location, in S3 (`docs/images-and-cache.md`). With shared cache folders, it lives in every folder (see Shared cache folder).
 _Russian_: кэш аннотаций
 _Avoid_: task cache (in prose), fetch cache
 
 **Shared cache folder**:
-A team directory listed in the global configuration's `cache_folders` that holds both the image cache (`images/<organization>/<CVAT project name>.<CVAT ID>/`) and the annotation cache (`task_annotations/v<cache schema version>/project_<CVAT ID>/`); when several are listed, every command keeps all of them filled with the same files, reads the first that has a file and fills the others ([layout and rules](docs/images-and-cache.md#общие-каталоги-кэша)).
+A team directory listed in the global configuration's `cache_folders` that holds both the image cache (`images/<organization>/<CVAT project name>.<CVAT ID>/`) and the annotation cache (`task_annotations/v<cache schema version>/project_<CVAT ID>/`); when several are listed, every command keeps all of them filled with the same files, reads the first that has a file and fills the others (`docs/images-and-cache.md`).
 _Russian_: общий каталог кэша
 _Avoid_: mirror, local mirror, cache mirror, shared configuration
 
@@ -257,7 +257,7 @@ _Avoid_: empty label, negative class, background
 ### Preparation and publication
 
 **Prepared bundle**:
-A preparation directory containing source evidence and diagnostics. When preparation succeeds it also contains the editable publication payload: `dataset.csv`, `dataset.yaml` and `tasks.yaml`. See the [dataset format](docs/dataset-format.md) for the files in each workflow.
+A preparation directory containing source evidence and diagnostics. When preparation succeeds it also contains the editable publication payload: `dataset.csv`, `dataset.yaml` and `tasks.yaml`. See `docs/dataset-format.md` for the files in each workflow.
 _Russian_: подготовленный датасет
 _Avoid_: prepared set, release candidate, package
 
