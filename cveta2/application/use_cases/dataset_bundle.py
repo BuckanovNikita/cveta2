@@ -79,7 +79,7 @@ def _listing(items: Sequence[str]) -> str:
 
 def _roots(frame: pd.DataFrame, roots: ImageRoots, services: BundleServices) -> ImageRoots:
     canonical = ImageRoots(
-        local_root=list(dict.fromkeys(services.roots.check_local_root(root) for root in roots.local_root)),
+        local_root=list(dict.fromkeys(services.roots.usable_local_roots(frame, roots.local_root))),
         s3_root=list(dict.fromkeys(roots.s3_root)),
     )
     if uncovered := services.roots.uncovered_paths(frame, canonical):
@@ -382,8 +382,7 @@ def _check_classes(metadata: DatasetMetadata, previous: DatasetMetadata | None, 
 def _check_roots(bundle: CurrentBundle, destination: ClearMLDestination, services: BundleServices) -> None:
     """Check 4: every image file exists inside a local root; S3 roots and the output bucket can be listed."""
     roots, frame = bundle.metadata.images, bundle.dataset
-    for root in roots.local_root:
-        services.roots.check_local_root(root)
+    roots = ImageRoots(local_root=services.roots.usable_local_roots(frame, roots.local_root), s3_root=roots.s3_root)
     if missing := services.roots.missing_files(frame):
         raise UploadError(
             f"Нет файлов изображений из image_path ({len(missing)}):\n{_listing(missing)}\n"

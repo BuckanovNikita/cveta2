@@ -185,6 +185,26 @@ def test_prepare_writes_format_three_record(tmp_path: Path) -> None:
         assert (staged / "dataset.csv").read_bytes() == (summary.directory / "dataset.csv").read_bytes()
 
 
+def test_dataset_prepare_with_one_listed_root_unavailable(tmp_path: Path, capture_logs: list[str]) -> None:
+    config, transformed, source, metadata = _fixture(tmp_path)
+    roots = metadata.images.model_copy(update={"local_root": [*metadata.images.local_root, "/nonexistent/root"]})
+    summary = prepare_managed(
+        config,
+        "demo",
+        transformed,
+        source,
+        tmp_path / "prepared",
+        metadata.model_copy(update={"images": roots}),
+        files=LocalManagedPreparationFiles(),
+        media=LocalMediaInspector(),
+        s3_roots=FakeS3Roots(),
+    )
+    assert summary.ready
+    written = yaml.safe_load((summary.directory / "dataset.yaml").read_text())
+    assert "/nonexistent/root" in written["images"]["local_root"]
+    assert len([m for m in capture_logs if "/nonexistent/root" in m]) == 1
+
+
 def test_missing_media_is_reported_and_can_be_removed_with_explicit_cleanup(
     tmp_path: Path,
 ) -> None:

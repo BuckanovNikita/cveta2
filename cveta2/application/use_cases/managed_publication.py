@@ -233,9 +233,8 @@ def _check_bindings(frame: pd.DataFrame, metadata: DatasetMetadata, services: Ma
     # Only class names and numbers bind the rows; other registry fields may change.
     if names := registry_mismatches(metadata.classes, services.registry.fetch(metadata.api_url)):
         raise ManagedError(f"Class names or numbers differ from the class registry: {', '.join(names)}; prepare again")
+    # ``check_roots`` checks every local root once, so a skipped root warns once.
     services.files.check_roots(frame, metadata)
-    for root in metadata.images.local_root:
-        services.roots.check_local_root(root)
     for root in metadata.images.s3_root:
         services.s3_roots.check_root(root)
 

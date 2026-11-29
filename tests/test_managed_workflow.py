@@ -483,6 +483,17 @@ def test_managed_publish_passes_three_files_without_output_uri(workflow: Workflo
     assert workflow.clearml.published_calls == [(("dataset.csv", "dataset.yaml", "tasks.yaml"), None)]
 
 
+def test_dataset_publish_with_one_listed_root_unavailable(
+    workflow: Workflow, tmp_path: Path, capture_logs: list[str]
+) -> None:
+    prepared = _prepare(workflow, tmp_path)
+    metadata = yaml.safe_load((prepared / "dataset.yaml").read_text())
+    metadata["images"]["local_root"].append("/nonexistent/root")
+    (prepared / "dataset.yaml").write_text(yaml.safe_dump(metadata))
+    assert api.publish_dataset(prepared, **workflow.options).dataset_id == "version-1"
+    assert len([m for m in capture_logs if "/nonexistent/root" in m]) == 1
+
+
 def test_json_show_separates_sdk_progress_from_result(
     workflow: Workflow, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

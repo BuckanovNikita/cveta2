@@ -260,6 +260,20 @@ def test_missing_files_listing_is_capped(scenario: Scenario, tmp_path: Path) -> 
     assert store.calls == 0
 
 
+def test_upload_dataset_passes_with_one_listed_root_unavailable(
+    scenario: Scenario, tmp_path: Path, capture_logs: list[str]
+) -> None:
+    _source, _options, services, store, _classes = scenario
+    prepared = _prepare(scenario, tmp_path)
+    _edit_metadata(
+        prepared,
+        lambda data: cast("dict[str, list[str]]", data["images"])["local_root"].append("/nonexistent/root"),
+    )
+    upload_dataset(prepared, services)
+    assert store.calls == 1
+    assert len([m for m in capture_logs if "/nonexistent/root" in m]) == 1
+
+
 def test_upload_refuses_rejected_or_repaired_rows(scenario: Scenario, tmp_path: Path) -> None:
     _source, _options, services, store, _classes = scenario
     prepared = _prepare(scenario, tmp_path)
