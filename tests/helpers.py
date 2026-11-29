@@ -238,6 +238,13 @@ def write_split_config_yaml(
     return write_config_yaml(path, **personal)
 
 
+def add_cache_folders(global_path: Path, folders: Sequence[Path]) -> None:
+    """Rewrite the global file at *global_path* with *folders* as its ``cache_folders``."""
+    data = yaml.safe_load(global_path.read_text(encoding="utf-8"))
+    data["cache_folders"] = [str(folder) for folder in folders]
+    write_config_yaml(global_path, **data)
+
+
 def make_image(path: Path, width: int = 640, height: int = 480) -> Path:
     """Create a real RGB image file for conversion tests."""
     from PIL import Image

@@ -19,6 +19,7 @@ from cveta2.adapters.config.project import (
     SharedConfigConflictError,
     load_global_config,
     load_project_config,
+    read_config,
     write_shared_project_fields,
 )
 from cveta2.adapters.config.settings import CacheConfig, CvatConfig, ImageCacheConfig
@@ -29,7 +30,14 @@ from cveta2.interfaces.cli import main
 from cveta2.interfaces.commands import setup as setup_cmd
 from cveta2.interfaces.commands.interactive import _questionary, primitives, wizard
 from cveta2.interfaces.commands.setup import run_setup
-from tests.helpers import CFG, mock_client_ctx, parse_cli_args, patch_cli_client, write_config_yaml
+from tests.helpers import (
+    CFG,
+    add_cache_folders,
+    mock_client_ctx,
+    parse_cli_args,
+    patch_cli_client,
+    write_config_yaml,
+)
 
 if TYPE_CHECKING:
     import argparse
@@ -722,3 +730,80 @@ def test_personal_wizard_prints_the_creation_command_for_a_missing_global_file(
     assert "global_config" not in yaml.safe_load(config_path.read_text(encoding="utf-8"))
     # primitives.path returns the answer expanded and resolved; it creates nothing.
     assert any("cveta2 setup --global --global-config" in m and str(missing.resolve()) in m for m in capture_logs)
+
+
+@pytest.mark.usefixtures("two_projects")
+def test_personal_wizard_skips_the_cache_stage_with_folders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_info_logs: list[str]
+) -> None:
+    config_path = tmp_path / "config.yaml"
+    write_cache_config(config_path, {})
+    add_cache_folders(config_path.with_name("project-config.yaml"), [tmp_path / "f"])
+    monkeypatch.setattr(setup_cmd, "_ensure_projects_list", lambda *_args: pytest.fail("projects listed"))
+
+    prompts = run_wizard(monkeypatch, config_path, ["user1"])
+
+    assert not any("Корневая директория кэша" in prompt for prompt in prompts)
+    assert len([m for m in capture_info_logs if str(tmp_path / "f") in m and "общих каталогах кэша" in m]) == 1
+    raw = read_config(config_path)
+    assert "cache" not in raw
+    assert not raw.get("image_cache")
+    assert not (tmp_path / "f").exists()
+
+
+def test_personal_wizard_with_project_contacts_no_cvat_with_folders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_path = tmp_path / "config.yaml"
+    write_cache_config(config_path, {})
+    add_cache_folders(config_path.with_name("project-config.yaml"), [tmp_path / "f"])
+    monkeypatch.setattr(setup_cmd, "open_client", lambda *_args, **_kwargs: pytest.fail("CVAT contacted"))
+
+    prompts = run_wizard(monkeypatch, config_path, ["user1"], "-p", "alpha")
+
+    assert len(prompts) == 1
+
+
+def test_personal_wizard_skips_the_cache_stage_after_attaching_in_the_same_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_path = write_config_yaml(
+        tmp_path / "config.yaml", cvat={"host": "http://localhost:8080", "username": "u", "password": "p"}
+    )
+    global_path = write_config_yaml(
+        tmp_path / "team.yaml",
+        schema_version=1,
+        cvat={"host": "http://localhost:8080", "organization": None},
+        projects={},
+        cache_folders=[str(tmp_path / "f")],
+    )
+
+    # host (default kept), organization (empty, confirmed), username, then the path at "Общий YAML проектов"
+    prompts = run_wizard(monkeypatch, config_path, ["", "", "y", "user1", str(global_path)])
+
+    assert not any("Корневая директория кэша" in prompt for prompt in prompts)
+    assert read_config(config_path)["global_config"] == str(global_path.resolve())
+
+
+def test_reset_prints_the_folders_and_exits_zero_without_a_terminal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_info_logs: list[str]
+) -> None:
+    monkeypatch.setenv("CVETA2_NO_INTERACTIVE", "true")
+    config_path = tmp_path / "config.yaml"
+    write_cache_config(config_path, {})
+    add_cache_folders(config_path.with_name("project-config.yaml"), [tmp_path / "f"])
+    before = config_path.read_bytes()
+
+    run_setup(_args(config_path, "--reset"))
+
+    assert len([m for m in capture_info_logs if str(tmp_path / "f") in m and "общих каталогах кэша" in m]) == 1
+    assert config_path.read_bytes() == before
+
+
+def test_reset_without_folders_still_needs_a_terminal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CVETA2_NO_INTERACTIVE", "true")
+    config_path = tmp_path / "config.yaml"
+    write_cache_config(config_path, {})
+
+    with pytest.raises(InteractiveModeRequiredError):
+        run_setup(_args(config_path, "--reset"))

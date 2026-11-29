@@ -14,11 +14,11 @@ from cveta2.adapters.config.project import load_global_config, load_project_conf
 from cveta2.adapters.config.settings import CacheConfig, CvatConfig, ImageCacheConfig
 from cveta2.adapters.files.cache_folders import CacheFolderRootError
 from cveta2.domain.errors import Cveta2Error, InteractiveModeRequiredError, ProjectNotFoundError
-from cveta2.domain.managed.models import MigrationRequired
+from cveta2.domain.managed.models import ManagedError, MigrationRequired
 from cveta2.domain.models import ProjectInfo
 from cveta2.interfaces.commands.interactive import primitives
 from cveta2.interfaces.commands.setup import run_setup
-from tests.helpers import CFG, mock_client_ctx, output_tree, parse_cli_args, patch_cli_client
+from tests.helpers import CFG, add_cache_folders, mock_client_ctx, output_tree, parse_cli_args, patch_cli_client
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -916,3 +916,70 @@ def test_setup_cache_folder_creates_no_root_when_the_project_is_refused(tmp_path
 
     assert team_path.read_bytes() == before
     assert not (tmp_path / "c").exists()
+
+
+# ---------------------------------------------------------------------------
+# Personal cache paths once the global file lists shared cache folders
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [["--images-root", "/data/img"], ["--tasks-root", "/data/t"], ["-p", "retail", "--images-dir", "/data/r"]],
+)
+def test_personal_cache_setters_are_refused_with_folders(tmp_path: Path, argv: list[str]) -> None:
+    cfg, team_path = attached(tmp_path)
+    add_cache_folders(team_path, [tmp_path / "f"])
+    before = cfg.read_bytes()
+
+    with pytest.raises(Cveta2Error, match="setup --global --cache-folder"):
+        run(cfg, *argv)
+
+    assert cfg.read_bytes() == before
+
+
+def test_personal_cache_setter_is_refused_with_folders_of_a_file_attached_in_the_same_run(tmp_path: Path) -> None:
+    cfg = write(tmp_path / "config.yaml", {"schema_version": 1, "cvat": {"username": "alice", "password": "private"}})
+    team_path = team(tmp_path / "team.yaml")
+    add_cache_folders(team_path, [tmp_path / "f"])
+    before = cfg.read_bytes()
+
+    with pytest.raises(Cveta2Error, match="setup --global --cache-folder"):
+        run(cfg, "--global-config", str(team_path), "--images-root", "/data/img")
+
+    assert cfg.read_bytes() == before
+
+
+def test_unset_of_personal_cache_paths_is_allowed_with_folders(tmp_path: Path) -> None:
+    cfg, team_path = attached(tmp_path)
+    write(cfg, {**read_config(cfg), "cache": {"images_root": "/data/img"}})
+    add_cache_folders(team_path, [tmp_path / "f"])
+
+    run(cfg, "--unset", "images-root")
+
+    assert CacheConfig.load(cfg).images_root is None
+
+
+def test_other_personal_options_are_written_with_folders(tmp_path: Path) -> None:
+    cfg, team_path = attached(tmp_path)
+    add_cache_folders(team_path, [tmp_path / "f"])
+
+    run(cfg, "--username", "bob")
+
+    assert CvatConfig.from_file(cfg).username == "bob"
+
+
+def test_personal_cache_setters_still_work_with_a_global_file_without_folders(tmp_path: Path) -> None:
+    cfg, _team_path = attached(tmp_path)
+
+    run(cfg, "--images-root", "/data/img")
+
+    assert CacheConfig.load(cfg).images_root == Path("/data/img")
+
+
+def test_unloadable_global_file_keeps_todays_setup_error(tmp_path: Path) -> None:
+    cfg, team_path = attached(tmp_path)
+    team_path.write_text("cvat: [\n", encoding="utf-8")
+
+    with pytest.raises(ManagedError, match="Cannot read configuration"):
+        run(cfg, "--images-root", "/data/img")

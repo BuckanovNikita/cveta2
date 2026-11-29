@@ -5,7 +5,7 @@ import shlex
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Final, Literal, cast
 
 from loguru import logger
 from pydantic import ValidationError
@@ -35,6 +35,7 @@ from cveta2.composition.configuration import (
     read_config,
     read_local_overrides,
     require_interactive,
+    resolve_cache_locations,
     update_org_projects,
     write_local_overrides,
     write_shared_project_fields,
@@ -53,6 +54,7 @@ from cveta2.interfaces.commands.interactive import primitives, wizard
 
 if TYPE_CHECKING:
     import argparse
+    from collections.abc import Sequence
 
     from cveta2.domain.managed.models import ProjectConfig
 
@@ -109,6 +111,8 @@ SETUP_OPTIONS: tuple[SetupOption, ...] = (
 _WHOLE_PUBLICATION = SetupOption("publication", "unset", "publication", "publication", needs_project=True)
 UNSET_NAMES: tuple[str, ...] = (*(option.name for option in SETUP_OPTIONS), "publication")
 _BY_NAME = {option.name: option for option in (*SETUP_OPTIONS, _WHOLE_PUBLICATION)}
+# Personal cache paths: no new value is accepted once the global file lists shared cache folders.
+_PERSONAL_CACHE_OPTIONS: Final = frozenset({"images-root", "tasks-root", "images-dir"})
 
 _ORIGIN_RU = {
     "default": "по умолчанию",
@@ -250,12 +254,16 @@ def _first(requested: list[SetupOption], scopes: tuple[str, ...]) -> SetupOption
     return next((option for option in requested if option.scope in scopes), None)
 
 
-def validate_setup_request(args: "argparse.Namespace", *, attached: bool) -> None:  # noqa: C901, PLR0912 - one check per row of the documented error table
+def validate_setup_request(  # noqa: C901, PLR0912 - one check per row of the documented error table
+    args: "argparse.Namespace", *, attached: bool, cache_folders: "Sequence[Path]" = ()
+) -> None:
     """Refuse option combinations ``setup`` cannot write, before anything is written.
 
     *attached* says whether a global file is selected, or will be once this
-    run attaches or creates it. Every row applies to ``--unset`` operands as
-    to the option flags of the same name.
+    run attaches or creates it. *cache_folders* are the shared cache folders
+    of that global file: with any, a new personal cache path is refused.
+    Every row applies to ``--unset`` operands as to the option flags of the
+    same name, except that one: removing a personal cache path stays allowed.
     """
     _check_list_alone(args)
     _check_migration_alone(args)
@@ -268,6 +276,15 @@ def validate_setup_request(args: "argparse.Namespace", *, attached: bool) -> Non
         raise Cveta2Error("--reset относится только к мастеру настройки кэша; уберите остальные параметры.")
     if global_scope and (option := _first(requested, ("personal",))):
         raise Cveta2Error(f"{option.flag} относится к личной конфигурации; уберите --global.")
+    if (
+        not global_scope
+        and cache_folders
+        and (option := next((o for o in given if o.name in _PERSONAL_CACHE_OPTIONS), None))
+    ):
+        raise Cveta2Error(
+            f"{option.flag} не применяется: общая конфигурация задаёт общие каталоги кэша (cache_folders). "
+            "Измените их: cveta2 setup --global --cache-folder DIR"
+        )
     if not global_scope and (option := _first(requested, ("switch",))):
         raise Cveta2Error(
             f"{option.flag} задаётся только в общей конфигурации: cveta2 setup --global {option.flag} on|off"
@@ -340,6 +357,26 @@ def _create_global_file(args: "argparse.Namespace", config_path: Path, target: P
     logger.info(f"Создана и подключена общая конфигурация {created}")
 
 
+def _team_cache_folders(config_path: Path, global_path: Path | None) -> tuple[Path, ...]:
+    """Return the shared cache folders of the selected global file, if it lists any.
+
+    A global file that cannot be loaded counts as listing none: ``setup``
+    then goes on and reports that file with its usual error.
+    """
+    try:
+        return resolve_cache_locations(config_path, global_path).folders
+    except Cveta2Error:
+        return ()
+
+
+def _report_cache_folders(folders: tuple[Path, ...]) -> None:
+    """Say where the caches live instead of asking for personal cache paths."""
+    logger.info(
+        f"Кэш изображений и аннотаций хранится в общих каталогах кэша: {', '.join(str(folder) for folder in folders)}. "
+        "Пути кэша в личной конфигурации не задаются."
+    )
+
+
 def _report_migration(args: "argparse.Namespace", config_path: Path) -> None:
     """Report the outcome of the pre-flight migration, which already ran."""
     result = getattr(args, "personal_migration", None)
@@ -384,7 +421,12 @@ def run_setup(args: "argparse.Namespace") -> None:
         or global_config_from_env() is not None
         or project_config_path(config_path) is not None
     )
-    validate_setup_request(args, attached=attached)
+    # Resolved only for a new personal cache path, so every other run reads no extra file.
+    sets_cache_path = not args.global_scope and any(
+        option.name in _PERSONAL_CACHE_OPTIONS for option, _ in _given(args)
+    )
+    cache_folders = _team_cache_folders(config_path, global_path) if sets_cache_path else ()
+    validate_setup_request(args, attached=attached, cache_folders=cache_folders)
     if target is not None:
         _create_global_file(args, config_path, target)
         # The new file carries host and organization; what is left goes into it.
@@ -397,6 +439,10 @@ def run_setup(args: "argparse.Namespace") -> None:
     if _given(args) or _unset(args):
         apply_setup_options(args, config_path, global_path)
     elif target is None and not attaching:
+        if args.reset and (folders := _team_cache_folders(config_path, global_path)):
+            # Nothing to ask again: the cache paths are the team's, so no terminal is needed either.
+            _report_cache_folders(folders)
+            return
         require_interactive(wizard.SETUP_HINT)
         if args.global_scope:
             _run_global_wizard(config_path, global_path, project=args.project)
@@ -680,8 +726,15 @@ def _run_personal_wizard(config_path: Path, *, project: str | None, reset: bool)
 
     *project* (ID or name) limits the cache questions to that project;
     *reset* re-derives every path from the cache root instead of keeping saved ones.
+    When the global file lists shared cache folders, the cache questions are
+    not asked and CVAT is not contacted; a global file attached by the
+    credentials step counts.
     """
     _ask_credentials(config_path)
+    if folders := _team_cache_folders(config_path, None):
+        _report_cache_folders(folders)
+        logger.info("Готово!")
+        return
     if project is None:
         projects = _ensure_projects_list(config_path)
     else:
