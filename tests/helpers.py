@@ -36,6 +36,7 @@ from cveta2.interfaces.cli import CliApp
 from tests.fixtures.fake_cvat_api import FakeCvatApi, job_position_for_status
 from tests.fixtures.fake_cvat_project import (
     FakeProjectConfig,
+    LoadedFixtures,
     build_fake_project,
     task_indices_by_names,
 )
@@ -46,7 +47,6 @@ if TYPE_CHECKING:
 
     import pytest
 
-    from tests.fixtures.fake_cvat_project import LoadedFixtures
     from tests.fixtures.fake_s3 import FakeS3Client
 
 CFG: Final = CvatConfig(host="http://fake-cvat", username="test-user", password="test-password")
@@ -136,6 +136,32 @@ def patch_cli_client(
             )
             stack.enter_context(patch("cveta2.interfaces.commands._bootstrap.require_host"))
         yield client
+
+
+def listing_api(first: ProjectInfo, *others: ProjectInfo, list_failures: int = 0) -> FakeCvatApi:
+    """Build a fake CVAT whose ``list_projects`` answers ``[first, *others]``.
+
+    Its first *list_failures* calls of ``list_projects`` fail.
+    """
+    api = FakeCvatApi(
+        LoadedFixtures(project=first, tasks=[], labels=[], task_data={}),
+        flaky={"list_projects": list_failures},
+    )
+    api.other_projects = list(others)
+    return api
+
+
+def recording_factory(api: Any, seen: list[CvatConfig]) -> Callable[[CvatConfig], CvatClient]:
+    """Build a ``CvatClient`` constructor for ``patch_cli_client(factory=...)``.
+
+    It appends each configuration it is given to *seen*, then returns a client backed by *api*.
+    """
+
+    def factory(cfg: CvatConfig) -> CvatClient:
+        seen.append(cfg)
+        return CvatClient(cfg, api=api)
+
+    return factory
 
 
 def fetch_all_annotations(

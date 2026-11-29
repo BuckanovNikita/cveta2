@@ -32,7 +32,7 @@ from cveta2.domain.errors import (
     InteractiveModeRequiredError,
     MissingCredentialsError,
 )
-from cveta2.domain.managed.models import ManagedError, MigrationRequired, ProjectConfig, ProjectDefinition
+from cveta2.domain.managed.models import CvatIdentity, ManagedError, MigrationRequired, ProjectConfig, ProjectDefinition
 
 CONFIG_DIR = Path.home() / ".config" / "cveta2"
 CONFIG_PATH = CONFIG_DIR / "config.yaml"
@@ -542,6 +542,18 @@ class CvatConfig(BaseModel):
             env_cfg = env_cfg.model_copy(update={"host": "", "organization": None})
         return preset_cfg.merge(file_cfg).merge(env_cfg)
 
+    @classmethod
+    def for_address(cls, config_path: Path | None, identity: CvatIdentity) -> "CvatConfig":
+        """Build the configuration of a login at the CVAT address *identity*.
+
+        Credentials and the timeout come from the personal file, then the
+        environment. Neither the bundled preset nor any global file is read,
+        so this works before the global file exists and while another one is
+        attached.
+        """
+        personal = cls.from_file(get_config_path(config_path)).merge(cls.from_env())
+        return personal.model_copy(update={"host": identity.host, "organization": identity.organization})
+
     def save_to_file(self, path: Path = CONFIG_PATH) -> Path:
         """Write config to a YAML file, preserving all non-``cvat`` sections."""
         existing_data = _load_raw_yaml(path)
@@ -923,14 +935,23 @@ class NetworkConfig(SectionConfig):
     retry_max_wait: float = Field(default=30.0, gt=0)
 
     @classmethod
-    def resolve(cls, config_path: Path | None = None, *, project_path: Path | None = None) -> Self:
+    def resolve(
+        cls, config_path: Path | None = None, *, project_path: Path | None = None, personal_only: bool = False
+    ) -> Self:
         """Load the section, then let environment variables override it.
 
         ``SectionConfig.load`` reads the config file only; these knobs are
         the ones an operator wants to change for a single run on a slow or
         rate-limited link, so they get an env override too.
+
+        With *personal_only* the base is the personal file's own ``network``
+        section: no global file is read, selected or attached.
         """
-        base = cls.load(config_path, project_path=project_path)
+        if personal_only:
+            section = _load_raw_yaml(get_config_path(config_path)).get(cls.section_key)
+            base = cls.model_validate(section) if isinstance(section, dict) else cls()
+        else:
+            base = cls.load(config_path, project_path=project_path)
         return cls(
             s3_workers=_parse_int_env("CVETA2_S3_WORKERS") or base.s3_workers,
             cvat_workers=_parse_int_env("CVETA2_CVAT_WORKERS") or base.cvat_workers,
