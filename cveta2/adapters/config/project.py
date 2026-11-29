@@ -13,7 +13,7 @@ import secrets
 import shlex
 import stat
 import sys
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Final, Literal, cast
@@ -64,6 +64,10 @@ class SharedIdentityMismatchError(ManagedError):
 
 class SharedConfigConflictError(ManagedError):
     """Another writer changed the shared policy this save would overwrite."""
+
+
+class GlobalConfigExistsError(ManagedError):
+    """The new global file's path is taken; it was not replaced."""
 
 
 def _yaml_location(mark: yaml.Mark | None) -> str:
@@ -312,10 +316,7 @@ def load_global_config(personal_path: Path | None = None, project_path: Path | N
         raise ManagedError(
             "Shared project configuration is not attached; use setup --global-config PATH or CVETA2_GLOBAL_CONFIG"
         )
-    try:
-        return ProjectConfig.model_validate(read_config(path))
-    except ValidationError as error:
-        raise ManagedError(_invalid_shared(f"Invalid shared project configuration {path}", error)) from error
+    return read_global_file(path)
 
 
 def optional_global_config(personal_path: Path | None = None, project_path: Path | None = None) -> ProjectConfig | None:
@@ -448,22 +449,25 @@ def attach_project_config(personal_path: Path, project_path: Path) -> Path:
     selected = project_path.expanduser().resolve()
     raw = _attachable(read_config(personal_path, missing_ok=True))
     validate_personal(raw)
-    _validated_shared_file(selected)
+    read_global_file(selected)
     return _save_attachment(personal_path, raw, selected)
 
 
-def attach_existing_project_config(personal_path: Path, project_path: Path) -> Path:
+def attach_existing_project_config(
+    personal_path: Path, project_path: Path, *, drop_personal_address: bool = False
+) -> Path:
     """Attach an existing shared file from the setup wizard.
 
     A legacy personal file carries the CVAT host and organization the wizard
     just saved.  When they equal the shared identity they are dropped in the
     same atomic personal write that adds the reference; otherwise the
-    attachment is refused.  The shared file is never rewritten.
+    attachment is refused.  With *drop_personal_address* they are dropped
+    whether or not they match.  The shared file is never rewritten.
     """
     require_current_layout(personal_path)
     selected = project_path.expanduser().resolve()
     raw = _attachable(read_config(personal_path, missing_ok=True))
-    shared = _validated_shared_file(selected)
+    shared = read_global_file(selected)
     cvat = dict(_dict(raw.get("cvat")))
     if "host" in cvat or "organization" in cvat:
         try:
@@ -472,7 +476,7 @@ def attach_existing_project_config(personal_path: Path, project_path: Path) -> P
             )
         except ValidationError:
             personal_identity = None
-        if personal_identity != shared.cvat:
+        if not drop_personal_address and personal_identity != shared.cvat:
             raise SharedIdentityMismatchError(
                 f"CVAT host/organization in {personal_path} differ from shared configuration {selected}; "
                 "correct them in setup or choose the shared file of that server"
@@ -484,11 +488,12 @@ def attach_existing_project_config(personal_path: Path, project_path: Path) -> P
     return _save_attachment(personal_path, raw, selected)
 
 
-def _validated_shared_file(selected: Path) -> ProjectConfig:
+def read_global_file(path: Path) -> ProjectConfig:
+    """Read and validate one global file as written; a personal file is never read."""
     try:
-        return ProjectConfig.model_validate(read_config(selected))
+        return ProjectConfig.model_validate(read_config(path))
     except ValidationError as error:
-        raise ManagedError(_invalid_shared(f"Invalid shared project configuration {selected}", error)) from error
+        raise ManagedError(_invalid_shared(f"Invalid shared project configuration {path}", error)) from error
 
 
 def _invalid_shared(prefix: str, error: ValidationError, fields_label: str = "fields") -> str:
@@ -758,11 +763,21 @@ def _write_shared_project_fields_locked(  # noqa: PLR0913 - the locked half of w
     return path
 
 
-def create_global_config(personal_path: Path, global_path: Path, identity: CvatIdentity) -> Path:
+def create_global_config(  # noqa: PLR0913 - the one exclusive creation takes the whole file
+    personal_path: Path,
+    global_path: Path,
+    identity: CvatIdentity,
+    *,
+    projects: Mapping[str, ProjectDefinition] | None = None,
+    cache_folders: Sequence[str] = (),
+    drop_personal_address: bool = False,
+) -> Path:
     """Create a new team file that allows local overrides, then attach it.
 
-    The name is claimed exclusively, so an existing file is never replaced;
-    when the attachment is refused the new file is removed again.
+    The file is written whole, with *projects* and *cache_folders* when given.
+    The name is claimed exclusively, so an existing file is never replaced
+    (:class:`GlobalConfigExistsError`); when the attachment is refused the new
+    file is removed again. *drop_personal_address* is passed to the attachment.
     """
     require_current_layout(personal_path)
     global_path = global_path.expanduser().resolve()
@@ -771,18 +786,21 @@ def create_global_config(personal_path: Path, global_path: Path, identity: CvatI
         f"cveta2 setup --global-config {shlex.quote(str(global_path))}"
     )
     if global_path.exists():
-        raise ManagedError(refusal)
-    content = config_yaml_bytes(ProjectConfig(local_overrides=True, cvat=identity).model_dump())
+        raise GlobalConfigExistsError(refusal)
+    config = ProjectConfig(
+        local_overrides=True, cvat=identity, cache_folders=list(cache_folders), projects=dict(projects or {})
+    )
+    content = config_yaml_bytes(config.model_dump())
     # The team file takes the umask-default mode; it holds no credentials.
     stage = _stage_bytes(global_path, content, "create", private=False)
     try:
         os.link(stage, global_path)
     except FileExistsError as error:
-        raise ManagedError(refusal) from error
+        raise GlobalConfigExistsError(refusal) from error
     finally:
         stage.unlink(missing_ok=True)
     try:
-        return attach_existing_project_config(personal_path, global_path)
+        return attach_existing_project_config(personal_path, global_path, drop_personal_address=drop_personal_address)
     except BaseException:
         global_path.unlink(missing_ok=True)
         raise

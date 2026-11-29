@@ -7,18 +7,28 @@ import pytest
 import yaml
 
 from cveta2.adapters.config.project import (
+    GlobalConfigExistsError,
     SharedConfigConflictError,
     SharedIdentityMismatchError,
+    attach_existing_project_config,
     create_global_config,
     find_project_key,
     load_global_config,
     load_project_config,
     read_config,
+    read_global_file,
     write_local_overrides,
     write_shared_project_fields,
 )
-from cveta2.domain.managed.models import CvatIdentity, ManagedError, ProjectConfig, ProjectDefinition
+from cveta2.domain.managed.models import (
+    CvatIdentity,
+    ManagedError,
+    MigrationRequired,
+    ProjectConfig,
+    ProjectDefinition,
+)
 from cveta2.domain.managed.overrides import LocalOverridesDisabledError
+from tests.legacy_layouts import OLD_LAYOUTS, write_layout
 
 _HOST = "https://cvat.example.com"
 _ORGANIZATION = "my-team"
@@ -286,6 +296,81 @@ def test_create_global_config_removes_the_file_on_identity_mismatch(tmp_path: Pa
 
     assert not global_file.exists()
     assert cfg.read_bytes() == before
+
+
+def test_create_global_config_writes_definitions_and_cache_folders(tmp_path: Path) -> None:
+    cfg = personal(tmp_path / "config.yaml", None)
+    global_file = tmp_path / "team.yaml"
+    folders = ["/mnt/disk01/cveta2-cache", "/mnt/disk02/cveta2-cache"]
+    projects = {"retail": ProjectDefinition(id=7), "project-9": ProjectDefinition(id=9)}
+    identity = CvatIdentity(host=_HOST, organization=_ORGANIZATION)
+    create_global_config(cfg, global_file, identity, projects=projects, cache_folders=folders)
+    written = read_global_file(global_file)
+    assert written.projects == projects
+    assert written.cache_folders == folders
+    assert written.local_overrides is True
+    assert read_config(cfg)["global_config"] == str(global_file.resolve())
+
+
+def test_create_global_config_drops_a_differing_personal_address_when_asked(tmp_path: Path) -> None:
+    cfg = write(
+        tmp_path / "config.yaml",
+        {"cvat": {"host": "https://other.example.com", "organization": "x", "username": "alice"}},
+    )
+    global_file = tmp_path / "team.yaml"
+    create_global_config(cfg, global_file, CvatIdentity(host=_HOST), drop_personal_address=True)
+    assert read_config(cfg)["cvat"] == {"username": "alice"}
+    assert global_file.is_file()
+
+
+def test_attach_drops_a_differing_personal_address_when_asked(tmp_path: Path) -> None:
+    global_file = team(tmp_path / "team.yaml")
+    cfg = write(tmp_path / "config.yaml", {"cvat": {"host": "https://other.example.com", "username": "alice"}})
+    attach_existing_project_config(cfg, global_file, drop_personal_address=True)
+    assert read_config(cfg)["cvat"] == {"username": "alice"}
+
+
+def test_create_global_config_on_an_existing_path_raises_the_exists_error(tmp_path: Path) -> None:
+    cfg = personal(tmp_path / "config.yaml", None)
+    global_file = team(tmp_path / "team.yaml")
+    before = global_file.read_bytes()
+    with pytest.raises(GlobalConfigExistsError, match="--global-config"):
+        create_global_config(cfg, global_file, CvatIdentity(host=_HOST))
+    assert global_file.read_bytes() == before
+
+
+def test_create_global_config_that_loses_the_race_raises_the_exists_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = personal(tmp_path / "config.yaml", None)
+    global_file = tmp_path / "team.yaml"
+
+    def racer(_source: object, destination: object) -> None:
+        Path(str(destination)).write_bytes(b"racer")
+        raise FileExistsError(destination)
+
+    monkeypatch.setattr("cveta2.adapters.config.project.os.link", racer)
+    with pytest.raises(GlobalConfigExistsError):
+        create_global_config(cfg, global_file, CvatIdentity(host=_HOST))
+    assert global_file.read_bytes() == b"racer"
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["config.yaml", "team.yaml"]
+
+
+def test_read_global_file_never_reads_the_personal_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    global_file = team(tmp_path / "team.yaml")
+    (tmp_path / "old").mkdir()
+    monkeypatch.setenv("CVETA2_CONFIG", str(write_layout(tmp_path / "old", OLD_LAYOUTS["v0.1.0"])))
+    assert read_global_file(global_file).cvat.host == _HOST
+    with pytest.raises(MigrationRequired):
+        load_global_config(None, global_file)
+
+
+def test_read_global_file_names_the_invalid_field(tmp_path: Path) -> None:
+    global_file = write(tmp_path / "team.yaml", {"schema_version": 1, "cvat": {"host": "ftp://x"}})
+    with pytest.raises(ManagedError) as caught:
+        read_global_file(global_file)
+    assert str(global_file) in str(caught.value)
+    assert "fields: cvat.host" in str(caught.value)
 
 
 def test_write_local_overrides_writes_only_the_personal_file(tmp_path: Path) -> None:

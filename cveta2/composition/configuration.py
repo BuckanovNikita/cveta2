@@ -17,6 +17,7 @@ from cveta2.adapters.config.migration import (
 )
 from cveta2.adapters.config.project import (
     GLOBAL_CONFIG_ENV,
+    GlobalConfigExistsError,
     SharedIdentityMismatchError,
     attach_existing_project_config,
     attach_project_config,
@@ -29,6 +30,7 @@ from cveta2.adapters.config.project import (
     optional_project_config,
     project_config_path,
     read_config,
+    read_global_file,
     read_local_overrides,
     write_local_overrides,
     write_shared_project_fields,
@@ -95,6 +97,7 @@ __all__ = [
     "CacheProjectSettings",
     "ClearMLOverride",
     "CvatConfig",
+    "GlobalConfigExistsError",
     "IgnoreConfig",
     "IgnoredTask",
     "ImageCacheConfig",
@@ -141,6 +144,7 @@ __all__ = [
     "project_publication",
     "prompts_available",
     "read_config",
+    "read_global_file",
     "read_local_overrides",
     "require_interactive",
     "resolve_cache_locations",
