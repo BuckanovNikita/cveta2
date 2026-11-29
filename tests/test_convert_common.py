@@ -399,6 +399,15 @@ class TestSharedCacheFolderSearch:
             convert_to_yolo(csv, tmp_path / "out")
         assert len([m for m in capture_logs if "нескольких каталогах проектов" in m]) == 1
 
+    def test_convert_exports_a_project_renamed_in_cvat(self, tmp_path: Path, isolated_config_path: Path) -> None:
+        a, b = _two_folders(tmp_path, isolated_config_path)
+        b.mkdir()
+        _image(a / "images" / "o" / "old.1" / "1.jpg", b"old name")
+        _image(a / "images" / "o" / "new.1" / "1.jpg", b"new name")
+        csv = write_convert_csv(tmp_path, [csv_row("1.jpg", split="train")])
+        convert_to_yolo(csv, tmp_path / "out", link_mode="copy")
+        assert (tmp_path / "out" / "images" / "train" / "1.jpg").read_bytes() == b"new name"
+
     def test_convert_with_unreadable_global_file_searches_only_image_dir(
         self, tmp_path: Path, isolated_config_path: Path, capture_logs: list[str]
     ) -> None:

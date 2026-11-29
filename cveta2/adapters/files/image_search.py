@@ -127,23 +127,50 @@ def resolve_images(
     return found, missing
 
 
+def _warn_unreadable(directory: Path, error: OSError) -> None:
+    """Report a directory inside a shared cache folder that this user cannot read."""
+    logger.warning(
+        f"Каталог {directory} общего каталога кэша не читается ({type(error).__name__}) — изображения в нём не ищутся."
+    )
+
+
 def _subdirectories(directory: Path) -> list[Path]:
-    """List the directories directly inside *directory* in name order; one that cannot be listed has none."""
+    """List the directories directly inside *directory* in name order; a missing one has none."""
     try:
         with os.scandir(directory) as entries:
             return sorted(Path(entry.path) for entry in entries if entry.is_dir())
-    except OSError:
+    except (FileNotFoundError, NotADirectoryError):
         return []
+    except OSError as error:
+        _warn_unreadable(directory, error)
+        return []
+
+
+def _project_key(organization: str, project: str) -> str:
+    """Return what identifies the CVAT project of the directory ``<organization>/<project>``.
+
+    A project directory is named ``<name>.<ID>``, and a rename in CVAT leaves
+    the old directory beside the new one. Directories of one organization
+    that end in the same ``.<ID>`` are therefore one project. A directory
+    without such a suffix is a project of its own; the dot kept in an ID key
+    stops it from matching a directory that is named with the bare number.
+    """
+    _name, dot, suffix = project.rpartition(".")
+    if dot and suffix.isascii() and suffix.isdigit():
+        return f"{organization}/.{suffix}"
+    return f"{organization}/{project}"
 
 
 def cache_project_dirs(images_root: Path) -> list[tuple[str, Path]]:
     """List the project directories of one ``images/`` root of a shared cache folder, in name order.
 
     A project directory lies two levels below the root; each is returned
-    with its ``<org>/<project>`` key. A missing root has none.
+    with the key of its project, which the directories a rename left behind
+    share. A missing root has none; a directory that cannot be listed is
+    reported in a warning and has none.
     """
     return [
-        (f"{organization.name}/{project.name}", project)
+        (_project_key(organization.name, project.name), project)
         for organization in _subdirectories(images_root)
         for project in _subdirectories(organization)
     ]
@@ -155,15 +182,18 @@ def resolve_images_in_cache_folders(
     *,
     exclude: Path | None = None,
 ) -> tuple[dict[str, Path], list[str], int]:
-    """Find each image in exactly one project directory of the shared cache folders.
+    """Find each image in exactly one project of the shared cache folders.
 
     *images_roots* are the ``images/`` subtrees of the folders, in list
     order. A name is looked up in every project directory as
-    :func:`resolve_images` looks it up in a search directory. The same
-    project directory in several folders is one project, and the file in the
-    first folder is returned. A name found in more than one project is not
-    picked by name order: it is reported missing and counted as ambiguous.
-    Absolute names and names with a ``..`` component are reported missing.
+    :func:`resolve_images` looks it up in a search directory. Directories of
+    one project (the same directory in several folders, or the directories a
+    rename left behind) are one project: the first directory that holds the
+    file wins, in folder order and then in name order. A name found in more
+    than one project is not picked by name order: it is reported missing and
+    counted as ambiguous. Absolute names and names with a ``..`` component
+    are reported missing. A project directory that cannot be read is reported
+    in a warning and skipped.
 
     Returns
     -------
@@ -186,7 +216,12 @@ def resolve_images_in_cache_folders(
                 name for name, holders in projects_by_name.items() if len(holders) <= 1 and project not in holders
             }
             located: dict[str, Path] = {}
-            _search_one_dir(directory, remaining, located, excluded)
+            try:
+                _search_one_dir(directory, remaining, located, excluded)
+            except OSError as error:
+                # Whatever was located before the fault is dropped with the directory.
+                _warn_unreadable(directory, error)
+                continue
             for name, path in located.items():
                 projects_by_name[name][project] = path
     found = {name: next(iter(holders.values())) for name, holders in projects_by_name.items() if len(holders) == 1}
