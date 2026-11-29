@@ -44,7 +44,7 @@ from cveta2.application.use_cases.fetch import (
 from cveta2.composition.client import CvatClient
 from cveta2.composition.workflows import fetch_dependencies, fetch_project, fetch_selected_tasks
 from cveta2.domain.cache_folders import encode_cache_component
-from cveta2.domain.errors import CvatApiError, Cveta2Error
+from cveta2.domain.errors import CacheFoldersUnavailableError, CvatApiError, Cveta2Error
 from cveta2.domain.models import (
     CSV_COLUMNS,
     BBoxAnnotation,
@@ -1019,6 +1019,29 @@ class TestFetchIntoCacheFolders:
 
         assert (tmp_path / "x" / _IMAGE_NAMES[0]).exists()
         assert len([m for m in capture_logs if str(a) in m or str(b) in m]) == 2
+
+    @pytest.mark.parametrize("selected", [False, True])
+    def test_flag_without_folders_stops_before_cvat(
+        self, normal_fake: LoadedFixtures, tmp_path: Path, isolated_config_path: Path, *, selected: bool
+    ) -> None:
+        """Images meant for the folders of a global file that lists none any more stop the fetch."""
+        fake = normal_fake
+        write_split_config_yaml(
+            isolated_config_path, project_ids={fake.project.name: fake.project.id}, cvat={"organization": "my-team"}
+        )
+        api = FakeCvatApi(fake)
+        client = CvatClient(CvatConfig(), api=api)
+        client.set_organization("my-team")
+        target = FetchTarget(fake.project.id, fake.project.name, tmp_path / "out", self._STORAGE)
+        options = FetchOptions(
+            images_to_cache_folders=True, task_selector=[task.id for task in fake.tasks] if selected else None
+        )
+        run = fetch_selected_tasks if selected else fetch_project
+
+        with pytest.raises(CacheFoldersUnavailableError, match="can be read"):
+            run(client, target, options)
+
+        assert api.annotation_calls == []
 
 
 def _one_frame_connection(

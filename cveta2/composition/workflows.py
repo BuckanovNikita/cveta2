@@ -46,9 +46,18 @@ def fetch_dependencies(
     *organization* is the session organization the project was resolved in,
     ``""`` for the personal workspace: it names the project's image directory
     inside the shared cache folders.
+
+    Raises ``CacheFoldersUnavailableError`` when the images are meant for the
+    shared cache folders and the global configuration lists none: it lost
+    ``cache_folders`` after the entry point read it.
     """
     folders = open_cache_folders(options.config_path, stale_hint=options.skip_validation)
     if folders is None:
+        if options.images_to_cache_folders:
+            # Going on would download nothing and leave every image_path empty.
+            raise CacheFoldersUnavailableError(
+                "No shared cache folder in cache_folders can be read; check that the disks are mounted: cveta2 doctor"
+            )
         images_relpath = None
     else:
         images_relpath = project_images_relpath(organization, target.project_name, target.project_id)
