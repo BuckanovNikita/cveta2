@@ -4,6 +4,7 @@ The project definitions come from the projects of a CVAT organization.
 """
 
 import os
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -14,6 +15,9 @@ from pydantic import ValidationError
 from cveta2.composition.configuration import (
     PERSONAL_WORKSPACE_SLUG,
     PERSONAL_WORKSPACE_TITLE,
+    GlobalConfigExistsError,
+    add_discovered_projects,
+    attach_existing_project_config,
     create_global_config,
     get_projects_cache_path,
     global_config_from_env,
@@ -194,14 +198,44 @@ def _log_summary(path: Path, *, added: int, present: int, folders: int | None) -
         logger.info(f"Общие каталоги кэша (cache_folders) записаны: {folders}")
 
 
+def _extend(  # noqa: PLR0913, PLR0917 - the run on an existing file needs everything the creation path had
+    config_path: Path,
+    target: Path,
+    sources: AddressSources,
+    identity: CvatIdentity,
+    listed: "list[ProjectInfo]",
+    entries: list[str] | None,
+) -> None:
+    """Add the missing definitions to the existing global file *target*, then attach the personal file.
+
+    The file is changed under its write lock and only when something is
+    added or its folder list is replaced. A failed attachment never removes
+    it: the definitions stay, and a second run adds nothing.
+    """
+    result = add_discovered_projects(target, listed, identity=identity, cache_folders=entries)
+    if not result.written:
+        logger.info(f"Общая конфигурация {result.path} не изменена.")
+    selected = attach_existing_project_config(config_path, target, drop_personal_address=True)
+    logger.info(f"Общая конфигурация подключена: {selected}")
+    _after_attach(config_path, target, sources, identity, listed)
+    _log_summary(
+        result.path,
+        added=len(result.added),
+        present=result.present,
+        folders=len(entries) if result.folders_replaced and entries else None,
+    )
+
+
 def run_from_cvat(args: "argparse.Namespace") -> None:
-    """Create the global configuration from the projects of a CVAT organization and attach it.
+    """Create or extend the global configuration from the projects of a CVAT organization and attach it.
 
     The target, the address and the ``--cache-folder`` list are checked before
     the login, so a refusal writes nothing. A failed login or listing writes
     nothing either. The folder roots are created after the client has closed
-    and before the one exclusive write of the global file; when the personal
-    file cannot be attached, the new global file is removed again.
+    and before the global file is written. A new file is written in one
+    exclusive creation and removed again when the personal file cannot be
+    attached. An existing file, or one another writer created meanwhile, only
+    gets the definitions it lacks.
     """
     if not args.global_scope:
         raise Cveta2Error(
@@ -219,10 +253,19 @@ def run_from_cvat(args: "argparse.Namespace") -> None:
     listed = _list_projects(config_path, identity)
     for entry in entries or ():
         create_cache_folder_root(Path(entry))
+    if existing is not None:
+        _extend(config_path, target, sources, identity, listed, entries)
+        return
     definitions = assign_project_keys(listed, {})
-    created = create_global_config(
-        config_path, target, identity, projects=definitions, cache_folders=entries or (), drop_personal_address=True
-    )
+    created: Path | None = None
+    with suppress(GlobalConfigExistsError):
+        created = create_global_config(
+            config_path, target, identity, projects=definitions, cache_folders=entries or (), drop_personal_address=True
+        )
+    if created is None:
+        # Another writer created the file meanwhile: go on as with an existing one.
+        _extend(config_path, target, sources, identity, listed, entries)
+        return
     logger.info(f"Создана и подключена общая конфигурация {created}")
     _after_attach(config_path, created, sources, identity, listed)
     _log_summary(created, added=len(definitions), present=0, folders=len(entries) if entries else None)

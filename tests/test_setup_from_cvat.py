@@ -8,7 +8,7 @@ from unittest.mock import call
 
 import pytest
 
-from cveta2.adapters.config.project import read_config
+from cveta2.adapters.config.project import _shared_policy_lock, read_config
 from cveta2.adapters.config.projects_cache import load_projects_cache
 from cveta2.adapters.config.settings import CvatConfig, get_projects_cache_path
 from cveta2.adapters.files.cache_folders import CacheFolderRootError
@@ -26,7 +26,7 @@ from tests.helpers import (
     recording_factory,
     write_config_yaml,
 )
-from tests.legacy_layouts import OLD_LAYOUTS, write_layout
+from tests.legacy_layouts import OLD_LAYOUTS, write_layout, write_team
 
 _HOST = "https://cvat.example.com"
 _ORG = "my-team"
@@ -410,3 +410,171 @@ def test_from_cvat_cli_migrates_an_old_personal_file_first(tmp_path: Path) -> No
     assert read_config(cfg)["global_config"] == str(target.resolve())
     assert "host" not in cvat_section(cfg)
     assert (tmp_path / "config.yaml.pre-migration.bak").is_file()
+
+
+def _existing(tmp_path: Path, **projects: dict[str, object]) -> Path:
+    return team(tmp_path / "team.yaml", projects=projects or {"retail": {"id": 3, "sync_root": "s3://b/r"}})
+
+
+def test_from_cvat_on_an_existing_file_adds_only_missing_ids(tmp_path: Path, capture_info_logs: list[str]) -> None:
+    target = _existing(tmp_path)
+    _, patch = connected(listing_api(ProjectInfo(id=3, name="renamed"), ProjectInfo(id=8, name="retail")))
+    with patch:
+        from_cvat(standalone(tmp_path), target)
+    written = read_config(target)
+    assert project_ids(target) == {"retail": 3, "project-8": 8}
+    assert cast("dict[str, dict[str, object]]", written["projects"])["retail"]["sync_root"] == "s3://b/r"
+    assert "local_overrides" not in written
+    assert any("добавлено описаний проектов: 1, уже были описаны: 1" in line for line in capture_info_logs)
+    assert not any("Создана и подключена" in line for line in capture_info_logs)
+
+
+def test_from_cvat_on_an_existing_file_without_changes_does_not_write(
+    tmp_path: Path, capture_info_logs: list[str]
+) -> None:
+    target = _existing(tmp_path)
+    before = target.read_bytes()
+    inode = target.stat().st_ino
+    cfg = standalone(tmp_path)
+    _, patch = connected(listing_api(ProjectInfo(id=3, name="retail")))
+    with patch:
+        from_cvat(cfg, target)
+    assert target.read_bytes() == before
+    assert target.stat().st_ino == inode
+    assert any(line.endswith("не изменена.") for line in capture_info_logs)
+    assert read_config(cfg)["global_config"] == str(target.resolve())
+
+
+def test_from_cvat_never_renames_or_removes_definitions(tmp_path: Path) -> None:
+    target = _existing(tmp_path, retail={"id": 3}, old={"id": 4})
+    before = target.read_bytes()
+    _, patch = connected(listing_api(ProjectInfo(id=3, name="renamed")))  # 4 deleted or not visible
+    with patch:
+        from_cvat(standalone(tmp_path), target)
+    assert target.read_bytes() == before
+
+
+def test_from_cvat_replaces_cache_folders_only_when_given(tmp_path: Path, capture_info_logs: list[str]) -> None:
+    d1, d2 = folders(tmp_path)
+    d1.mkdir()
+    target = team(tmp_path / "team.yaml", projects={"retail": {"id": 3}}, cache_folders=[str(d1)])
+    cfg = standalone(tmp_path)
+    _, patch = connected(listing_api(ProjectInfo(id=3, name="retail")))
+    with patch:
+        from_cvat(cfg, target)
+        assert read_config(target)["cache_folders"] == [str(d1)]
+        assert not any("(cache_folders) записаны" in line for line in capture_info_logs)
+        from_cvat(cfg, target, "--cache-folder", str(d2))
+    assert read_config(target)["cache_folders"] == [str(d2)]
+    assert d2.is_dir()
+    assert any("(cache_folders) записаны: 1" in line for line in capture_info_logs)
+
+
+def test_from_cvat_uses_the_existing_targets_address(tmp_path: Path, capture_logs: list[str]) -> None:
+    target = _existing(tmp_path)
+    cfg = standalone(tmp_path, host=_OTHER)
+    seen, patch = connected()
+    with patch:
+        from_cvat(cfg, target)
+    assert seen[0].host == _HOST
+    assert "host" not in cvat_section(cfg)
+    assert len([message for message in capture_logs if "cvat.host" in message]) == 1
+
+
+def test_from_cvat_reattaches_a_personal_file_attached_elsewhere(tmp_path: Path) -> None:
+    target = _existing(tmp_path)
+    cfg = write_config_yaml(
+        tmp_path / "config.yaml", schema_version=1, global_config=str(tmp_path / "gone.yaml"), cvat=_CREDENTIALS
+    )
+    _, patch = connected()
+    with patch:
+        from_cvat(cfg, target)
+    assert read_config(cfg)["global_config"] == str(target.resolve())
+
+
+def test_from_cvat_attach_failure_keeps_an_existing_file(tmp_path: Path) -> None:
+    target = _existing(tmp_path)
+    cfg = write_config_yaml(tmp_path / "config.yaml", cvat=_CREDENTIALS, extra=1)
+    _, patch = connected()
+    with patch, pytest.raises(ManagedError, match="cannot be attached"):
+        from_cvat(cfg, target)
+    assert target.is_file()
+    assert "project-7" in project_ids(target)
+
+
+def test_from_cvat_stops_while_another_writer_holds_the_lock(tmp_path: Path) -> None:
+    target = _existing(tmp_path)
+    cfg = standalone(tmp_path)
+    before, personal_before = target.read_bytes(), cfg.read_bytes()
+    _, patch = connected()
+    with (
+        patch,
+        _shared_policy_lock(target.resolve()),
+        pytest.raises(ManagedError, match="another writer may be active"),
+    ):
+        from_cvat(cfg, target)
+    assert target.read_bytes() == before
+    assert cfg.read_bytes() == personal_before
+
+
+def _race(monkeypatch: pytest.MonkeyPatch, host: str = _HOST) -> list[bytes]:
+    """Make the exclusive creation find the file another writer just created."""
+    written: list[bytes] = []
+
+    def racer(_source: object, destination: object) -> None:
+        path = team(Path(str(destination)), host=host, projects={"retail": {"id": 3}})
+        written.append(path.read_bytes())
+        raise FileExistsError(destination)
+
+    monkeypatch.setattr("cveta2.adapters.config.project.os.link", racer)
+    return written
+
+
+def test_from_cvat_creation_that_loses_the_race_continues_on_the_existing_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_info_logs: list[str]
+) -> None:
+    _race(monkeypatch)
+    cfg = standalone(tmp_path)
+    target = tmp_path / "team.yaml"
+    _, patch = connected()
+    with patch:
+        from_cvat(cfg, target, "--host", _HOST, "--organization", _ORG)
+    assert project_ids(target) == {"retail": 3, "project-7": 7, "project-9": 9}
+    assert read_config(cfg)["global_config"] == str(target.resolve())
+    assert not any("Создана и подключена" in line for line in capture_info_logs)
+
+
+def test_from_cvat_lost_race_never_removes_the_other_writers_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _race(monkeypatch)
+    cfg = write_config_yaml(tmp_path / "config.yaml", cvat=_CREDENTIALS, extra=1)
+    target = tmp_path / "team.yaml"
+    _, patch = connected()
+    with patch, pytest.raises(ManagedError, match="cannot be attached"):
+        from_cvat(cfg, target, "--host", _HOST, "--organization", _ORG)
+    assert target.is_file()
+    assert set(project_ids(target)) == {"retail", "project-7", "project-9"}
+
+
+def test_from_cvat_lost_race_to_another_server_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    racer_bytes = _race(monkeypatch, host=_OTHER)
+    target = tmp_path / "team.yaml"
+    cfg = standalone(tmp_path)
+    personal = cfg.read_bytes()
+    _, patch = connected()
+    with patch, pytest.raises(ManagedError, match="differs from the address this command listed"):
+        from_cvat(cfg, target, "--host", _HOST, "--organization", _ORG)
+    assert [target.read_bytes()] == racer_bytes
+    assert cfg.read_bytes() == personal
+
+
+def test_from_cvat_cli_attaches_a_migrated_file_to_the_existing_target(tmp_path: Path, capture_logs: list[str]) -> None:
+    cfg = write_layout(tmp_path, OLD_LAYOUTS["v0.1.0"])
+    target = write_team(tmp_path)  # host https://team-cvat.example, organization team, `main` id 12
+    _, patch = connected(listing_api(ProjectInfo(id=12, name="main"), ProjectInfo(id=13, name="new")))
+    with patch:
+        CliApp().run(["setup", "--config", str(cfg), "--global", "--global-config", str(target), "--from-cvat"])
+    assert project_ids(target) == {"main": 12, "new": 13}
+    assert read_config(cfg)["global_config"] == str(target.resolve())
+    assert not any("отличался" in message for message in capture_logs)
