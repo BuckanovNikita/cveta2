@@ -510,6 +510,33 @@ def test_add_discovered_projects_gives_a_new_lock_the_mode_and_group_of_the_file
     assert stat.S_IMODE(global_file.stat().st_mode) == 0o664
 
 
+def test_add_discovered_projects_keeps_local_overrides_and_datasets(tmp_path: Path) -> None:
+    dataset: dict[str, object] = {
+        "sources": [{"name": "src", "type": "cvat", "project": "retail"}],
+        "clearml": {"project": "P", "dataset": "D"},
+        "api_url": _API,
+    }
+    global_file = team(tmp_path / "team.yaml", datasets={"ds": dataset})
+    before = read_global_file(global_file)
+    assert list(before.datasets) == ["ds"]
+    result = add_discovered_projects(global_file, _listed((5, "new")), identity=_IDENTITY)
+    assert result.written is True
+    after = read_global_file(global_file)
+    assert after.local_overrides is True
+    assert after.datasets == before.datasets
+    assert after.projects["retail"] == before.projects["retail"]
+    assert sorted(after.projects) == ["new", "retail"]
+
+
+def test_add_discovered_projects_with_nothing_to_add_accepts_a_read_only_file(tmp_path: Path) -> None:
+    global_file = team(tmp_path / "team.yaml")
+    global_file.chmod(0o444)
+    before = global_file.read_bytes()
+    result = add_discovered_projects(global_file, _listed((123, "x")), identity=_IDENTITY)
+    assert (result.added, result.present, result.written) == ((), 1, False)
+    assert global_file.read_bytes() == before
+
+
 def test_write_local_overrides_writes_only_the_personal_file(tmp_path: Path) -> None:
     cfg, global_file = _setup(tmp_path, publication=_PUBLICATION)
     before = global_file.read_bytes()
