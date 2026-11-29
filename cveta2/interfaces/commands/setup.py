@@ -51,6 +51,7 @@ from cveta2.interfaces.commands._helpers import (
 )
 from cveta2.interfaces.commands._parsers import add_config_arg, add_global_config_arg, add_list_arg, add_project_arg
 from cveta2.interfaces.commands.interactive import primitives, wizard
+from cveta2.interfaces.commands.setup_from_cvat import run_from_cvat
 
 if TYPE_CHECKING:
     import argparse
@@ -145,6 +146,12 @@ def configure_setup(parser: "argparse.ArgumentParser") -> None:
         dest="global_scope",
         action="store_true",
         help="Записывать в общую конфигурацию команды, а не в личную.",
+    )
+    parser.add_argument(
+        "--from-cvat",
+        dest="from_cvat",
+        action="store_true",
+        help="Создать или дополнить общую конфигурацию по проектам организации в CVAT (только с --global).",
     )
     add_project_arg(parser, "Проект CVAT: ключ общей конфигурации, имя или ID.")
     add_list_arg(parser, "Показать итоговую конфигурацию и откуда взято каждое значение; ничего не записывает.")
@@ -391,7 +398,7 @@ def _report_migration(args: "argparse.Namespace", config_path: Path) -> None:
         logger.info(f"Личная конфигурация {config_path} уже в текущем формате: переводить нечего.")
 
 
-def run_setup(args: "argparse.Namespace") -> None:
+def run_setup(args: "argparse.Namespace") -> None:  # noqa: C901 - one branch per documented mode of the command
     """Write the given option values, attach or create a global file, or run the wizard.
 
     The option combinations are checked before the first write, as if the file
@@ -406,6 +413,9 @@ def run_setup(args: "argparse.Namespace") -> None:
     """
     config_path = config_path_from_args(args)
     global_path = global_config_from_args(args)
+    if getattr(args, "from_cvat", False):
+        run_from_cvat(args)
+        return
     if args.list_only:
         # Read-only: dispatched before creation and attachment; --global-config only selects.
         validate_setup_request(args, attached=global_path is not None)

@@ -8,14 +8,30 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from loguru import logger
 from pydantic import ValidationError
 
-from cveta2.composition.configuration import read_config
+from cveta2.composition.configuration import (
+    PERSONAL_WORKSPACE_SLUG,
+    PERSONAL_WORKSPACE_TITLE,
+    create_global_config,
+    get_projects_cache_path,
+    global_config_from_env,
+    read_config,
+    read_global_file,
+    update_org_projects,
+)
+from cveta2.composition.files import cache_folder_entries, check_cache_folder_root, create_cache_folder_root
 from cveta2.domain.errors import Cveta2Error
 from cveta2.domain.managed.models import CvatIdentity
+from cveta2.domain.managed.project_keys import assign_project_keys
+from cveta2.interfaces.commands._bootstrap import open_client_at
+from cveta2.interfaces.commands._helpers import config_path_from_args, global_config_from_args
 
 if TYPE_CHECKING:
     import argparse
+
+    from cveta2.domain.models import ProjectInfo
 
 
 @dataclass(frozen=True)
@@ -123,3 +139,90 @@ def resolve_from_cvat_address(sources: AddressSources) -> CvatIdentity:
         raise Cveta2Error("Не найден адрес CVAT для --from-cvat; укажите его: --host URL [--organization SLUG]")
     _check_environment(sources, result)
     return result
+
+
+def from_cvat_target(args: "argparse.Namespace") -> Path:
+    """Return the global file a ``--from-cvat`` run creates or extends.
+
+    It is named by ``--global-config``, else by ``CVETA2_GLOBAL_CONFIG``; the
+    ``global_config`` key of the personal file is never used.
+    """
+    selected = global_config_from_args(args) or global_config_from_env()
+    if selected is None:
+        raise Cveta2Error(
+            "Для --from-cvat нужен путь к файлу общей конфигурации: "
+            "--global-config PATH или переменная CVETA2_GLOBAL_CONFIG."
+        )
+    return selected.expanduser().resolve()
+
+
+def _list_projects(config_path: Path, identity: CvatIdentity) -> "list[ProjectInfo]":
+    """Log in at *identity*, select its organization explicitly and list every project."""
+    with open_client_at(config_path, identity) as client:
+        client.set_organization(identity.organization)
+        return client.list_projects()
+
+
+def _personal_address_differs(sources: AddressSources, identity: CvatIdentity) -> bool:
+    """Tell whether the personal file held an address other than the one this run used."""
+    return (sources.personal_host, sources.personal_organization) != (None, None) and (
+        sources.personal_host != identity.host or sources.personal_organization != identity.organization
+    )
+
+
+def _after_attach(
+    config_path: Path, target: Path, sources: AddressSources, identity: CvatIdentity, listed: "list[ProjectInfo]"
+) -> None:
+    """Report a dropped personal address that differed, then refresh the organization's ``projects.yaml`` list."""
+    if _personal_address_differs(sources, identity):
+        logger.warning(
+            f"Адрес CVAT в личной конфигурации {config_path} отличался от адреса общей конфигурации {target} "
+            "и удалён из личного файла (cvat.host, cvat.organization)."
+        )
+    update_org_projects(
+        identity.organization or PERSONAL_WORKSPACE_SLUG,
+        identity.organization or PERSONAL_WORKSPACE_TITLE,
+        listed,
+        get_projects_cache_path(config_path),
+    )
+
+
+def _log_summary(path: Path, *, added: int, present: int, folders: int | None) -> None:
+    """Log the outcome as paths and counts only."""
+    logger.info(f"Общая конфигурация {path}: добавлено описаний проектов: {added}, уже были описаны: {present}")
+    if folders is not None:
+        logger.info(f"Общие каталоги кэша (cache_folders) записаны: {folders}")
+
+
+def run_from_cvat(args: "argparse.Namespace") -> None:
+    """Create the global configuration from the projects of a CVAT organization and attach it.
+
+    The target, the address and the ``--cache-folder`` list are checked before
+    the login, so a refusal writes nothing. A failed login or listing writes
+    nothing either. The folder roots are created after the client has closed
+    and before the one exclusive write of the global file; when the personal
+    file cannot be attached, the new global file is removed again.
+    """
+    if not args.global_scope:
+        raise Cveta2Error(
+            "--from-cvat работает только с --global: cveta2 setup --global --global-config PATH --from-cvat"
+        )
+    config_path = config_path_from_args(args)
+    target = from_cvat_target(args)
+    existing = read_global_file(target) if target.exists() else None
+    sources = read_address_sources(args, config_path, target, existing.cvat if existing else None)
+    identity = resolve_from_cvat_address(sources)
+    entries = cache_folder_entries(args.cache_folders) if args.cache_folders else None
+    for entry in entries or ():
+        # A root that cannot be created (no parent, a file in the way) is refused before anyone logs in.
+        check_cache_folder_root(Path(entry))
+    listed = _list_projects(config_path, identity)
+    for entry in entries or ():
+        create_cache_folder_root(Path(entry))
+    definitions = assign_project_keys(listed, {})
+    created = create_global_config(
+        config_path, target, identity, projects=definitions, cache_folders=entries or (), drop_personal_address=True
+    )
+    logger.info(f"Создана и подключена общая конфигурация {created}")
+    _after_attach(config_path, created, sources, identity, listed)
+    _log_summary(created, added=len(definitions), present=0, folders=len(entries) if entries else None)
