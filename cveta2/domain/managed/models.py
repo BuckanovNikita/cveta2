@@ -309,7 +309,8 @@ class ProjectConfig(StrictModel):
         seen: set[tuple[str, str]] = set()
         for pair in destinations:
             if pair in seen:
-                raise ValueError(f"ClearML destination pairs must be unique: {pair[0]}/{pair[1]}")
+                # Configuration errors print this text: it names the rule and no input value (ADR 0004).
+                raise ValueError("ClearML destination pairs must be unique")
             seen.add(pair)
         ids = [p.id for p in self.projects.values()]
         if len(ids) != len(set(ids)):
@@ -320,7 +321,7 @@ class ProjectConfig(StrictModel):
         for dataset in self.datasets.values():
             for source in dataset.sources:
                 if source.type == "cvat" and source.project not in self.projects:
-                    raise ValueError(f"Unknown shared project: {source.project}")
+                    raise ValueError("Unknown shared project in a dataset source")
         return self
 
 

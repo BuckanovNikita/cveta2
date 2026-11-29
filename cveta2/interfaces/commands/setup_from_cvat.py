@@ -21,13 +21,15 @@ from cveta2.composition.configuration import (
     create_global_config,
     get_projects_cache_path,
     global_config_from_env,
+    override_leaves,
     read_config,
     read_global_file,
+    read_local_overrides,
     update_org_projects,
 )
 from cveta2.composition.files import cache_folder_entries, check_cache_folder_root, create_cache_folder_root
 from cveta2.domain.errors import Cveta2Error
-from cveta2.domain.managed.models import CvatIdentity
+from cveta2.domain.managed.models import CvatIdentity, ManagedError
 from cveta2.domain.managed.project_keys import assign_project_keys
 from cveta2.interfaces.commands._bootstrap import open_client_at
 from cveta2.interfaces.commands._helpers import config_path_from_args, global_config_from_args
@@ -176,14 +178,41 @@ def _personal_address_differs(sources: AddressSources, identity: CvatIdentity) -
     )
 
 
+def _stray_override_keys(config_path: Path, target: Path) -> int:
+    """Count the projects the personal local overrides name that *target* has no definition for.
+
+    A personal file attached to another global file may hold overrides of
+    that file's projects. Overrides without a set value count as none, as
+    they do when the configuration is loaded; so do overrides or a global
+    file that cannot be read, which the next command reports itself.
+    """
+    try:
+        overrides = read_local_overrides(read_config(config_path, missing_ok=True))
+        if not override_leaves(overrides):
+            return 0
+        return len(set(overrides.projects) - set(read_global_file(target).projects))
+    except ManagedError:
+        return 0
+
+
 def _after_attach(
     config_path: Path, target: Path, sources: AddressSources, identity: CvatIdentity, listed: "list[ProjectInfo]"
 ) -> None:
-    """Report a dropped personal address that differed, then refresh the organization's ``projects.yaml`` list."""
+    """Report what the attached personal file no longer fits, then refresh the organization's ``projects.yaml`` list.
+
+    That is a dropped personal address that differed, and local overrides
+    of projects the global file does not define.
+    """
     if _personal_address_differs(sources, identity):
         logger.warning(
             f"Адрес CVAT в личной конфигурации {config_path} отличался от адреса общей конфигурации {target} "
             "и удалён из личного файла (cvat.host, cvat.organization)."
+        )
+    if stray := _stray_override_keys(config_path, target):
+        logger.warning(
+            f"Локальные переопределения в личной конфигурации {config_path} относятся к проектам, которых нет "
+            f"в общей конфигурации {target} ({stray}); пока они есть, команды останавливаются. "
+            "Удалите их для каждого такого проекта: cveta2 setup --project P --unset publication"
         )
     update_org_projects(
         identity.organization or PERSONAL_WORKSPACE_SLUG,

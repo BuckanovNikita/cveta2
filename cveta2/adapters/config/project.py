@@ -550,7 +550,10 @@ def _open_shared_policy_lock(path: Path, lock_path: Path) -> int:
 
     The shared file's metadata is read first, so a path with no file fails
     before any lock is created: a lock left there would keep its owner-only
-    mode for the file created later.
+    mode for the file created later. A new lock takes the shared file's mode
+    and always stays readable and writable for its owner: the lock is opened
+    for writing, so the lock of a read-only shared file would otherwise shut
+    out every later writer, also after the file is made writable again.
     """
     flags = os.O_RDWR | (os.O_NOFOLLOW if os.name == "posix" else 0)
     shared = path.stat()
@@ -566,7 +569,7 @@ def _open_shared_policy_lock(path: Path, lock_path: Path) -> int:
             os.write(descriptor, b"0")
             if os.name == "posix":
                 os.fchown(descriptor, -1, shared.st_gid)
-                os.fchmod(descriptor, stat.S_IMODE(shared.st_mode))
+                os.fchmod(descriptor, stat.S_IMODE(shared.st_mode) | stat.S_IRUSR | stat.S_IWUSR)
     except (OSError, ManagedError):
         os.close(descriptor)
         raise
@@ -584,6 +587,13 @@ def _shared_policy_lock(path: Path) -> Iterator[None]:
     lock_path = path.with_name(f".{path.name}.lock")
     try:
         descriptor = _open_shared_policy_lock(path, lock_path)
+    except PermissionError as error:
+        # An older version gave the lock of a read-only shared file a read-only mode.
+        raise ManagedError(
+            f"Cannot open shared configuration lock {lock_path}: {type(error).__name__}; "
+            "the lock file must be readable and writable for everyone who writes the shared configuration: "
+            "fix its mode, or remove it while no cveta2 command is writing that configuration"
+        ) from error
     except OSError as error:
         raise ManagedError(f"Cannot open shared configuration lock {lock_path}: {type(error).__name__}") from error
     try:

@@ -424,6 +424,21 @@ def test_from_cvat_invalid_existing_target_stops_before_login(tmp_path: Path) ->
     assert "cvat.host" in message
 
 
+def test_from_cvat_invalid_existing_target_is_refused_without_its_clearml_names(tmp_path: Path) -> None:
+    publication = {
+        "clearml": {"project": "SENTINEL-PROJECT", "dataset": "SENTINEL-DATASET"},
+        "api_url": "https://classes.example.com/api",
+    }
+    target = team(
+        tmp_path / "team.yaml",
+        projects={"one": {"id": 1, "publication": publication}, "two": {"id": 2, "publication": publication}},
+    )
+    message = refused(tmp_path, standalone(tmp_path), *_t(tmp_path))
+    assert str(target.resolve()) in message
+    assert "ClearML destination pairs must be unique" in message
+    assert "SENTINEL" not in message
+
+
 def test_from_cvat_cli_migrates_an_old_personal_file_first(tmp_path: Path) -> None:
     cfg = write_layout(tmp_path, OLD_LAYOUTS["v0.1.0"])  # standalone, with its own CVAT address
     target = tmp_path / "team.yaml"
@@ -530,6 +545,66 @@ def test_from_cvat_reattaches_a_personal_file_attached_elsewhere(tmp_path: Path)
     with patch:
         from_cvat(cfg, target)
     assert read_config(cfg)["global_config"] == str(target.resolve())
+
+
+_STRAY_OVERRIDES = "Локальные переопределения в личной конфигурации"
+
+
+def _attached_elsewhere_with_overrides(tmp_path: Path, *keys: str) -> Path:
+    """Write a personal file attached to another global file, with a local override of each of its *keys*."""
+    other = team(tmp_path / "other.yaml", projects={key: {"id": 900 + n} for n, key in enumerate(keys)})
+    overrides = {key: {"publication": {"clearml": {"dataset": "mine"}}} for key in keys}
+    return write_config_yaml(
+        tmp_path / "config.yaml",
+        schema_version=1,
+        global_config=str(other),
+        cvat=_CREDENTIALS,
+        overrides={"projects": overrides},
+    )
+
+
+@pytest.mark.parametrize("target_exists", [True, False])
+def test_from_cvat_warns_about_overrides_of_projects_the_target_lacks(
+    tmp_path: Path, capture_logs: list[str], *, target_exists: bool
+) -> None:
+    cfg = _attached_elsewhere_with_overrides(tmp_path, "ghost-one", "ghost-two", "retail")
+    target = team(tmp_path / "team.yaml", local_overrides=True) if target_exists else tmp_path / "team.yaml"
+    _, patch = connected()
+    with patch:
+        from_cvat(cfg, target, "--host", _HOST, "--organization", _ORG)
+    assert read_config(cfg)["global_config"] == str(target.resolve())
+    # The listing holds a project named "retail", so the target defines that key; the two others it lacks.
+    assert "retail" in project_ids(target)
+    warnings = [message for message in capture_logs if _STRAY_OVERRIDES in message]
+    assert len(warnings) == 1
+    assert "(2)" in warnings[0]
+    assert "cveta2 setup --project P --unset publication" in warnings[0]
+    assert str(cfg) in warnings[0]
+    assert "ghost" not in warnings[0]
+
+
+def test_from_cvat_does_not_warn_about_overrides_of_projects_the_target_defines(
+    tmp_path: Path, capture_logs: list[str]
+) -> None:
+    cfg = _attached_elsewhere_with_overrides(tmp_path, "retail")
+    _, patch = connected()
+    with patch:
+        from_cvat(cfg, tmp_path / "team.yaml", "--host", _HOST, "--organization", _ORG)
+    assert [message for message in capture_logs if _STRAY_OVERRIDES in message] == []
+
+
+def test_from_cvat_overrides_warning_names_a_command_that_removes_them(tmp_path: Path, capture_logs: list[str]) -> None:
+    cfg = _attached_elsewhere_with_overrides(tmp_path, "ghost")
+    target = tmp_path / "team.yaml"
+    _, patch = connected()
+    with patch:
+        from_cvat(cfg, target, "--host", _HOST, "--organization", _ORG)
+    assert len([message for message in capture_logs if _STRAY_OVERRIDES in message]) == 1
+    with pytest.raises(ManagedError, match="которых нет в общей конфигурации"):
+        run(cfg, "--list")
+    run(cfg, "--project", "ghost", "--unset", "publication")
+    assert "overrides" not in read_config(cfg)
+    run(cfg, "--list")
 
 
 def test_from_cvat_attach_failure_keeps_an_existing_file(tmp_path: Path) -> None:

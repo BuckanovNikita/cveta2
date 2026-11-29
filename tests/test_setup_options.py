@@ -518,7 +518,9 @@ def test_unset_that_collides_with_another_projects_override_is_refused(tmp_path:
     with pytest.raises(Cveta2Error) as caught:
         run(cfg, "-p", "a", "--unset", "dataset-name")
 
-    assert "R/a" in str(caught.value)
+    # The refusal names the rule, never the colliding ClearML names (ADR 0004).
+    assert "ClearML destination pairs must be unique" in str(caught.value)
+    assert "R/a" not in str(caught.value)
     assert "--unset publication" in str(caught.value)
     assert cfg.read_bytes() == before
     assert load_project_config(cfg).projects["a"].publication is not None
@@ -531,7 +533,8 @@ def test_unset_of_a_whole_block_that_collides_with_another_projects_override_is_
     with pytest.raises(Cveta2Error) as caught:
         run(cfg, "-p", "a", "--unset", "publication")
 
-    assert "R/a" in str(caught.value)
+    assert "ClearML destination pairs must be unique" in str(caught.value)
+    assert "R/a" not in str(caught.value)
     assert "переопределение другого проекта" in str(caught.value)
     assert cfg.read_bytes() == before
 
@@ -542,7 +545,7 @@ def test_unset_of_a_whole_block_that_collides_with_another_projects_override_is_
 
 def test_unset_is_accepted_when_the_overrides_are_already_invalid(tmp_path: Path) -> None:
     cfg = two_published_projects(tmp_path, _dataset_overrides(a="b"))
-    with pytest.raises(Cveta2Error, match="R/b"):
+    with pytest.raises(Cveta2Error, match="ClearML destination pairs must be unique"):
         load_project_config(cfg)
 
     run(cfg, "-p", "a", "--unset", "dataset-name")

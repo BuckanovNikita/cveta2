@@ -532,9 +532,69 @@ def test_add_discovered_projects_with_nothing_to_add_accepts_a_read_only_file(tm
     global_file = team(tmp_path / "team.yaml")
     global_file.chmod(0o444)
     before = global_file.read_bytes()
-    result = add_discovered_projects(global_file, _listed((123, "x")), identity=_IDENTITY)
-    assert (result.added, result.present, result.written) == ((), 1, False)
+    # The first run creates the lock; the second has to open that lock again.
+    for _run in range(2):
+        result = add_discovered_projects(global_file, _listed((123, "x")), identity=_IDENTITY)
+        assert (result.added, result.present, result.written) == ((), 1, False)
     assert global_file.read_bytes() == before
+
+
+def test_lock_of_a_read_only_global_file_stays_writable_for_its_owner(tmp_path: Path) -> None:
+    global_file = team(tmp_path / "team.yaml")
+    global_file.chmod(0o444)
+    add_discovered_projects(global_file, _listed((123, "x")), identity=_IDENTITY)
+    lock = global_file.with_name(f".{global_file.name}.lock")
+    assert stat.S_IMODE(lock.stat().st_mode) == 0o644
+
+
+def test_add_discovered_projects_writes_again_after_a_read_only_file_is_made_writable(tmp_path: Path) -> None:
+    global_file = team(tmp_path / "team.yaml")
+    global_file.chmod(0o444)
+    add_discovered_projects(global_file, _listed((123, "x")), identity=_IDENTITY)
+    global_file.chmod(0o644)
+    result = add_discovered_projects(global_file, _listed((123, "x"), (124, "new")), identity=_IDENTITY)
+    assert (result.added, result.written) == (("new",), True)
+    assert sorted(read_global_file(global_file).projects) == ["new", "retail"]
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid") or os.getuid() == 0, reason="root ignores permissions")
+def test_a_lock_that_cannot_be_opened_is_named_with_what_to_do(tmp_path: Path) -> None:
+    global_file = team(tmp_path / "team.yaml")
+    lock = global_file.with_name(f".{global_file.name}.lock")
+    # The lock an older version left beside a read-only global file.
+    lock.write_bytes(b"0")
+    lock.chmod(0o444)
+    before = global_file.read_bytes()
+    with pytest.raises(ManagedError) as caught:
+        add_discovered_projects(global_file, _listed((124, "new")), identity=_IDENTITY)
+    assert str(lock) in str(caught.value)
+    assert "PermissionError" in str(caught.value)
+    assert "remove it" in str(caught.value)
+    assert global_file.read_bytes() == before
+
+
+def test_read_global_file_names_a_rule_of_the_whole_file_without_its_value(tmp_path: Path) -> None:
+    publication: dict[str, object] = {
+        "clearml": {"project": "SENTINEL-PROJECT", "dataset": "SENTINEL-DATASET"},
+        "api_url": _API,
+    }
+    duplicate = {"sources": [{"name": "src", "type": "cvat", "project": "retail"}], **publication}
+    unknown = {
+        "sources": [{"name": "src", "type": "cvat", "project": "SENTINEL-KEY"}],
+        "clearml": {"project": "P", "dataset": "D"},
+        "api_url": _API,
+    }
+    cases = {
+        "ClearML destination pairs must be unique": duplicate,
+        "Unknown shared project in a dataset source": unknown,
+    }
+    for rule, dataset in cases.items():
+        global_file = team(tmp_path / "team.yaml", publication=publication, datasets={"ds": dataset})
+        with pytest.raises(ManagedError) as caught:
+            read_global_file(global_file)
+        assert str(global_file) in str(caught.value)
+        assert str(caught.value).endswith(rule)
+        assert "SENTINEL" not in str(caught.value)
 
 
 def test_write_local_overrides_writes_only_the_personal_file(tmp_path: Path) -> None:
@@ -626,7 +686,10 @@ def test_override_write_that_collides_is_refused_before_writing(tmp_path: Path) 
     cfg, _ = _setup(tmp_path, publication=publication, datasets={"shelves": shelves})
     before = cfg.read_bytes()
 
-    with pytest.raises(ManagedError, match="Retail/Datasets/retail-shelves-alice"):
+    with pytest.raises(ManagedError, match="ClearML destination pairs must be unique") as caught:
         write_local_overrides(cfg, "retail", {"publication.clearml.dataset": "retail-shelves-alice"})
 
+    # The refusal names the rule, never the ClearML names (ADR 0004).
+    assert "retail-shelves" not in str(caught.value)
+    assert "Retail/Datasets" not in str(caught.value)
     assert cfg.read_bytes() == before
