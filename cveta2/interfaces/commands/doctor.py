@@ -368,8 +368,18 @@ class _FolderEntry:
     status: os.stat_result
 
 
+# How many levels below a shared cache folder root are examined.  The layout is a few levels deep;
+# the limit keeps a tree that another user nested without end from exhausting descriptors or the stack.
+_FOLDER_DEPTH_LIMIT = 64
+
+
 def _folder_entries(
-    directory: int, path: Path, *, excluded: "frozenset[tuple[int, int]]" = frozenset(), warn: bool = False
+    directory: int,
+    path: Path,
+    *,
+    excluded: "frozenset[tuple[int, int]]" = frozenset(),
+    warn: bool = False,
+    depth: int = 0,
 ) -> "Iterator[_FolderEntry]":
     """Yield everything below the open *directory* of a shared cache folder, a directory before its contents.
 
@@ -382,6 +392,8 @@ def _folder_entries(
     messages.  A directory whose device and inode are in *excluded* is
     skipped with its contents.  With *warn* a directory that cannot be
     listed is named in a warning; its own entry has been yielded already.
+    A directory more than ``_FOLDER_DEPTH_LIMIT`` levels below the root is
+    yielded and not entered, with the same warning.
     The ``parent`` descriptor of an entry is open while the entry is in use.
     """
     try:
@@ -404,16 +416,35 @@ def _folder_entries(
         yield _FolderEntry(child, name, directory, status)
         if not is_dir:
             continue
-        try:
-            below = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
-        except OSError as error:
-            if warn:
-                logger.warning(f"doctor: cannot read {child} ({error}) — directory contents not checked")
+        below = _open_below(directory, name, child, warn=warn, depth=depth)
+        if below is None:
             continue
         try:
-            yield from _folder_entries(below, child, excluded=excluded, warn=warn)
+            yield from _folder_entries(below, child, excluded=excluded, warn=warn, depth=depth + 1)
         finally:
             os.close(below)
+
+
+def _open_below(directory: int, name: str, child: Path, *, warn: bool, depth: int) -> int | None:
+    """Open the subdirectory *name* of the open *directory* without following a link, or tell why not.
+
+    Returns ``None``, after a warning when *warn* is set, for a directory
+    at the depth limit and for one that cannot be opened; *child* is what
+    the warning calls it.
+    """
+    if depth >= _FOLDER_DEPTH_LIMIT:
+        if warn:
+            logger.warning(
+                f"doctor: cannot read {child} (deeper than {_FOLDER_DEPTH_LIMIT} levels) "
+                "— directory contents not checked"
+            )
+        return None
+    try:
+        return os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
+    except OSError as error:
+        if warn:
+            logger.warning(f"doctor: cannot read {child} ({error}) — directory contents not checked")
+        return None
 
 
 def _identities(paths: "Iterable[Path]") -> "frozenset[tuple[int, int]]":

@@ -18,6 +18,7 @@ from cveta2.adapters.config.settings import (
 )
 from cveta2.adapters.s3.diagnostics import check_aws_credentials
 from cveta2.interfaces.commands.doctor import (
+    _FOLDER_DEPTH_LIMIT,
     _check_one,
     _log_broken_summary,
     _scan_group,
@@ -705,6 +706,24 @@ def test_scan_permissions_names_a_folder_level_it_cannot_list(tmp_path: Path, ca
         blocked.chmod(0o700)
     assert [path for path, _ in result.broken_dirs] == [blocked]
     assert len([m for m in capture_logs if "cannot read" in m and str(blocked) in m]) == 1
+
+
+def test_scan_permissions_stops_at_the_depth_limit_inside_a_folder(tmp_path: Path, capture_logs: list[str]) -> None:
+    root = tmp_path / "a"
+    root.mkdir()
+    root.chmod(0o2775)
+    level = root
+    for _ in range(_FOLDER_DEPTH_LIMIT + 2):
+        level /= "d"
+        level.mkdir()
+        level.chmod(0o2775)
+    (level / "deep.jpg").write_bytes(b"x")
+    (level / "deep.jpg").chmod(0o600)
+
+    result = _scan_permissions(root, skip_symlinks=True)
+
+    assert result.broken == []
+    assert len([m for m in capture_logs if "cannot read" in m and "not checked" in m]) == 1
 
 
 def test_scan_permissions_skips_an_excluded_directory_inside_a_folder(tmp_path: Path) -> None:
