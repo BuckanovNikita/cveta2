@@ -910,6 +910,10 @@ def test_download_adds_listing_misses_and_transfer_failures(
 
 
 _SKIP_ROOT = pytest.mark.skipif(not hasattr(os, "getuid") or os.getuid() == 0, reason="root ignores permissions")
+_NEEDS_DIR_FD = pytest.mark.skipif(
+    not {os.open, os.stat} <= os.supports_dir_fd or not hasattr(os, "O_NOFOLLOW"),
+    reason="needs directory descriptors",
+)
 _REL = PurePosixPath("images/o/p.1")
 
 
@@ -1075,6 +1079,41 @@ class TestFolderDownloads:
         assert (tmp_path / "secret").read_bytes() == b"secret"
         assert stats.copied == 0
         assert stats.downloaded == 2
+
+    @_NEEDS_DIR_FD
+    def test_level_swapped_for_a_link_after_the_check_is_never_counted_cached(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        a = tmp_path / "a"
+        a.mkdir()
+        store = _folder_store(a)
+        s3 = _folder_bucket(monkeypatch, _FOLDER_OBJECTS)
+        project = a / _REL
+        project.mkdir(parents=True)
+        moved = project.with_name("p.1.moved")
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (outside / "1.jpg").write_bytes(b"secret")
+        original = cache_folders.check_real_levels
+
+        def check_then_swap(root: Path, path: Path) -> None:
+            # Another member of the group wins every race: the project
+            # directory is real while it is checked and a link right after.
+            if project.is_symlink():
+                project.unlink()
+                moved.rename(project)
+            original(root, path)
+            project.rename(moved)
+            project.symlink_to(outside, target_is_directory=True)
+
+        monkeypatch.setattr("cveta2.adapters.files.cache_folders.check_real_levels", check_then_swap)
+        assert store.holders("1.jpg") == ()
+        assert store.lacking("1.jpg") == ()
+        stats = ImageDownloader.for_folders(store).download(_named("1.jpg"), project_cloud_storage=_FOLDER_CS)
+        assert stats == DownloadStats(failed=1, total=1)
+        assert s3.get_calls == []
+        assert (outside / "1.jpg").read_bytes() == b"secret"
+        assert sorted(entry.name for entry in outside.iterdir()) == ["1.jpg"]
 
     def test_counts_add_up_to_total(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         a, b, store = _two_folders(tmp_path)

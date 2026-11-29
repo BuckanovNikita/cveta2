@@ -586,6 +586,60 @@ def test_store_copy_reports_held_when_no_target_takes_the_file(tmp_path: Path) -
     assert (a / "images" / "o" / "p.1" / "y.jpg").read_bytes() == b"y"
 
 
+@pytest.mark.usefixtures("walk")
+def test_store_copy_never_follows_a_level_swapped_for_a_link(tmp_path: Path) -> None:
+    from pathlib import PurePosixPath
+
+    from cveta2.adapters.files.cache_folders import FolderImageStore
+
+    a, b = tmp_path / "a", tmp_path / "b"
+    held = a / "images" / "o" / "p.1" / "x.jpg"
+    held.parent.mkdir(parents=True)
+    held.write_bytes(b"real")
+    b.mkdir()
+    outside = tmp_path / "outside"
+    (outside / "p.1").mkdir(parents=True)
+    (outside / "p.1" / "x.jpg").write_bytes(b"secret")
+    store = FolderImageStore(SharedCacheFolders([a, b]), PurePosixPath("images/o/p.1"))
+    holders, lacking = store.presence("x.jpg")
+    assert holders == (a,)
+    assert lacking == (b,)
+    # Another member of the group swaps a level for a link after the presence step.
+    (a / "images" / "o").rename(a / "images" / "o.moved")
+    (a / "images" / "o").symlink_to(outside, target_is_directory=True)
+    assert store.copy_from("x.jpg", holders, lacking) == "unreadable"
+    assert not (b / "images" / "o" / "p.1" / "x.jpg").exists()
+    assert _tree(b) == []
+    assert (outside / "p.1" / "x.jpg").read_bytes() == b"secret"
+
+
+@pytest.mark.usefixtures("walk")
+def test_store_reports_a_link_put_at_the_file_after_the_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_logs: list[str]
+) -> None:
+    from pathlib import PurePosixPath
+
+    from cveta2.adapters.files import cache_folders
+    from cveta2.adapters.files.cache_folders import FolderImageStore
+
+    a = tmp_path / "a"
+    directory = a / "images" / "o" / "p.1"
+    directory.mkdir(parents=True)
+    (tmp_path / "secret").write_bytes(b"secret")
+    original = cache_folders.check_real_levels
+
+    def check_then_link(root: Path, path: Path) -> None:
+        original(root, path)
+        path.symlink_to(tmp_path / "secret")
+
+    monkeypatch.setattr("cveta2.adapters.files.cache_folders.check_real_levels", check_then_link)
+    folders = SharedCacheFolders([a])
+    store = FolderImageStore(folders, PurePosixPath("images/o/p.1"))
+    assert store.presence("x.jpg") == ((), ())
+    assert folders.writable() == (a,)
+    assert len([m for m in capture_logs if str(directory) in m]) == 1
+
+
 def test_concurrent_writes_leave_one_complete_file(tmp_path: Path) -> None:
     root = tmp_path / "c"
     root.mkdir()

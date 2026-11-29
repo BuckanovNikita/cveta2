@@ -397,7 +397,10 @@ class FolderImageStore:
     lexically and never resolved, so a link planted in a folder is seen as a
     link: a root with a link at a level of the path or at the file itself
     neither holds the file nor lacks it, which keeps the link from being
-    copied from, written through or replaced. No folder root is created.
+    copied from, written through or replaced. Where the platform has
+    directory descriptors, the look at a file and the read of a holder walk
+    the levels by descriptor, so a level swapped for a link while they run
+    is refused too. No folder root is created.
     """
 
     def __init__(self, folders: CacheFolders, relative_dir: PurePosixPath) -> None:
@@ -414,6 +417,32 @@ class FolderImageStore:
         """Return where *local_name* lives below *root*; a lexical join, nothing is resolved."""
         return root.joinpath(*self._relative_dir.parts, *PurePosixPath(local_name).parts)
 
+    @staticmethod
+    def _mode_below(root: Path, destination: Path) -> int:
+        """Return the file mode of *destination* below *root*, never reached through a link.
+
+        A link that is there when the look starts is refused
+        (``check_real_levels``). Where the platform allows it, the levels
+        are then opened one by one by descriptor and the file is looked at
+        relative to the last one, so a level swapped for a link after that
+        check is refused instead of showing a file outside the folder. A
+        link found at the file itself raises ``NotADirectoryError`` like a
+        linked level; a missing level or file raises ``FileNotFoundError``.
+        """
+        check_real_levels(root, destination)
+        if _walks_by_descriptor() and os.stat in os.supports_dir_fd and os.stat in os.supports_follow_symlinks:
+            directory, _ = _open_levels(root, _parts_below(root, destination.parent), create=False)
+            try:
+                mode = os.stat(destination.name, dir_fd=directory, follow_symlinks=False).st_mode
+            finally:
+                os.close(directory)
+        else:
+            mode = os.lstat(destination).st_mode
+        if stat.S_ISLNK(mode):
+            # A link put at the file after the check: reported like one the check found.
+            raise NotADirectoryError(errno.ENOTDIR, "symlink inside a shared cache folder")
+        return mode
+
     def _entry(self, root: Path, local_name: str) -> Literal["file", "absent", "other"]:
         """Look at the destination below *root* without following a link.
 
@@ -422,8 +451,7 @@ class FolderImageStore:
         """
         destination = self.destination(root, local_name)
         try:
-            check_real_levels(root, destination)
-            mode = os.lstat(destination).st_mode
+            mode = self._mode_below(root, destination)
         except FileNotFoundError:
             return "absent"
         except OSError as error:
@@ -455,11 +483,15 @@ class FolderImageStore:
         The file is read once. ``copied`` means at least one target took it,
         ``held`` that it was read but no target took it, ``unreadable`` that
         no holder could be read. Each failure is reported for its own folder.
+        The read never follows a link below the holder
+        (``read_file_below``): a level swapped for a link since the presence
+        step makes that holder unreadable instead of handing over a file
+        from outside the folder.
         """
         for holder in holders:
             source = self.destination(holder, local_name)
             try:
-                data = read_file_nofollow(source)
+                data = read_file_below(holder, source)
             except OSError as error:
                 self._folders.record_error(holder, error, source.parent)
                 continue
