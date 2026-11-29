@@ -40,7 +40,7 @@ ClearML SDK ставится вместе с пакетом, а его подк�
 Общую конфигурацию команды один раз создаёт тот, кто настраивает cveta2 для команды: `cveta2 setup --global --global-config /team/global-config.yaml --from-cvat --cache-folder /mnt/disk01/cveta2-cache` ([подробнее](docs/commands/setup.md#создание-общего-файла-из-cvat---from-cvat)). Остальные подключают готовый файл:
 
 ```bash
-cveta2 setup --global-config ~/team/project-config.yaml   # подключить общую конфигурацию команды
+cveta2 setup --global-config /team/global-config.yaml     # подключить общую конфигурацию команды
 cveta2 setup                                               # логин, пароль CVAT и пути кэша (в терминале)
 cveta2 doctor                                              # проверить настройки
 cveta2 fetch -p "Retail shelves" -o output/                # выгрузить разметку в CSV, изображения — в кэш
