@@ -6,11 +6,18 @@ from typing import TYPE_CHECKING
 import pandas as pd  # noqa: TC002 - Preserve runtime resolution of merge's return annotation.
 
 from cveta2.application.use_cases.resolve import resolve_project_spec
-from cveta2.composition.configuration import CacheConfig, IgnoreConfig
+from cveta2.composition.configuration import (
+    CacheConfig,
+    IgnoreConfig,
+    resolve_cache_locations,
+    warn_ignored_personal_paths,
+)
 from cveta2.composition.conversion import compute_baseline, merge_datasets
-from cveta2.composition.files import read_dataset_csv
+from cveta2.composition.files import open_cache_folders, read_dataset_csv
 from cveta2.composition.workflows import project_cloud_storage
 from cveta2.domain.baseline import REQUIRED_COLUMNS
+from cveta2.domain.cache_folders import project_images_relpath
+from cveta2.domain.errors import CacheFoldersUnavailableError, Cveta2Error
 from cveta2.interfaces.api.connection import _config_path, _open
 from cveta2.interfaces.api.types import Connection, WhatsNewResult
 
@@ -62,18 +69,40 @@ def whats_new(
 
 def s3_sync(
     project: int | str,
-    target_dir: str | Path,
+    target_dir: str | Path | None = None,
     *,
     root: str | None = None,
     connection: "Connection | None" = None,
 ) -> "DownloadStats":
-    """Sync all project images from S3 into *target_dir* like ``cveta2 s3-sync``."""
+    """Sync all project images from S3 like ``cveta2 s3-sync``.
+
+    With *target_dir* the images go into that directory. Without it they go
+    into the project's directory of every shared cache folder the global
+    configuration lists (``cache_folders``); with none listed, *target_dir*
+    is required.
+    """
     config_path = _config_path(connection)
+    locations = resolve_cache_locations(config_path)
+    warn_ignored_personal_paths(locations.ignored_personal_paths)
+    if target_dir is None and not locations.configured:
+        raise Cveta2Error("s3_sync: передайте target_dir= или задайте cache_folders в общей конфигурации.")
     with _open(connection) as c:
         project_id, project_name = resolve_project_spec(c, project)
         cs_info = project_cloud_storage(c, project_id, project_name, root, config_path=config_path)
         ignored_prefix = CacheConfig.load(config_path).for_project(project_name, project_id).ignored_prefix
-        return c.sync_project_images(project_id, Path(target_dir), cs_info, ignored_prefix=ignored_prefix)
+        if target_dir is not None:
+            return c.sync_project_images(project_id, Path(target_dir), cs_info, ignored_prefix=ignored_prefix)
+        folders = open_cache_folders(config_path, locations=locations)
+        if folders is None:
+            raise CacheFoldersUnavailableError(
+                "No shared cache folder in cache_folders can be written; "
+                "check permissions and free space: cveta2 doctor"
+            )
+        folders.require(write=True)
+        relative_dir = project_images_relpath(c.organization or "", project_name, project_id)
+        return c.sync_project_images_to_folders(
+            project_id, folders, relative_dir, cs_info, ignored_prefix=ignored_prefix
+        )
 
 
 def get_labels(

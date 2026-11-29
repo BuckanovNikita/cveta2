@@ -1,5 +1,6 @@
 """Public API projects contracts."""
 
+import os
 import re
 from typing import TYPE_CHECKING
 from unittest.mock import patch
@@ -11,7 +12,9 @@ from botocore.exceptions import ClientError
 import cveta2
 from cveta2.adapters.config.settings import IgnoreConfig, IgnoredTask
 from cveta2.application.ports.dtos import LabelPatch
+from cveta2.domain.cache_folders import project_images_relpath
 from cveta2.domain.errors import (
+    CacheFoldersUnavailableError,
     Cveta2Error,
     TaskNotFoundError,
 )
@@ -29,6 +32,7 @@ from tests.helpers import (
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from cveta2.interfaces.api.types import Connection
     from tests.fixtures.fake_cvat_project import LoadedFixtures
 
 from tests.api_helpers import _scoped
@@ -124,6 +128,112 @@ class TestS3SyncApi:
         assert (target / "b.jpg").exists()
         assert not (target / "sub").exists()
         assert not (target / "raw").exists()
+
+    def _folder(
+        self, normal_fake: "LoadedFixtures", config: "Path", tmp_path: "Path", **sections: object
+    ) -> "tuple[Path, Connection]":
+        """Select a global file that lists one existing shared cache folder; return it with a connection."""
+        a = tmp_path / "a"
+        a.mkdir()
+        write_split_config_yaml(
+            config,
+            project_ids={normal_fake.project.name: normal_fake.project.id},
+            global_sections={"cache_folders": [str(a)]},
+            **sections,
+        )
+        _, connection = _scoped(normal_fake, cloud_storage=make_cs_info(bucket="bkt", prefix="raw"))
+        return a, connection
+
+    def test_python_s3_sync_without_target_dir_uses_folders(
+        self,
+        normal_fake: "LoadedFixtures",
+        tmp_path: "Path",
+        isolated_config_path: "Path",
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        self._fake_bucket(monkeypatch)
+        a, connection = self._folder(normal_fake, isolated_config_path, tmp_path)
+        stats = cveta2.s3_sync(normal_fake.project.id, connection=connection)
+        assert stats.downloaded == 1
+        assert any((a / "images" / "%empty").rglob("*"))
+        relative = project_images_relpath("", normal_fake.project.name, normal_fake.project.id)
+        assert a.joinpath(*relative.parts, "a.jpg").read_bytes() == b"A"
+
+    def test_python_s3_sync_into_folders_honours_root_and_ignored_prefix(
+        self,
+        normal_fake: "LoadedFixtures",
+        tmp_path: "Path",
+        isolated_config_path: "Path",
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        self._fake_bucket(monkeypatch)
+        a, connection = self._folder(
+            normal_fake,
+            isolated_config_path,
+            tmp_path,
+            cache={"projects": {normal_fake.project.name: {"ignored_prefix": "synced/sub"}}},
+        )
+        stats = cveta2.s3_sync(normal_fake.project.id, root="s3://bkt/synced", connection=connection)
+        assert stats.downloaded == 1
+        relative = project_images_relpath("", normal_fake.project.name, normal_fake.project.id)
+        assert a.joinpath(*relative.parts, "b.jpg").read_bytes() == b"B"
+
+    def test_python_s3_sync_without_target_dir_or_folders_raises(
+        self, normal_fake: "LoadedFixtures", isolated_config_path: "Path", monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        bucket = self._fake_bucket(monkeypatch)
+        write_split_config_yaml(isolated_config_path, project_ids={normal_fake.project.name: normal_fake.project.id})
+        _, connection = _scoped(normal_fake, cloud_storage=make_cs_info(bucket="bkt", prefix="raw"))
+        with pytest.raises(Cveta2Error) as caught:
+            cveta2.s3_sync(normal_fake.project.id, connection=connection)
+        assert "target_dir" in str(caught.value)
+        assert "cache_folders" in str(caught.value)
+        assert bucket.list_requests == []
+
+    @pytest.mark.skipif(not hasattr(os, "getuid") or os.getuid() == 0, reason="root ignores permissions")
+    def test_python_s3_sync_stops_when_no_folder_is_writable(
+        self,
+        normal_fake: "LoadedFixtures",
+        tmp_path: "Path",
+        isolated_config_path: "Path",
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        bucket = self._fake_bucket(monkeypatch)
+        a, connection = self._folder(normal_fake, isolated_config_path, tmp_path)
+        a.chmod(0o555)
+        with pytest.raises(CacheFoldersUnavailableError):
+            cveta2.s3_sync(normal_fake.project.id, connection=connection)
+        assert bucket.list_requests == []
+
+    def test_python_s3_sync_target_dir_replaces_folders(
+        self,
+        normal_fake: "LoadedFixtures",
+        tmp_path: "Path",
+        isolated_config_path: "Path",
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        self._fake_bucket(monkeypatch)
+        a, connection = self._folder(normal_fake, isolated_config_path, tmp_path)
+        cveta2.s3_sync(normal_fake.project.id, tmp_path / "x", connection=connection)
+        assert any((tmp_path / "x").rglob("*"))
+        assert not (a / "images").exists()
+
+    def test_python_s3_sync_with_target_dir_still_warns_for_ignored_personal_paths(
+        self,
+        normal_fake: "LoadedFixtures",
+        tmp_path: "Path",
+        isolated_config_path: "Path",
+        monkeypatch: pytest.MonkeyPatch,
+        capture_logs: list[str],
+    ) -> None:
+        self._fake_bucket(monkeypatch)
+        _, connection = self._folder(
+            normal_fake, isolated_config_path, tmp_path, cache={"images_root": "/sentinel-root/images"}
+        )
+        cveta2.s3_sync(normal_fake.project.id, tmp_path / "x", connection=connection)
+        leftovers = [m for m in capture_logs if "(cache_folders):" in m]
+        assert len(leftovers) == 1
+        assert "/sentinel-root" not in leftovers[0]
 
     def test_project_without_cloud_storage_syncs_nothing(
         self,

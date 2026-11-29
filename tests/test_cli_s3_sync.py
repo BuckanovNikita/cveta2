@@ -6,6 +6,8 @@ section) is covered by ``tests/test_sync_root_override.py``.
 
 from __future__ import annotations
 
+import os
+from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, override
 from unittest.mock import MagicMock, patch
 
@@ -331,3 +333,138 @@ def test_s3_sync_of_all_projects_continues_past_an_unresolvable_project(
 
     assert [c.args for c in mock_client.sync_project_images.call_args_list] == [(2, tmp_path / "b")]
     assert any("project-a" in line for line in capture_logs)
+
+
+_SKIP_ROOT = pytest.mark.skipif(not hasattr(os, "getuid") or os.getuid() == 0, reason="root ignores permissions")
+
+
+def _folders_config(config: Path, tmp_path: Path, **sections: object) -> tuple[Path, Path]:
+    """Write a configuration whose global file lists two existing shared cache folders."""
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    write_split_config_yaml(
+        config,
+        project_ids={"proj": 1},
+        cvat={"organization": "my-team", "username": "u", "password": "p"},
+        global_sections={"cache_folders": [str(a), str(b)]},
+        **sections,
+    )
+    return a, b
+
+
+def _folders_client() -> MagicMock:
+    client = mock_client_ctx(project_id=1)
+    client.organization = "my-team"
+    client.detect_project_cloud_storage.return_value = make_cs_info(bucket="bkt", prefix="data")
+    client.sync_project_images_to_folders.return_value = DownloadStats(downloaded=1, total=1)
+    return client
+
+
+def test_s3_sync_without_project_stops_when_folders_configured(tmp_path: Path, isolated_config_path: Path) -> None:
+    _folders_config(isolated_config_path, tmp_path)
+    client = _folders_client()
+    with patch_cli_client(client), pytest.raises(SystemExit) as caught:
+        CliApp().run(["s3-sync"])
+    assert "--project" in str(caught.value.code)
+    assert "cache_folders" in str(caught.value.code)
+    client.sync_project_images_to_folders.assert_not_called()
+    client.__enter__.assert_not_called()
+
+
+def test_s3_sync_with_project_fills_every_writable_folder(tmp_path: Path, isolated_config_path: Path) -> None:
+    a, b = _folders_config(isolated_config_path, tmp_path)
+    client = _folders_client()
+    with patch_cli_client(client):
+        CliApp().run(["s3-sync", "--project", "proj"])
+    folders, relative_dir = client.sync_project_images_to_folders.call_args.args[1:3]
+    assert folders.writable() == (a, b)
+    assert relative_dir == PurePosixPath("images/my-team/proj.1")
+    assert client.sync_project_images_to_folders.call_args.args[0] == 1
+    storage = client.sync_project_images_to_folders.call_args.kwargs["project_cloud_storage"]
+    assert (storage.bucket, storage.prefix) == ("bkt", "data")
+    client.sync_project_images.assert_not_called()
+
+
+def test_s3_sync_org_project_spec_uses_that_organization_directory(tmp_path: Path, isolated_config_path: Path) -> None:
+    _folders_config(isolated_config_path, tmp_path)
+    client = _folders_client()
+    client.set_organization.side_effect = lambda org: setattr(client, "organization", org)
+    with patch_cli_client(client):
+        CliApp().run(["s3-sync", "--project", "other-org/proj"])
+    assert client.sync_project_images_to_folders.call_args.args[2] == PurePosixPath("images/other-org/proj.1")
+
+
+def test_s3_sync_personal_workspace_spec_uses_the_empty_organization_directory(
+    tmp_path: Path, isolated_config_path: Path
+) -> None:
+    _folders_config(isolated_config_path, tmp_path)
+    client = _folders_client()
+    client.set_organization.side_effect = lambda org: setattr(client, "organization", org)
+    with patch_cli_client(client):
+        CliApp().run(["s3-sync", "--project", "/proj"])
+    assert client.sync_project_images_to_folders.call_args.args[2] == PurePosixPath("images/%empty/proj.1")
+
+
+@_SKIP_ROOT
+def test_s3_sync_stops_when_no_folder_is_writable(tmp_path: Path, isolated_config_path: Path) -> None:
+    a, b = _folders_config(isolated_config_path, tmp_path)
+    client = _folders_client()
+    a.chmod(0o555)
+    b.chmod(0o555)
+    with patch_cli_client(client), pytest.raises(SystemExit) as caught:
+        CliApp().run(["s3-sync", "--project", "proj"])
+    assert "cache_folders" in str(caught.value.code)
+    client.sync_project_images_to_folders.assert_not_called()
+
+
+def test_s3_sync_root_differing_from_configured_root_warns(
+    tmp_path: Path, isolated_config_path: Path, capture_logs: list[str]
+) -> None:
+    _folders_config(isolated_config_path, tmp_path)
+    client = _folders_client()
+    with patch_cli_client(client):
+        CliApp().run(["s3-sync", "--project", "proj", "--root", "s3://bkt/elsewhere"])
+    assert len([m for m in capture_logs if "--root отличается" in m]) == 1
+    storage = client.sync_project_images_to_folders.call_args.kwargs["project_cloud_storage"]
+    assert (storage.bucket, storage.prefix) == ("bkt", "elsewhere")
+
+
+def test_s3_sync_root_equal_to_the_project_root_does_not_warn(
+    tmp_path: Path, isolated_config_path: Path, capture_logs: list[str]
+) -> None:
+    _folders_config(isolated_config_path, tmp_path)
+    client = _folders_client()
+    with patch_cli_client(client):
+        CliApp().run(["s3-sync", "--project", "proj", "--root", "s3://bkt/data/"])
+    assert [m for m in capture_logs if "--root отличается" in m] == []
+    client.sync_project_images_to_folders.assert_called_once()
+
+
+def test_s3_sync_into_folders_passes_the_ignored_prefix_and_fails_on_failed_objects(
+    tmp_path: Path, isolated_config_path: Path
+) -> None:
+    _folders_config(isolated_config_path, tmp_path, cache={"projects": {"proj": {"ignored_prefix": "raw"}}})
+    client = _folders_client()
+    client.sync_project_images_to_folders.return_value = DownloadStats(downloaded=1, failed=2, total=3)
+    with patch_cli_client(client), pytest.raises(SystemExit) as caught:
+        CliApp().run(["s3-sync", "--project", "proj"])
+    assert client.sync_project_images_to_folders.call_args.kwargs["ignored_prefix"] == "raw"
+    assert "2 из 3" in str(caught.value.code)
+    assert "s3://bkt/data" in str(caught.value.code)
+
+
+def test_s3_sync_without_folders_is_unchanged(tmp_path: Path, isolated_config_path: Path) -> None:
+    write_split_config_yaml(
+        isolated_config_path,
+        project_ids={"proj": 1},
+        cvat={"username": "u", "password": "p"},
+        image_cache={"proj": str(tmp_path / "img")},
+    )
+    client = _folders_client()
+    client.sync_project_images.return_value = DownloadStats(downloaded=1, total=1)
+    with patch_cli_client(client):
+        CliApp().run(["s3-sync", "--project", "proj"])
+    client.sync_project_images_to_folders.assert_not_called()
+    client.sync_project_images.assert_called_once()
+    assert client.sync_project_images.call_args.args == (1, tmp_path / "img")
