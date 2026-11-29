@@ -1,19 +1,27 @@
 """Shared cache folders on disk: availability for one run and guarded atomic writes.
 
 A shared cache folder is a directory the team configured, usually a mounted
-disk. Nothing here ever creates a folder root: a missing root means the disk
-is not mounted, and a directory created in its place would silently collect
-files on the local disk. Everything below a root is created group-writable
-with the setgid bit and the root's group, so every user of the folder can
-write beside the others.
+disk. Nothing here ever creates a missing folder root: it is reported as
+unavailable. A root that exists is written as it is, also when it is the
+empty mount point of a disk that is not mounted. Everything below a root is
+created group-writable with the setgid bit and the root's group, so every
+user of the folder can write beside the others.
+
+Because the folder is group-writable, another member can plant a symlink in
+it. A link strictly below a root that is there when a write starts is
+refused, never followed (``check_real_levels``); where the platform has
+directory descriptors, a level swapped for a link during the write is
+refused too. ``check_real_levels`` with ``read_file_nofollow`` gives a reader
+the same guard. The root itself may be a link (a symlinked mount path).
 """
 
 import errno
 import os
+import secrets
 import stat
 import threading
 from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from tempfile import mkstemp
 from typing import Final, Literal
@@ -26,6 +34,7 @@ FolderState = Literal["ok", "read_only", "missing", "not_a_directory", "unreadab
 
 _DIR_MODE: Final = 0o2775
 _FILE_MODE: Final = 0o664
+_READ_CHUNK: Final = 1 << 20
 # Errors that say the folder as a whole cannot take writes, whatever the path was.
 _FOLDER_ERRNOS: Final = frozenset({errno.EROFS, errno.ENOSPC, errno.EDQUOT, errno.EIO})
 _UNAVAILABLE_STATES: Final[frozenset[FolderState]] = frozenset({"missing", "not_a_directory", "unreadable"})
@@ -190,11 +199,82 @@ def _quietly(path: Path) -> Iterator[None]:
         logger.debug(f"Не удалось выставить группу или права на {path}: {type(error).__name__}")
 
 
-def _make_dirs(root: Path, directory: Path, gid: int) -> None:
-    if not directory.is_relative_to(root) or ".." in directory.relative_to(root).parts:
+def _parts_below(root: Path, path: Path) -> tuple[str, ...]:
+    """Return the components of *path* below *root*; *path* must lie lexically under *root*."""
+    if not path.is_relative_to(root) or ".." in path.relative_to(root).parts:
         raise ValueError("The directory is not inside the shared cache folder")
+    return path.relative_to(root).parts
+
+
+def check_real_levels(root: Path, path: Path) -> None:
+    """Refuse *path* when a level strictly below *root*, *path* included, is a symlink.
+
+    Each existing level is looked at with ``os.lstat``; a symlink raises
+    ``NotADirectoryError``, an error of that one path and not of the folder.
+    The walk ends at the first level that does not exist. *root* itself is
+    never looked at, so a symlinked root stays legal. *path* must lie
+    lexically under *root* (``ValueError``).
+    """
     current = root
-    for part in directory.relative_to(root).parts:
+    for part in _parts_below(root, path):
+        current = current / part
+        try:
+            mode = os.lstat(current).st_mode
+        except FileNotFoundError:
+            return
+        if stat.S_ISLNK(mode):
+            raise NotADirectoryError(errno.ENOTDIR, "symlink inside a shared cache folder")
+
+
+def _walks_by_descriptor() -> bool:
+    """Tell whether this platform can create, open and rename relative to an open directory."""
+    return (
+        {os.mkdir, os.open, os.rename, os.unlink} <= os.supports_dir_fd
+        and hasattr(os, "O_DIRECTORY")
+        and hasattr(os, "O_NOFOLLOW")
+        and hasattr(os, "fchown")
+    )
+
+
+def _open_levels(root: Path, parts: Sequence[str]) -> tuple[int, int]:
+    """Open the directory *parts* below *root* and return its descriptor and the root's group.
+
+    Each level is created when missing and then opened relative to its
+    parent's descriptor without following a link, so a level that another
+    user swaps for a symlink at any moment fails here instead of leading the
+    caller out of the folder. The root is opened by path: it may be a
+    symlink, and it is never created. The caller closes the descriptor.
+    """
+    descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        gid = os.fstat(descriptor).st_gid
+        current = root
+        for part in parts:
+            current = current / part
+            try:
+                os.mkdir(part, dir_fd=descriptor)
+            except FileExistsError:
+                created = False
+            else:
+                created = True
+            parent = descriptor
+            descriptor = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+            os.close(parent)
+            if created:
+                # The group first: chmod drops the setgid bit for a group the user is not in.
+                with _quietly(current):
+                    os.fchown(descriptor, -1, gid)
+                with _quietly(current):
+                    os.fchmod(descriptor, _DIR_MODE)
+    except BaseException:
+        os.close(descriptor)
+        raise
+    return descriptor, gid
+
+
+def _make_dirs(root: Path, directory: Path, gid: int) -> None:
+    current = root
+    for part in _parts_below(root, directory):
         current = current / part
         try:
             # One level at a time and never the root: a missing root must stay missing.
@@ -215,34 +295,100 @@ def make_dirs_below(root: Path, directory: Path) -> None:
     The root itself is never created: a missing root raises
     ``FileNotFoundError``. New levels get ``0o2775`` and the root's group;
     existing ones are left as they are. *directory* must lie lexically
-    under *root* (``ValueError``).
+    under *root* (``ValueError``), and no level below the root may be a
+    symlink (``check_real_levels``).
     """
-    _make_dirs(root, directory, root.stat().st_gid)
+    check_real_levels(root, directory)
+    if _walks_by_descriptor():
+        descriptor, _ = _open_levels(root, _parts_below(root, directory))
+        os.close(descriptor)
+    else:
+        _make_dirs(root, directory, root.stat().st_gid)
+
+
+def _fill_temporary(descriptor: int, data: bytes, gid: int, temporary: Path) -> None:
+    """Write *data* to the open temporary file, give it the root's group and the shared mode, close it."""
+    with os.fdopen(descriptor, "wb") as stream:
+        stream.write(data)
+        if hasattr(os, "fchown"):
+            with _quietly(temporary):
+                os.fchown(descriptor, -1, gid)
+            with _quietly(temporary):
+                os.fchmod(descriptor, _FILE_MODE)
+
+
+def _write_by_descriptor(root: Path, destination: Path, data: bytes) -> None:
+    directory, gid = _open_levels(root, _parts_below(root, destination.parent))
+    try:
+        name = f"{destination.name}.tmp{secrets.token_hex(4)}"
+        descriptor = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory)
+        renamed = False
+        try:
+            _fill_temporary(descriptor, data, gid, destination.with_name(name))
+            # A rename never follows a link at the destination: one planted after the check is replaced.
+            os.replace(name, destination.name, src_dir_fd=directory, dst_dir_fd=directory)
+            renamed = True
+        finally:
+            if not renamed:
+                with suppress(FileNotFoundError):
+                    os.unlink(name, dir_fd=directory)
+    finally:
+        os.close(directory)
+
+
+def _write_by_path(root: Path, destination: Path, data: bytes) -> None:
+    gid = root.stat().st_gid
+    _make_dirs(root, destination.parent, gid)
+    check_real_levels(root, destination)
+    descriptor, temporary = mkstemp(prefix=f"{destination.name}.tmp", dir=destination.parent)
+    tmp_path = Path(temporary)
+    try:
+        _fill_temporary(descriptor, data, gid, tmp_path)
+        tmp_path.replace(destination)
+    finally:
+        tmp_path.unlink(missing_ok=True)
 
 
 def write_file_atomic(root: Path, destination: Path, data: bytes) -> None:
     """Write *data* to *destination* below *root* so that a reader only ever sees a finished file.
 
     The bytes go to a uniquely named sibling that is renamed into place, so
-    two writers of one file leave one complete copy and no leftovers.
+    two writers of one file leave one complete copy and no leftovers. A
+    symlink below the root that is there when the write starts is refused: a
+    linked level or a linked *destination* fails (``check_real_levels``).
+    Where the platform allows it, the levels, the sibling and the rename are
+    reached through directory descriptors, so a level swapped for a link
+    after that check fails too. A link planted at *destination* after the
+    check is replaced by the rename, never followed.
     """
-    gid = root.stat().st_gid
-    _make_dirs(root, destination.parent, gid)
-    descriptor, temporary = mkstemp(prefix=f"{destination.name}.tmp", dir=destination.parent)
-    tmp_path = Path(temporary)
+    check_real_levels(root, destination)
+    if _walks_by_descriptor():
+        _write_by_descriptor(root, destination, data)
+    else:
+        _write_by_path(root, destination, data)
+
+
+def read_file_nofollow(path: Path) -> bytes:
+    """Return the bytes of the regular file *path* without following a link in its last component.
+
+    A symlink raises ``OSError`` (``ELOOP``); anything else that is not a
+    regular file raises ``OSError`` (``EINVAL``) without being read, so a
+    planted FIFO cannot hang the caller. Links in the levels above the file
+    are the caller's to rule out (``check_real_levels``).
+    """
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    descriptor = os.open(path, flags)
     try:
-        with os.fdopen(descriptor, "wb") as stream:
-            stream.write(data)
-            if hasattr(os, "fchown"):
-                with _quietly(tmp_path):
-                    os.fchown(descriptor, -1, gid)
-                with _quietly(tmp_path):
-                    os.fchmod(descriptor, _FILE_MODE)
-        tmp_path.replace(destination)
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise OSError(errno.EINVAL, "not a regular file in a shared cache folder")
+        chunks: list[bytes] = []
+        while chunk := os.read(descriptor, _READ_CHUNK):
+            chunks.append(chunk)
     finally:
-        tmp_path.unlink(missing_ok=True)
+        os.close(descriptor)
+    return b"".join(chunks)
 
 
 def copy_file_atomic(root: Path, source: Path, destination: Path) -> None:
     """Copy the bytes of *source* to *destination* below *root* through ``write_file_atomic``."""
-    write_file_atomic(root, destination, source.read_bytes())
+    write_file_atomic(root, destination, read_file_nofollow(source))

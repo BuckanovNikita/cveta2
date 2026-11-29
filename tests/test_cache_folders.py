@@ -6,24 +6,44 @@ import errno
 import os
 import stat
 import threading
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 import pytest
 
 from cveta2.adapters.files.cache_folders import (
     SharedCacheFolders,
+    check_real_levels,
     copy_file_atomic,
     folder_state,
     is_folder_error,
     make_dirs_below,
+    read_file_nofollow,
     write_file_atomic,
 )
 from cveta2.domain.errors import CacheFoldersUnavailableError
 
-if TYPE_CHECKING:
-    from pathlib import Path
-
 _SKIP_ROOT = pytest.mark.skipif(not hasattr(os, "getuid") or os.getuid() == 0, reason="root ignores permissions")
+_NEEDS_DIR_FD = pytest.mark.skipif(
+    not {os.mkdir, os.open, os.rename, os.unlink} <= os.supports_dir_fd or not hasattr(os, "O_NOFOLLOW"),
+    reason="needs directory descriptors",
+)
+
+
+@pytest.fixture(params=["descriptors", "paths"])
+def walk(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> str:
+    """Run a write test on the descriptor walk and again on the path-based fallback."""
+    if request.param == "paths":
+        monkeypatch.setattr(os, "supports_dir_fd", set())
+    return str(request.param)
+
+
+def _tree(root: Path) -> list[str]:
+    """List every entry below *root*; a link is listed, never entered."""
+    return sorted(
+        (Path(parent) / name).relative_to(root).as_posix()
+        for parent, directories, files in os.walk(root)
+        for name in (*directories, *files)
+    )
 
 
 def test_missing_root_is_unavailable_and_never_created(tmp_path: Path, capture_logs: list[str]) -> None:
@@ -105,6 +125,7 @@ def test_vanished_root_is_a_folder_level_error(tmp_path: Path) -> None:
     assert folders.readable() == ()
 
 
+@pytest.mark.usefixtures("walk")
 def test_new_directories_keep_setgid_and_root_group(tmp_path: Path) -> None:
     root = tmp_path / "c"
     root.mkdir()
@@ -112,10 +133,25 @@ def test_new_directories_keep_setgid_and_root_group(tmp_path: Path) -> None:
     write_file_atomic(root, root / "a" / "b" / "c.json", b"{}")
     for directory in (root / "a", root / "a" / "b"):
         assert directory.stat().st_mode & stat.S_ISGID
+        assert stat.S_IMODE(directory.stat().st_mode) == 0o2775
         assert directory.stat().st_gid == root.stat().st_gid
     written = (root / "a" / "b" / "c.json").stat()
     assert stat.S_IMODE(written.st_mode) == 0o664
     assert written.st_gid == root.stat().st_gid
+
+
+@pytest.mark.usefixtures("walk")
+def test_new_directories_get_setgid_below_a_plain_root(tmp_path: Path) -> None:
+    root = tmp_path / "c"
+    root.mkdir()
+    root.chmod(0o775)
+    assert not root.stat().st_mode & stat.S_ISGID
+    write_file_atomic(root, root / "a" / "b" / "c.json", b"{}")
+    make_dirs_below(root, root / "a" / "d")
+    for directory in (root / "a", root / "a" / "b", root / "a" / "d"):
+        assert stat.S_IMODE(directory.stat().st_mode) == 0o2775
+        assert directory.stat().st_gid == root.stat().st_gid
+    assert stat.S_IMODE((root / "a" / "b" / "c.json").stat().st_mode) == 0o664
 
 
 def test_write_never_creates_a_missing_root(tmp_path: Path) -> None:
@@ -123,6 +159,184 @@ def test_write_never_creates_a_missing_root(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         write_file_atomic(root, root / "images" / "x.jpg", b"x")
     assert not root.exists()
+
+
+@pytest.mark.usefixtures("walk")
+def test_write_refuses_a_symlinked_level_below_the_root(tmp_path: Path) -> None:
+    root = tmp_path / "c"
+    root.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (root / "images").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(NotADirectoryError):
+        write_file_atomic(root, root / "images" / "x.jpg", b"x")
+    assert list(outside.iterdir()) == []
+    assert folder_state(root) == "ok"
+
+
+@pytest.mark.usefixtures("walk")
+def test_write_refuses_a_symlinked_destination(tmp_path: Path) -> None:
+    root = tmp_path / "c"
+    (root / "images").mkdir(parents=True)
+    secret = tmp_path / "secret"
+    secret.write_bytes(b"secret")
+    (root / "images" / "x.jpg").symlink_to(secret)
+    with pytest.raises(NotADirectoryError):
+        write_file_atomic(root, root / "images" / "x.jpg", b"x")
+    assert secret.read_bytes() == b"secret"
+    assert (root / "images" / "x.jpg").is_symlink()
+    assert _tree(root) == ["images", "images/x.jpg"]
+
+
+@pytest.mark.usefixtures("walk")
+def test_write_through_a_symlinked_root_is_allowed(tmp_path: Path) -> None:
+    real = tmp_path / "disk"
+    real.mkdir()
+    root = tmp_path / "mount"
+    root.symlink_to(real, target_is_directory=True)
+    write_file_atomic(root, root / "images" / "x.jpg", b"x")
+    assert (real / "images" / "x.jpg").read_bytes() == b"x"
+
+
+@pytest.mark.usefixtures("walk")
+@pytest.mark.parametrize("level", ["images", "images/org", "task_annotations/v6"])
+def test_write_refuses_a_symlinked_level_at_any_depth(tmp_path: Path, level: str) -> None:
+    root = tmp_path / "c"
+    root.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    # The file a followed link would replace, and beside it the place new levels would land.
+    (outside / "x.jpg").write_bytes(b"planted")
+    link = root / level
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(outside, target_is_directory=True)
+    before = _tree(root)
+    for destination in (link / "x.jpg", link / "deeper" / "y.jpg"):
+        with pytest.raises(NotADirectoryError) as caught:
+            write_file_atomic(root, destination, b"x")
+        assert is_folder_error(root, caught.value) is False
+    assert _tree(outside) == ["x.jpg"]
+    assert (outside / "x.jpg").read_bytes() == b"planted"
+    assert _tree(root) == before
+
+
+@pytest.mark.usefixtures("walk")
+def test_failed_write_leaves_no_temporary_file(tmp_path: Path) -> None:
+    root = tmp_path / "c"
+    (root / "images" / "x.jpg").mkdir(parents=True)
+    with pytest.raises(IsADirectoryError):
+        write_file_atomic(root, root / "images" / "x.jpg", b"x")
+    assert _tree(root) == ["images", "images/x.jpg"]
+
+
+@_NEEDS_DIR_FD
+def test_descriptor_walk_refuses_a_link_the_check_missed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "c"
+    (root / "images").mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    destination = root / "images" / "x.jpg"
+    real_lstat = os.lstat
+    swapped: list[Path] = []
+
+    def lstat_then_swap(path: Path) -> os.stat_result:
+        # The destination is the last level the check looks at. Once it has
+        # been looked at, another group member swaps its directory for a link
+        # and wins every later race too: no further look sees the link.
+        if swapped:
+            return Path(path).stat()
+        try:
+            return real_lstat(path)
+        finally:
+            if Path(path) == destination:
+                swapped.append(destination)
+                (root / "images").rmdir()
+                (root / "images").symlink_to(outside, target_is_directory=True)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "lstat", lstat_then_swap)
+        with pytest.raises(OSError) as caught:  # noqa: PT011 - the errno is asserted below
+            write_file_atomic(root, destination, b"x")
+    assert swapped == [destination]
+    assert caught.value.errno in {errno.ENOTDIR, errno.ELOOP}
+    assert list(outside.iterdir()) == []
+    assert _tree(root) == ["images"]
+    assert (root / "images").is_symlink()
+
+
+@pytest.mark.usefixtures("walk")
+def test_make_dirs_below_refuses_a_symlinked_level(tmp_path: Path) -> None:
+    root = tmp_path / "c"
+    root.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (root / "images").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(NotADirectoryError):
+        make_dirs_below(root, root / "images" / "org" / "p.1")
+    assert list(outside.iterdir()) == []
+    assert _tree(root) == ["images"]
+
+
+def test_check_real_levels_ignores_missing_levels_and_the_root(tmp_path: Path) -> None:
+    real = tmp_path / "disk"
+    (real / "images" / "org").mkdir(parents=True)
+    root = tmp_path / "mount"
+    root.symlink_to(real, target_is_directory=True)
+    check_real_levels(root, root / "images" / "org" / "x.jpg")
+    check_real_levels(root, root / "task_annotations" / "v6" / "project_1" / "1.json")
+    for outside in (tmp_path / "other" / "x.jpg", root / ".." / "disk" / "images"):
+        with pytest.raises(ValueError, match="shared cache folder"):
+            check_real_levels(root, outside)
+    (real / "images" / "org" / "link.jpg").symlink_to(real / "images")
+    with pytest.raises(NotADirectoryError) as caught:
+        check_real_levels(root, root / "images" / "org" / "link.jpg")
+    assert caught.value.errno == errno.ENOTDIR
+
+
+@pytest.mark.skipif(not hasattr(os, "O_NOFOLLOW"), reason="needs O_NOFOLLOW")
+def test_read_file_nofollow_refuses_a_link(tmp_path: Path) -> None:
+    target = tmp_path / "target"
+    target.write_bytes(b"target-bytes")
+    link = tmp_path / "x.jpg"
+    link.symlink_to(target)
+    assert read_file_nofollow(target) == b"target-bytes"
+    with pytest.raises(OSError) as caught:  # noqa: PT011 - the errno is asserted below
+        read_file_nofollow(link)
+    assert caught.value.errno == errno.ELOOP
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs os.mkfifo")
+def test_read_file_nofollow_refuses_a_fifo(tmp_path: Path) -> None:
+    fifo = tmp_path / "x.jpg"
+    os.mkfifo(fifo)
+    errors: list[OSError] = []
+
+    def read() -> None:
+        try:
+            read_file_nofollow(fifo)
+        except OSError as error:
+            errors.append(error)
+
+    # A blocking open of a FIFO waits for a writer that never comes.
+    thread = threading.Thread(target=read, daemon=True)
+    thread.start()
+    thread.join(timeout=10)
+    assert not thread.is_alive()
+    assert [error.errno for error in errors] == [errno.EINVAL]
+
+
+@pytest.mark.skipif(not hasattr(os, "O_NOFOLLOW"), reason="needs O_NOFOLLOW")
+def test_copy_refuses_a_symlinked_source(tmp_path: Path) -> None:
+    root = tmp_path / "c"
+    root.mkdir()
+    other = tmp_path / "other"
+    other.write_bytes(b"other-bytes")
+    source = tmp_path / "source.jpg"
+    source.symlink_to(other)
+    with pytest.raises(OSError) as caught:  # noqa: PT011 - the errno is asserted below
+        copy_file_atomic(root, source, root / "images" / "x.jpg")
+    assert caught.value.errno == errno.ELOOP
+    assert not (root / "images" / "x.jpg").exists()
 
 
 def test_concurrent_writes_leave_one_complete_file(tmp_path: Path) -> None:
