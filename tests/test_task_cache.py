@@ -1865,6 +1865,25 @@ class TestSharedCacheFolders:
         assert "общие каталоги кэша" in warnings[0]
         assert "локальный кэш" not in warnings[0]
 
+    def test_public_invalidate_local_entry_warns_that_an_unavailable_folder_may_keep_its_entries(
+        self, normal_fake: LoadedFixtures, tmp_path: Path, isolated_config_path: Path, capture_logs: list[str]
+    ) -> None:
+        fake = normal_fake
+        a, b = self._configure(fake, tmp_path, isolated_config_path)
+        _fetch_task_cached(FakeCvatApi(fake), fake, tmp_path / "out", FetchOptions())
+        kept = self._entries(b, fake)
+        assert kept
+        # The disk of the second folder is not mounted while the task changes.
+        b.rename(tmp_path / "unmounted")
+        capture_logs.clear()
+
+        cveta2.task_cache.invalidate_local_entry(fake.project.id, fake.tasks[0].id, fake.project.name)
+
+        assert self._entries(a, fake) == []
+        warnings = [m for m in capture_logs if str(b) in m]
+        assert len(warnings) == 1
+        assert "fetch --force" in warnings[0]
+
     def test_public_invalidate_local_entry_warns_on_an_invalid_global_file(
         self,
         normal_fake: LoadedFixtures,
@@ -1880,7 +1899,8 @@ class TestSharedCacheFolders:
         assert self._entries(a, fake)
         assert self._entries(b, fake)
 
-        def unusable_global_file(_config_path: Path | None = None) -> None:
+        def unusable_global_file(_config_path: Path | None = None, *, stale_hint: bool = False) -> None:
+            del stale_hint
             # The cache settings load; only opening the folders of the global file fails.
             raise ManagedError("the global configuration cannot be used")
 

@@ -139,7 +139,8 @@ def invalidate_local_entry(  # noqa: PLR0913 - the public call plus the command'
     the entry, the same file a fetch with that path writes through. With
     shared cache folders the entry is removed from every folder: *folders*
     is the command's folder set, and without it the folders are opened
-    from that configuration here.
+    from that configuration here, with the stale-entries hint for a folder
+    that cannot be cleared because it is unavailable or read-only.
     It runs after a successful remote write, so expected failures warn and
     never raise: a broken mirror still drops the local entry, and cache
     settings that cannot be read still clear the folders the command opened.
@@ -148,7 +149,7 @@ def invalidate_local_entry(  # noqa: PLR0913 - the public call plus the command'
     try:
         settings = CacheConfig.load(config_path).for_project(project_name, project_id)
         if folders is None:
-            folders = open_cache_folders(config_path)
+            folders = open_cache_folders(config_path, stale_hint=True)
     except (Cveta2Error, OSError) as error:
         if folders is None:
             logger.warning(f"Кэш задачи {task_id} не очищен: не удалось прочитать настройки кэша ({error}).")
