@@ -942,13 +942,13 @@ def _folder_bucket(monkeypatch: pytest.MonkeyPatch, objects: dict[str, bytes]) -
     return s3
 
 
-def _fail_writes_below(monkeypatch: pytest.MonkeyPatch, *roots: Path) -> None:
-    """Make every write below one of *roots* fail as a full disk does."""
+def _fail_writes_below(monkeypatch: pytest.MonkeyPatch, *roots: Path, code: int = errno.ENOSPC) -> None:
+    """Make every write below one of *roots* fail as a full disk does, or with the errno *code*."""
     original = cache_folders.write_file_atomic
 
     def guarded(root: Path, destination: Path, data: bytes) -> None:
         if root in roots:
-            raise OSError(errno.ENOSPC, "no space left")
+            raise OSError(code, "write refused")
         original(root, destination, data)
 
     monkeypatch.setattr("cveta2.adapters.files.cache_folders.write_file_atomic", guarded)
@@ -960,6 +960,22 @@ def _named(*names: str) -> ProjectAnnotations:
 
 _FOLDER_CS = make_cs_info(bucket="bkt", prefix="data")
 _FOLDER_OBJECTS = {"data/1.jpg": b"one", "data/2.jpg": b"two"}
+
+
+class _FilledMeanwhileS3Client(FakeS3Client):
+    """Another machine saves an object into every folder while this run downloads it."""
+
+    def __init__(self, objects: dict[str, bytes], *, roots: tuple[Path, ...]) -> None:
+        """Seed the bucket and name the shared cache folders the other machine fills."""
+        super().__init__(objects, keyed_by_bucket=False)
+        self._roots = roots
+
+    @override
+    def get_object(self, *, Bucket: str, Key: str) -> dict[str, Any]:
+        """Put the other machine's copy into every folder, then serve the object."""
+        for root in self._roots:
+            _put(root, Key.removeprefix("data/"), b"theirs")
+        return super().get_object(Bucket=Bucket, Key=Key)
 
 
 class TestFolderDownloads:
@@ -1139,6 +1155,45 @@ class TestFolderDownloads:
         assert len([m for m in capture_logs if str(b) in m and "отключён" in m]) == 1
         assert (a / _REL / "1.jpg").read_bytes() == b"one"
 
+    def test_image_filled_by_another_writer_before_the_save_is_not_failed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        a, b, store = _two_folders(tmp_path)
+        s3 = _FilledMeanwhileS3Client({"data/1.jpg": b"one"}, roots=(a, b))
+        patch_recording_s3(monkeypatch, "cveta2.adapters.s3.download", s3)
+        stats = ImageDownloader.for_folders(store).download(_named("1.jpg"), project_cloud_storage=_FOLDER_CS)
+        assert stats == DownloadStats(downloaded=1, total=1)
+        assert s3.get_calls == ["data/1.jpg"]
+        assert (a / _REL / "1.jpg").read_bytes() == b"theirs"
+        assert (b / _REL / "1.jpg").read_bytes() == b"theirs"
+
+    @_SKIP_ROOT
+    def test_folder_still_lacking_the_image_after_a_failed_write_is_failed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        a, b, store = _two_folders(tmp_path)
+        s3 = _folder_bucket(monkeypatch, _FOLDER_OBJECTS)
+        _put(a, "1.jpg", b"hidden-one").chmod(0o000)
+        _fail_writes_below(monkeypatch, b, code=errno.EACCES)
+        stats = ImageDownloader.for_folders(store).download(_named("1.jpg"), project_cloud_storage=_FOLDER_CS)
+        assert stats == DownloadStats(failed=1, total=1)
+        assert s3.get_calls == ["data/1.jpg"]
+        assert store.folders.writable() == (a, b)
+        assert not (b / _REL / "1.jpg").exists()
+
+    def test_vanished_only_writable_root_costs_one_s3_request(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        b = tmp_path / "b"
+        b.mkdir()
+        store = _folder_store(b)
+        s3 = _folder_bucket(monkeypatch, _FOLDER_OBJECTS)
+        shutil.rmtree(b)
+        stats = ImageDownloader.for_folders(store).download(_named("1.jpg", "2.jpg"), project_cloud_storage=_FOLDER_CS)
+        assert stats == DownloadStats(failed=2, total=2)
+        assert len(s3.get_calls) <= 1
+        assert not b.exists()
+
     def test_everything_held_reports_the_folders_and_creates_nothing(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_info_logs: list[str]
     ) -> None:
@@ -1233,6 +1288,30 @@ class TestFolderSync:
         _fail_writes_below(monkeypatch, a, b)
         stats = S3Syncer.for_folders(store).sync(_FOLDER_CS)
         assert stats == DownloadStats(failed=2, total=2)
+
+    def test_image_filled_by_another_writer_before_the_save_is_not_failed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        a, b, store = _two_folders(tmp_path)
+        s3 = _FilledMeanwhileS3Client(_SYNC_OBJECTS, roots=(a, b))
+        patch_recording_s3(monkeypatch, "cveta2.adapters.s3.download", s3)
+        stats = S3Syncer.for_folders(store).sync(_FOLDER_CS)
+        assert stats == DownloadStats(downloaded=2, total=2)
+        for root in (a, b):
+            assert (root / _REL / "1.jpg").read_bytes() == b"theirs"
+            assert (root / _REL / "sub" / "2.jpg").read_bytes() == b"theirs"
+
+    def test_sync_asks_s3_once_when_no_folder_can_take_the_files(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        a = tmp_path / "a"
+        a.mkdir()
+        s3 = _folder_bucket(monkeypatch, _SYNC_OBJECTS)
+        _fail_writes_below(monkeypatch, a)
+        stats = S3Syncer.for_folders(_folder_store(a)).sync(_FOLDER_CS)
+        assert stats == DownloadStats(failed=2, total=2)
+        assert len(s3.get_calls) <= 1
+        assert list(a.iterdir()) == []
 
     @_SKIP_ROOT
     def test_sync_with_no_writable_folder_fails_without_s3_get(

@@ -234,7 +234,7 @@ def _sync_project(
             ignored_prefix=target.ignored_prefix,
         )
     else:
-        raise Cveta2Error("s3-sync: the sync target names neither a directory nor shared cache folders")
+        raise TypeError("SyncTarget needs cache_dir, or folders with relative_dir")
     logger.info(f"Проект {project_name!r}: {stats.summary()}")
     if not stats.failed:
         return ""

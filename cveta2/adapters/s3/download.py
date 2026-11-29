@@ -355,6 +355,7 @@ class ImageDownloader:
         s3_client = make_s3_client(project_cloud_storage.endpoint_url or None)
         store = self._store
         save = _folder_save(store) if store is not None else None
+        ready = _folder_ready(store) if store is not None else None
         resolved: dict[str, str] = {}
         if len(pending) <= _DIRECT_KEY_PROBE_LIMIT:
             direct = [
@@ -366,7 +367,7 @@ class ImageDownloader:
                 )
                 for name, frame in pending.items()
             ]
-            absent = _download_image_batch(s3_client, project_cloud_storage.bucket, direct, stats, save)
+            absent = _download_image_batch(s3_client, project_cloud_storage.bucket, direct, stats, save, ready)
             resolved = {t.name: t.key for t in direct if t.name not in absent}
             pending = {name: pending[name] for name in absent}
             if not pending:
@@ -398,7 +399,7 @@ class ImageDownloader:
             )
         if store is not None:
             to_download = self._listed_transfers(store, listed, stats, project_cloud_storage)
-        vanished = _download_image_batch(s3_client, project_cloud_storage.bucket, to_download, stats, save)
+        vanished = _download_image_batch(s3_client, project_cloud_storage.bucket, to_download, stats, save, ready)
         if vanished:
             stats.failed += len(vanished)
             logger.warning(f"Объекты исчезли с S3 после listing: {', '.join(vanished[:_MISSING_PREVIEW_LIMIT])}")
@@ -495,12 +496,62 @@ def _image_bytes(s3_client: "S3Client", bucket: str, key: str) -> bytes:
     return data
 
 
+_NOT_SAVED = "ни один общий каталог кэша не сохранил файл"
+
+
+def _can_be_kept(store: "FolderImageStore", local_name: str) -> bool:
+    """Tell whether a request to S3 for *local_name* can still end with the file in a folder.
+
+    False once no enabled folder can be written and none holds the file: a
+    folder root that vanished after the start of the command then costs one
+    request, not one per file. While a folder is writable only the state of
+    the run is read, so nothing is looked up on disk for every file.
+    """
+    return bool(store.folders.writable()) or bool(store.holders(local_name))
+
+
+def _keep_in_folders(store: "FolderImageStore", local_name: str, data: bytes) -> bool:
+    """Write *data* into every folder still lacking *local_name*; tell whether the file is kept.
+
+    The lacking folders are looked up again at save time. When no folder
+    took the bytes, the file is kept all the same if another writer saved it
+    first: no enabled writable folder lacks it any more and an enabled
+    folder holds it. Both are read after the write, so a folder that the
+    failed write switched off counts in neither.
+    """
+    if store.write(local_name, data, store.lacking(local_name)):
+        return True
+    return not store.lacking(local_name) and bool(store.holders(local_name))
+
+
 def _folder_save(store: "FolderImageStore") -> "Callable[[Transfer, bytes], None]":
     """Build the save step that writes a downloaded image into every folder still lacking it."""
 
     def save(transfer: Transfer, data: bytes) -> None:
-        if not store.write(transfer.local_name, data, store.lacking(transfer.local_name)):
-            raise _ImageTransferError("ни один общий каталог кэша не сохранил файл")
+        if not _keep_in_folders(store, transfer.local_name, data):
+            raise _ImageTransferError(_NOT_SAVED)
+
+    return save
+
+
+def _folder_ready(store: "FolderImageStore") -> "Callable[[Transfer], bool]":
+    """Build the check made before each request: false when no folder can keep the image any more."""
+    return lambda transfer: _can_be_kept(store, transfer.local_name)
+
+
+def _folder_sync_save(store: "FolderImageStore", s3_client: "S3Client", bucket: str) -> "Callable[[Transfer], None]":
+    """Build the transfer of one synced object into every folder still lacking it.
+
+    The object fails without a request once no folder can keep it, and after
+    the download when it is kept nowhere.
+    """
+
+    def save(transfer: Transfer) -> None:
+        if not _can_be_kept(store, transfer.local_name):
+            raise OSError(_NOT_SAVED)
+        data = s3_get_bytes(s3_client, bucket, transfer.key)
+        if not _keep_in_folders(store, transfer.local_name, data):
+            raise OSError(_NOT_SAVED)
 
     return save
 
@@ -510,11 +561,16 @@ def _download_image(
     bucket: str,
     transfer: Transfer,
     save: "Callable[[Transfer, bytes], None] | None" = None,
+    ready: "Callable[[Transfer], bool] | None" = None,
 ) -> bool:
     """Return False only for a missing key; abort on other request failures.
 
     *save* stores the bytes in place of the write into ``transfer.path``.
+    *ready* is asked before the request; when it answers false the image
+    fails without one.
     """
+    if ready is not None and not ready(transfer):
+        raise _ImageTransferError(_NOT_SAVED)
     try:
         data = _image_bytes(s3_client, bucket, transfer.key)
     except ClientError as error:
@@ -535,17 +591,18 @@ def _download_image(
     return True
 
 
-def _download_image_batch(
+def _download_image_batch(  # noqa: PLR0913, PLR0917
     s3_client: "S3Client",
     bucket: str,
     transfers: list[Transfer],
     stats: DownloadStats,
     save: "Callable[[Transfer, bytes], None] | None" = None,
+    ready: "Callable[[Transfer], bool] | None" = None,
 ) -> list[str]:
     """Count successes/body/write failures and return missing names in order."""
     outcomes = run_concurrent(
         transfers,
-        lambda transfer: _download_image(s3_client, bucket, transfer, save),
+        lambda transfer: _download_image(s3_client, bucket, transfer, save, ready),
         max_workers=Workers.s3,
         catch=(_ImageTransferError,),
         desc=_PROJECT_STORAGE_PROGRESS.desc,
@@ -706,11 +763,7 @@ class S3Syncer:
             logger.info(f"Все {stats.cached + stats.copied} файлов уже есть в общих каталогах кэша")
             return stats
 
-        def save(transfer: Transfer) -> None:
-            data = s3_get_bytes(s3, cs_info.bucket, transfer.key)
-            if not store.write(transfer.local_name, data, store.lacking(transfer.local_name)):
-                raise OSError("ни один общий каталог кэша не сохранил файл")
-
+        save = _folder_sync_save(store, s3, cs_info.bucket)
         _download_pending(s3, cs_info.bucket, to_download, stats, _S3_SYNC_PROGRESS, transfer=save)
         logger.info(f"S3 sync: {stats.summary()}")
         return stats
