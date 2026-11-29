@@ -1,6 +1,7 @@
 """Writers of the global file and of the personal local overrides."""
 
 import os
+import stat
 from pathlib import Path
 
 import pytest
@@ -470,6 +471,43 @@ def test_add_discovered_projects_never_reads_the_personal_file(tmp_path: Path, m
     (tmp_path / "old").mkdir()
     monkeypatch.setenv("CVETA2_CONFIG", str(write_layout(tmp_path / "old", OLD_LAYOUTS["v0.1.0"])))
     assert add_discovered_projects(global_file, _listed((5, "new")), identity=_IDENTITY).written is True
+
+
+def test_add_discovered_projects_on_a_missing_file_creates_no_lock(tmp_path: Path) -> None:
+    with pytest.raises(ManagedError) as caught:
+        add_discovered_projects(tmp_path / "team.yaml", _listed((5, "new")), identity=_IDENTITY)
+    assert type(caught.value) is ManagedError
+    assert "FileNotFoundError" in str(caught.value)
+    assert sorted(path.name for path in tmp_path.iterdir()) == []
+
+
+def test_lock_follows_the_mode_of_a_file_created_after_a_run_on_its_missing_path(tmp_path: Path) -> None:
+    with pytest.raises(ManagedError):
+        add_discovered_projects(tmp_path / "team.yaml", _listed((5, "new")), identity=_IDENTITY)
+    global_file = team(tmp_path / "team.yaml")
+    global_file.chmod(0o664)
+    previous = os.umask(0o077)
+    try:
+        assert add_discovered_projects(global_file, _listed((5, "new")), identity=_IDENTITY).written is True
+    finally:
+        os.umask(previous)
+    lock = global_file.with_name(f".{global_file.name}.lock").stat()
+    assert stat.S_IMODE(lock.st_mode) == 0o664
+    assert lock.st_gid == global_file.stat().st_gid
+
+
+def test_add_discovered_projects_gives_a_new_lock_the_mode_and_group_of_the_file(tmp_path: Path) -> None:
+    global_file = team(tmp_path / "team.yaml")
+    global_file.chmod(0o664)
+    previous = os.umask(0o077)
+    try:
+        assert add_discovered_projects(global_file, _listed((5, "new")), identity=_IDENTITY).written is True
+    finally:
+        os.umask(previous)
+    lock = global_file.with_name(f".{global_file.name}.lock").stat()
+    assert stat.S_IMODE(lock.st_mode) == 0o664
+    assert lock.st_gid == global_file.stat().st_gid
+    assert stat.S_IMODE(global_file.stat().st_mode) == 0o664
 
 
 def test_write_local_overrides_writes_only_the_personal_file(tmp_path: Path) -> None:

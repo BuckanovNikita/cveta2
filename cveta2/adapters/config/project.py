@@ -546,8 +546,14 @@ def _check_shared_policy_lock(descriptor: int, lock_path: Path) -> None:
 
 
 def _open_shared_policy_lock(path: Path, lock_path: Path) -> int:
-    """Open a stable regular lock inode, preserving the shared file's group access."""
+    """Open a stable regular lock inode, preserving the shared file's group access.
+
+    The shared file's metadata is read first, so a path with no file fails
+    before any lock is created: a lock left there would keep its owner-only
+    mode for the file created later.
+    """
     flags = os.O_RDWR | (os.O_NOFOLLOW if os.name == "posix" else 0)
+    shared = path.stat()
     created = False
     try:
         descriptor = os.open(lock_path, flags | os.O_CREAT | os.O_EXCL, 0o600)
@@ -559,7 +565,6 @@ def _open_shared_policy_lock(path: Path, lock_path: Path) -> int:
         if created:
             os.write(descriptor, b"0")
             if os.name == "posix":
-                shared = path.stat()
                 os.fchown(descriptor, -1, shared.st_gid)
                 os.fchmod(descriptor, stat.S_IMODE(shared.st_mode))
     except (OSError, ManagedError):
