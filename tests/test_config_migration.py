@@ -20,6 +20,7 @@ from cveta2.adapters.config.migration import (
 )
 from cveta2.adapters.config.project import load_project_config, read_config
 from cveta2.adapters.config.settings import CacheConfig, CvatConfig, NetworkConfig, UploadConfig
+from cveta2.domain.managed.models import ManagedError
 from tests.helpers import output_tree, write_config_yaml
 from tests.legacy_layouts import (
     CURRENT_LAYOUTS,
@@ -757,6 +758,62 @@ def test_m3_leaves_a_personal_file_with_a_yaml_error_alone(tmp_path: Path) -> No
     path.write_bytes(b"schema_version: 1\nglobal_config: sentinel-team.yaml\ncache: [\n")
     assert migrate_personal_file(path, selected_global=None) is None
     assert _backups(tmp_path) == []
+
+
+_ATTACHED = f"schema_version: 1\nglobal_config: {TEAM_FILE}\n"
+_CREDENTIALS = "cvat: {username: SENTINEL_LOGIN, password: SENTINEL_PASSWORD}\n"
+_CACHE_PATH = "cache: {images_root: /sentinel-root/images}\n"
+# Current personal files the strict reader refuses; each meets every other condition of the cache cleanup.
+_REFUSED_BY_THE_STRICT_READER = {
+    "duplicated-cvat-section": _ATTACHED + _CREDENTIALS + "cvat: {username: SENTINEL_LOGIN}\n" + _CACHE_PATH,
+    "duplicated-password": (
+        _ATTACHED + "cvat: {username: SENTINEL_LOGIN, password: SENTINEL_PASSWORD, password: other}\n" + _CACHE_PATH
+    ),
+    "int-key-in-image-cache-with-a-cache-path": (
+        _ATTACHED + _CREDENTIALS + "image_cache: {2024: /sentinel-root/x}\n" + _CACHE_PATH
+    ),
+    "int-key-in-image-cache-only": _ATTACHED + _CREDENTIALS + "image_cache: {2024: /sentinel-root/x}\n",
+    "int-key-at-the-top-level": _ATTACHED + _CREDENTIALS + "2024: x\n" + _CACHE_PATH,
+    "duplicated-global-config": "global_config: other.yaml\n" + _ATTACHED + _CREDENTIALS + _CACHE_PATH,
+    "merge-key": (
+        _ATTACHED + _CREDENTIALS + "defaults: &defaults {images_root: /sentinel-root/images}\ncache: {<<: *defaults}\n"
+    ),
+    "recursive-alias": (
+        _ATTACHED + _CREDENTIALS + "cache: &cache {images_root: /sentinel-root/images, again: *cache}\n"
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(_REFUSED_BY_THE_STRICT_READER))
+def test_m3_leaves_a_current_file_the_strict_reader_refuses_alone(tmp_path: Path, name: str) -> None:
+    _folders_team(tmp_path)
+    path = tmp_path / "config.yaml"
+    path.write_text(_REFUSED_BY_THE_STRICT_READER[name], encoding="utf-8")
+    before = path.read_bytes()
+    assert migrate_personal_file(path, selected_global=None) is None
+    assert path.read_bytes() == before
+    assert _backups(tmp_path) == []
+    with pytest.raises(ManagedError):
+        read_config(path)
+
+
+def test_m3_reads_the_global_file_only_when_the_personal_file_holds_a_cache_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    team = _folders_team(tmp_path)
+    path = _current(tmp_path)
+    read: list[Path] = []
+
+    def recording_read(target: Path, *, missing_ok: bool = False) -> dict[str, object]:
+        read.append(target)
+        return read_config(target, missing_ok=missing_ok)
+
+    monkeypatch.setattr(migration, "read_config", recording_read)
+    assert migrate_personal_file(path, selected_global=None) is None
+    assert read == []
+    path.write_text(path.read_text(encoding="utf-8") + _CACHE_PATH, encoding="utf-8")
+    assert migrate_personal_file(path, selected_global=None) is not None
+    assert read == [team]
 
 
 @pytest.mark.parametrize("name", GLOBAL_AS_PERSONAL)

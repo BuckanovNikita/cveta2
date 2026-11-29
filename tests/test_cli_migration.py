@@ -226,6 +226,17 @@ def test_a_personal_file_yaml_cannot_load_leaves_merge_running(
     assert list(tmp_path.glob("config.yaml.pre-migration*.bak")) == []
 
 
+def test_a_reference_with_an_embedded_nul_leaves_merge_running(isolated_config_path: Path, tmp_path: Path) -> None:
+    content = b'schema_version: 1\nglobal_config: "te\\0am.yaml"\ncvat: {username: a}\n'
+    isolated_config_path.write_bytes(content)
+    old = write_dataset_csv(tmp_path / "old.csv", [csv_row("a.jpg")])
+    new = write_dataset_csv(tmp_path / "new.csv", [csv_row("b.jpg")])
+    CliApp().run(["merge", "--old", str(old), "--new", str(new), "-o", str(tmp_path / "merged.csv")])
+    assert (tmp_path / "merged.csv").exists()
+    assert isolated_config_path.read_bytes() == content
+    assert list(tmp_path.glob("config.yaml.pre-migration*.bak")) == []
+
+
 def _m3_files(directory: Path) -> Path:
     """Write an attached current personal file with a cache path, whose own global file lists a folder."""
     path = write_layout(directory, CURRENT_LAYOUTS["v0.17-attached"])
@@ -242,6 +253,22 @@ def test_m3_summary_names_no_path_values(tmp_path: Path, capture_logs: list[str]
     assert "cache_folders" in summaries[0]
     assert not any(sentinel in summaries[0] for sentinel in SENTINELS)
     assert "cache" not in read_config(path)
+
+
+def test_m3_leaves_a_file_with_a_duplicated_section_to_the_strict_reader(
+    isolated_config_path: Path, tmp_path: Path, capture_logs: list[str]
+) -> None:
+    path = _m3_files(tmp_path)
+    assert path == isolated_config_path
+    path.write_text(path.read_text(encoding="utf-8") + "cvat: {username: SENTINEL_LOGIN}\n", encoding="utf-8")
+    before = path.read_bytes()
+    with pytest.raises(SystemExit) as caught:
+        CliApp().run(["setup", "--list"])
+    assert isinstance(caught.value.code, str)
+    assert "unique strings" in caught.value.code
+    assert path.read_bytes() == before
+    assert list(tmp_path.glob("config.yaml.pre-migration*.bak")) == []
+    assert not any("удалены личные пути кэша" in m for m in capture_logs)
 
 
 @_SKIP_ROOT

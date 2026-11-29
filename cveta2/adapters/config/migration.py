@@ -20,6 +20,7 @@ from pydantic import BaseModel, ValidationError
 from cveta2.adapters.config.cache_locations import personal_cache_paths
 from cveta2.adapters.config.project import (
     LegacyLayout,
+    _check_nodes,
     _global_shaped,
     _stage_bytes,
     config_yaml_bytes,
@@ -319,12 +320,18 @@ def _cache_cleanup_applies(content: bytes, selected_global: Path | None, persona
     """Tell whether *content* is a current personal file whose cache sections are to be removed (M3).
 
     It is when the global file the personal file itself references lists shared cache folders, that
-    file is the one this command selected, and the personal file holds a cache path.
+    file is the one this command selected, and the personal file holds a cache path. Only a file the
+    strict reader accepts qualifies: a lenient load would silently pick one of two duplicated keys,
+    and the rewrite would then drop the other one's values (the file holds the CVAT password).
     """
     try:
+        node = yaml.compose(content, Loader=yaml.SafeLoader)
+        if node is not None:
+            _check_nodes(node, set(), personal)
         raw: object = yaml.safe_load(content)
-    except (yaml.YAMLError, ValueError, RecursionError):
-        return False  # a current file with a typo is left to the command
+    except (yaml.YAMLError, ValueError, RecursionError, Cveta2Error):
+        # A current file with a typo, or with keys the strict reader refuses, is left to the command.
+        return False
     if not isinstance(raw, dict) or _global_shaped(cast("dict[str, object]", raw)):
         return False
     reference = raw.get("global_config")
@@ -334,9 +341,11 @@ def _cache_cleanup_applies(content: bytes, selected_global: Path | None, persona
         own = _joined(reference, personal).resolve()
         if selected_global is not None and selected_global.expanduser().resolve() != own:
             return False
-    except (OSError, RuntimeError):
+    except (OSError, RuntimeError, ValueError):
+        # ValueError: a reference no path can hold (an embedded NUL).
         return False
-    return _global_lists_cache_folders(own) and bool(personal_cache_paths(cast("Mapping[object, object]", raw)))
+    # The global file is read only when the personal file holds a cache path.
+    return bool(personal_cache_paths(cast("Mapping[object, object]", raw))) and _global_lists_cache_folders(own)
 
 
 def _detect(content: bytes, target: Path, selected_global: Path | None, *, personal: Path) -> MigrationKind | None:
