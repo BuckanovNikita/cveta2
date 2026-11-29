@@ -409,6 +409,9 @@ def cache_folder_entries(paths: Sequence[Path]) -> list[str]:
     ``Cveta2Error`` that names the flag and no value.
     """
     try:
+        if any(not path.parts for path in paths):
+            # An empty value or "." would silently become the current directory.
+            raise ValueError("empty cache folder")  # noqa: TRY301 - reported as the one list error below
         return validate_cache_folders([str(path.expanduser().absolute()) for path in paths])
     except (ValueError, RuntimeError):
         # RuntimeError: a "~user" whose home directory is unknown.
@@ -418,13 +421,14 @@ def cache_folder_entries(paths: Sequence[Path]) -> list[str]:
         ) from None
 
 
-def create_cache_folder_root(root: Path) -> None:
-    """Create the root of a shared cache folder that ``setup`` was asked to configure.
+def check_cache_folder_root(root: Path) -> None:
+    """Refuse a shared cache folder root that ``setup`` could not use or create; write nothing.
 
-    This is the one place that creates a root, and only its last component:
-    a missing parent usually means the disk is not mounted. An existing
-    directory, or a symlink to one, is accepted as it is. A new root gets
-    ``0o2775`` so every user of the folder can write beside the others.
+    An existing directory, or a symlink to one, passes; so does a missing
+    root whose parent directory exists. ``setup`` runs this for every folder
+    before its first write, so a refusal leaves no file and no earlier root
+    behind. A parent that exists but cannot be written is found only by the
+    creation itself.
     """
     try:
         if root.is_dir():
@@ -433,10 +437,36 @@ def create_cache_folder_root(root: Path) -> None:
             raise CacheFolderRootError(f"Shared cache folder {root} exists and is not a directory")
         if not root.parent.is_dir():
             raise CacheFolderRootError(f"Cannot create shared cache folder {root}: its parent directory does not exist")
-        root.mkdir()
     except OSError as error:
-        # Also a parent that cannot be searched: the checks above then fail like the creation itself.
+        # A parent that cannot be searched: the checks fail like the creation itself would.
         raise CacheFolderRootError(f"Cannot create shared cache folder {root}: {type(error).__name__}") from error
-    with _quietly(root):
+
+
+def create_cache_folder_root(root: Path) -> None:
+    """Create the root of a shared cache folder that ``setup`` was asked to configure.
+
+    This is the one place that creates a root, and only its last component:
+    a missing parent usually means the disk is not mounted. An existing
+    directory, or a symlink to one, is accepted as it is, also when another
+    process creates it first. A new root gets ``0o2775`` so every user of the
+    folder can write beside the others; a mode that cannot be set is reported
+    with a warning and the root is kept.
+    """
+    check_cache_folder_root(root)
+    try:
+        if root.is_dir():
+            return
+        try:
+            root.mkdir()
+        except FileExistsError:
+            # Another process made the entry after the check.
+            if root.is_dir():
+                return
+            raise CacheFolderRootError(f"Shared cache folder {root} exists and is not a directory") from None
+    except OSError as error:
+        raise CacheFolderRootError(f"Cannot create shared cache folder {root}: {type(error).__name__}") from error
+    try:
         root.chmod(_DIR_MODE)
+    except OSError as error:
+        logger.warning(f"Не удалось выставить права 2775 на общий каталог кэша {root}: {type(error).__name__}")
     logger.info(f"Создан общий каталог кэша {root}")

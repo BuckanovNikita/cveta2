@@ -40,7 +40,7 @@ from cveta2.composition.configuration import (
     write_local_overrides,
     write_shared_project_fields,
 )
-from cveta2.composition.files import cache_folder_entries, create_cache_folder_root
+from cveta2.composition.files import cache_folder_entries, check_cache_folder_root, create_cache_folder_root
 from cveta2.domain.errors import Cveta2Error, ProjectNotFoundError
 from cveta2.domain.managed.models import CvatIdentity, ManagedError, ProjectDefinition
 from cveta2.domain.models import ProjectInfo
@@ -319,8 +319,9 @@ def validate_setup_request(  # noqa: C901, PLR0912 - one check per row of the do
     if global_scope and selected is None:
         _check_saved_global_file(args)
     if (folders := getattr(args, "cache_folders", None)) is not None:
-        # An invalid folder list is refused here, before anything is written.
-        cache_folder_entries(folders)
+        # An invalid folder list and a root that cannot be used are refused here, before anything is written.
+        for entry in cache_folder_entries(folders):
+            check_cache_folder_root(Path(entry))
 
 
 def _check_saved_global_file(args: "argparse.Namespace") -> None:

@@ -8,6 +8,7 @@ from cveta2.adapters.files.cache_folders import (
     FolderState,
     SharedCacheFolders,
     cache_folder_entries,
+    check_cache_folder_root,
     create_cache_folder_root,
     folder_state,
 )
@@ -20,6 +21,7 @@ __all__ = [
     "FolderState",
     "SharedCacheFolders",
     "cache_folder_entries",
+    "check_cache_folder_root",
     "create_cache_folder_root",
     "default_cache_base",
     "folder_state",

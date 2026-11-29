@@ -918,6 +918,52 @@ def test_setup_cache_folder_creates_no_root_when_the_project_is_refused(tmp_path
     assert not (tmp_path / "c").exists()
 
 
+@pytest.mark.parametrize("value", ["", "."])
+def test_setup_cache_folder_refuses_an_empty_value(tmp_path: Path, value: str) -> None:
+    cfg, team_path = attached(tmp_path)
+    before = team_path.read_bytes()
+
+    with pytest.raises(Cveta2Error, match="--cache-folder"):
+        run(cfg, "--global", "--cache-folder", value)
+
+    assert team_path.read_bytes() == before
+
+
+def test_setup_cache_folder_with_a_missing_parent_creates_no_global_file(tmp_path: Path) -> None:
+    cfg = unattached(tmp_path)
+    target = tmp_path / "new.yaml"
+    before = files(tmp_path)
+
+    with pytest.raises(CacheFolderRootError):
+        run(
+            cfg,
+            "--global",
+            "--global-config",
+            str(target),
+            "--host",
+            _HOST,
+            "--organization",
+            _ORGANIZATION,
+            "--cache-folder",
+            str(tmp_path / "x" / "y"),
+        )
+
+    assert not target.exists()
+    assert files(tmp_path) == before
+    assert not (tmp_path / "x").exists()
+
+
+def test_setup_cache_folder_creates_no_root_when_a_later_one_is_refused(tmp_path: Path) -> None:
+    cfg, team_path = attached(tmp_path)
+    before = team_path.read_bytes()
+
+    with pytest.raises(CacheFolderRootError):
+        run(cfg, "--global", "--cache-folder", str(tmp_path / "a"), "--cache-folder", str(tmp_path / "x" / "y"))
+
+    assert not (tmp_path / "a").exists()
+    assert team_path.read_bytes() == before
+
+
 # ---------------------------------------------------------------------------
 # Personal cache paths once the global file lists shared cache folders
 # ---------------------------------------------------------------------------

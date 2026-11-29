@@ -7,6 +7,7 @@ import os
 import stat
 import threading
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -20,7 +21,12 @@ from cveta2.adapters.files.cache_folders import (
     read_file_nofollow,
     write_file_atomic,
 )
-from cveta2.composition.files import CacheFolderRootError, cache_folder_entries, create_cache_folder_root
+from cveta2.composition.files import (
+    CacheFolderRootError,
+    cache_folder_entries,
+    check_cache_folder_root,
+    create_cache_folder_root,
+)
 from cveta2.domain.errors import CacheFoldersUnavailableError, Cveta2Error
 from cveta2.domain.managed.models import ManagedError
 
@@ -537,3 +543,109 @@ def test_create_cache_folder_root_reports_a_parent_it_cannot_use(tmp_path: Path,
         parent.chmod(0o755)
     assert "PermissionError" in str(caught.value)
     assert list(parent.iterdir()) == []
+
+
+@pytest.mark.parametrize("value", ["", ".", "./", "./."])
+def test_cache_folder_entries_refuse_an_empty_value(value: str) -> None:
+    with pytest.raises(Cveta2Error) as caught:
+        cache_folder_entries([Path(value)])
+    assert "--cache-folder" in str(caught.value)
+    assert str(Path.cwd()) not in str(caught.value)
+
+
+def test_check_cache_folder_root_accepts_without_creating(tmp_path: Path) -> None:
+    (tmp_path / "there").mkdir()
+    (tmp_path / "real").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "real", target_is_directory=True)
+    before = _tree(tmp_path)
+    for root in (tmp_path / "there", tmp_path / "link", tmp_path / "new"):
+        check_cache_folder_root(root)
+    assert _tree(tmp_path) == before
+
+
+def test_check_cache_folder_root_refuses_what_creation_refuses(tmp_path: Path) -> None:
+    (tmp_path / "file").write_bytes(b"x")
+    before = _tree(tmp_path)
+    with pytest.raises(CacheFolderRootError) as missing_parent:
+        check_cache_folder_root(tmp_path / "absent" / "cache")
+    with pytest.raises(CacheFolderRootError) as not_a_directory:
+        check_cache_folder_root(tmp_path / "file")
+    assert "parent directory does not exist" in str(missing_parent.value)
+    assert "is not a directory" in str(not_a_directory.value)
+    assert _tree(tmp_path) == before
+
+
+@_SKIP_ROOT
+def test_check_cache_folder_root_reports_a_parent_it_cannot_search(tmp_path: Path) -> None:
+    parent = tmp_path / "disk"
+    parent.mkdir()
+    parent.chmod(0o000)
+    try:
+        with pytest.raises(CacheFolderRootError) as caught:
+            check_cache_folder_root(parent / "cache")
+    finally:
+        parent.chmod(0o755)
+    assert "PermissionError" in str(caught.value)
+
+
+def test_create_cache_folder_root_accepts_a_root_another_process_made_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_info_logs: list[str]
+) -> None:
+    root = tmp_path / "cache"
+    real_mkdir = Path.mkdir
+    raced: list[Path] = []
+
+    def racing_mkdir(self: Path, *args: Any, **kwargs: Any) -> None:
+        real_mkdir(self, *args, **kwargs)
+        if self == root and not raced:
+            # The other process won: the directory is there, and this call is told so.
+            raced.append(self)
+            raise FileExistsError(errno.EEXIST, "File exists")
+
+    monkeypatch.setattr(Path, "mkdir", racing_mkdir)
+
+    create_cache_folder_root(root)
+
+    assert raced == [root]
+    assert root.is_dir()
+    assert [m for m in capture_info_logs if str(root) in m] == []
+
+
+def test_create_cache_folder_root_refuses_a_file_another_process_made_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "cache"
+
+    def racing_mkdir(self: Path, *_args: Any, **_kwargs: Any) -> None:
+        self.write_bytes(b"x")
+        raise FileExistsError(errno.EEXIST, "File exists")
+
+    monkeypatch.setattr(Path, "mkdir", racing_mkdir)
+
+    with pytest.raises(CacheFolderRootError) as caught:
+        create_cache_folder_root(root)
+
+    assert "is not a directory" in str(caught.value)
+    assert root.read_bytes() == b"x"
+
+
+def test_create_cache_folder_root_warns_when_the_mode_cannot_be_set(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_info_logs: list[str]
+) -> None:
+    root = tmp_path / "cache"
+    real_chmod = Path.chmod
+
+    def refusing_chmod(self: Path, mode: int, *, follow_symlinks: bool = True) -> None:
+        if self == root:
+            raise PermissionError(errno.EPERM, "Operation not permitted")
+        real_chmod(self, mode, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(Path, "chmod", refusing_chmod)
+
+    create_cache_folder_root(root)
+
+    assert root.is_dir()
+    warnings = [m for m in capture_info_logs if "права 2775" in m and str(root) in m]
+    assert len(warnings) == 1
+    assert "PermissionError" in warnings[0]
+    assert len([m for m in capture_info_logs if str(root) in m]) == 2
