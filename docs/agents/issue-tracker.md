@@ -1,40 +1,37 @@
-# Issue tracker: Linear
+# Issue tracker: GitHub Issues
 
-Issues and specs for this repo live in Linear: team `SIP`, project `cveta2`. Use the Linear MCP tools.
-
-Team `SIP` holds one project per repository and one number space across them: pass `team: SIP` and `project: cveta2` on every create and list.
+Issues and specs for this repo live in [GitHub Issues](https://github.com/BuckanovNikita/cveta2/issues). Search open and closed issues before creating one. Imported issues retain their original `SIP-NN` identifiers for search; use GitHub issue numbers and URLs for new references.
 
 ## Conventions
 
-- **Create an issue**: `save_issue` with `title`, `description` and a `state` from [triage-labels.md](triage-labels.md).
-- **Read an issue**: `get_issue` by identifier (`SIP-123`), then `list_comments`; `get_issue` returns no discussion.
-- **List issues**: `list_issues` with a `state` filter; follow `cursor` while `hasNextPage` is true.
-- **Make an issue a sub-issue of a parent**: `parentId` on `save_issue`.
-- **Blocking**: Linear's native relations, `blockedBy` / `blocks` on `save_issue` (append-only; `removeBlockedBy` deletes an edge). A ticket is unblocked when every blocker is Done, Canceled or Duplicate.
-- **Comment on an issue**: `save_comment`.
-- **Apply a triage role**: set `state`, and the label where the role has one, per [triage-labels.md](triage-labels.md).
-- **Close**: comment the explanation, then set `state` to `Done` (finished) or `Canceled` (will not be actioned).
-- **Merge a duplicate**: `duplicateOf` on the absorbed issue; Linear moves it to Duplicate. The connector has no delete.
+- **Create an issue**: Use a title and description. Apply one stage label from [triage-labels.md](triage-labels.md).
+- **Read an issue**: Read its body and comments. Follow links to blockers, parent issues, PRs, and the migration snapshot when historical detail is needed.
+- **List issues**: Filter by one `stage: ...` label for open workflow stages. Include closed issues when searching for an existing request.
+- **Make an issue a sub-issue of a parent**: Use GitHub's sub-issue link where available; otherwise link the qualified issue URLs in both bodies.
+- **Blocking**: Record a blocked-by link where available, or a qualified GitHub issue URL. A ticket is unblocked when every blocker is closed as completed or not planned, matching the former Done, Canceled, or Duplicate states.
+- **Comment on an issue**: Record decisions, progress, and evidence as issue comments.
+- **Apply a triage role**: Set its stage and any readiness label per [triage-labels.md](triage-labels.md).
+- **Close**: Comment the explanation, then close as completed for finished work or not planned for rejected work. Close duplicates as not planned and link the canonical issue.
 
 ## Pull requests
 
-Code reaches `main` through GitHub PRs. End the PR title with the issue identifier, `... (SIP-123)`: Linear links the PR and moves the issue to Done when it merges.
+Code reaches `main` through GitHub PRs. Link every included issue in the PR body. Use `Closes #123` when the PR completes a local issue, or `Closes owner/repo#123` for a cross-repository issue. Verify acceptance after merge; close manually if the PR targets a non-default branch or automation does not apply.
 
 ## When a skill says "publish to the issue tracker"
 
-Create a Linear issue in project `cveta2`.
+Create an issue in `BuckanovNikita/cveta2` after searching for an existing one.
 
 ## When a skill says "fetch the relevant ticket"
 
-Read it as in **Read an issue** above.
+Read its GitHub issue body and comments, including linked issues and PRs.
 
 ## Wayfinding operations
 
 Used by `/wayfinder`. The **map** is one issue with **child** issues as tickets. Title and body carry what the skill calls `wayfinder:` labels.
 
-- **Map**: an issue titled `Map: <effort>`, state `In Progress`, holding the Notes / Decisions-so-far / Fog body.
-- **Child ticket**: a sub-issue of the map, state `Todo`. Its first body line is the type: `Type: research`, `prototype`, `grilling` or `task`.
+- **Map**: an issue titled `Map: <effort>`, stage `In Progress`, holding the Notes / Decisions-so-far / Fog body.
+- **Child ticket**: a sub-issue of the map, stage `Todo`. Its first body line is the type: `Type: research`, `prototype`, `grilling` or `task`.
 - **Blocking**: see **Blocking** under Conventions.
-- **Frontier query**: `list_issues` with `parentId: <map>` and `state: Todo`; drop any with an assignee or an open blocker; lowest identifier wins.
-- **Claim**: `assignee: me` and `state: In Progress`, the session's first write.
-- **Resolve**: `save_comment` with the answer, set `state: Done`, then append a context pointer (gist + link) to the map's Decisions-so-far.
+- **Frontier query**: list the map's open sub-issues with `stage: Todo`; drop any with an assignee or an open blocker; lowest issue number wins.
+- **Claim**: assign yourself and set `stage: In Progress` as the session's first write.
+- **Resolve**: comment with the answer, close as completed, then append a context pointer (gist + link) to the map's Decisions-so-far.
