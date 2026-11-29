@@ -42,20 +42,25 @@ def _build_basename_index(search_dir: Path, excluded: Path | None = None) -> dic
     return index
 
 
-def folder_root_of(path: Path, folder_roots: Sequence[Path]) -> Path | None:
-    """Return the shared cache folder root that *path* lies lexically under, or ``None``.
+def folder_location(path: Path, folder_roots: Sequence[Path]) -> tuple[Path, Path] | None:
+    """Return the shared cache folder root that *path* lies under and *path* in checkable form, or ``None``.
 
-    A root is matched as configured and with its own symlinks resolved, so a
-    path that names a folder by its real location is recognized too. The root
-    comes back in the spelling *path* uses.
+    *path* is first made absolute and its ``.`` and ``..`` components are
+    collapsed lexically; no link is followed for that. A root is matched as
+    configured and with its own symlinks resolved, so a path that names a
+    folder by its real location is recognized too. The root comes back in
+    the spelling the path uses. The returned path has no ``..`` component,
+    so it can be walked level by level from the root.
     """
+    # ``Path.resolve`` would follow links; only the spelling is normalized here.
+    absolute = Path(os.path.normpath(path.absolute()))
     for root in folder_roots:
-        if path.is_relative_to(root):
-            return root
+        if absolute.is_relative_to(root):
+            return root, absolute
     for root in folder_roots:
         resolved = Path(os.path.realpath(root))
-        if path.is_relative_to(resolved):
-            return resolved
+        if absolute.is_relative_to(resolved):
+            return resolved, absolute
     return None
 
 
@@ -210,8 +215,10 @@ def resolve_images(
     *folder_roots* are the configured shared cache folders. A search
     directory that lies under one of them is searched by the folder rules:
     no symlink below the folder root is followed, and a directory that cannot
-    be read is reported in a warning and skipped. Every other search
-    directory follows links and raises the ``OSError`` it meets.
+    be read is reported in a warning and skipped. Such a directory is searched
+    as an absolute path without ``..`` components (see
+    :func:`folder_location`), and so are the paths found in it. Every other
+    search directory follows links and raises the ``OSError`` it meets.
 
     Returns
     -------
@@ -232,17 +239,18 @@ def resolve_images(
     for search_dir in search_dirs:
         if not remaining:
             break
-        folder_root = folder_root_of(search_dir, folder_roots)
-        if folder_root is None and not search_dir.is_dir():
+        location = folder_location(search_dir, folder_roots)
+        if location is None and not search_dir.is_dir():
             logger.debug(f"Директория поиска не существует: {search_dir}")
             continue
         if _inside(search_dir, excluded):
             logger.warning(f"Директория поиска внутри выходной директории пропущена: {search_dir}")
             continue
-        if folder_root is None:
+        if location is None:
             _search_one_dir(search_dir, remaining, found, excluded)
             continue
-        located = _search_folder_dir(folder_root, search_dir, sorted(remaining), excluded)
+        folder_root, directory = location
+        located = _search_folder_dir(folder_root, directory, sorted(remaining), excluded)
         found.update(located)
         remaining.difference_update(located)
 

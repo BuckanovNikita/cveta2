@@ -401,6 +401,24 @@ class TestSearchDirectoryInsideAFolder:
         root.symlink_to(real, target_is_directory=True)
         assert resolve_images(["b.jpg"], [project.resolve()], folder_roots=[root]) == ({}, ["b.jpg"])
 
+    @pytest.mark.parametrize("spelling", ["dot-dot", "relative"])
+    def test_a_directory_written_with_dot_dot_or_relative_is_searched_by_the_folder_rules(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, spelling: str
+    ) -> None:
+        root, project, secret = self._project(tmp_path)
+        (project / "x.jpg").write_bytes(b"x")
+        (project / "b.jpg").symlink_to(secret)
+        if spelling == "relative":
+            monkeypatch.chdir(root)
+            typed = Path("images") / "%empty" / "proj.7"
+        else:
+            typed = root / "images" / ".." / "images" / "%empty" / "proj.7"
+        found, missing = resolve_images(["x.jpg", "b.jpg"], [typed], folder_roots=[root])
+        # The found path is absolute and has no ``..``: it is read later the way it was checked.
+        assert found == {"x.jpg": project / "x.jpg"}
+        assert str(found["x.jpg"]) == str(project / "x.jpg")
+        assert missing == ["b.jpg"]
+
     def test_a_missing_directory_is_skipped_without_a_warning(self, tmp_path: Path, capture_logs: list[str]) -> None:
         root = tmp_path / "a"
         root.mkdir()

@@ -659,6 +659,42 @@ class TestSharedCacheFolderSearch:
             convert_to_yolo(csv, tmp_path / "out", image_dirs=[project], link_mode="copy")
         assert not (tmp_path / "out").exists()
 
+    @pytest.mark.parametrize("spelling", ["dot-dot", "relative"])
+    def test_convert_applies_the_folder_rules_to_an_image_dir_written_with_dot_dot_or_relative(
+        self, tmp_path: Path, isolated_config_path: Path, monkeypatch: pytest.MonkeyPatch, spelling: str
+    ) -> None:
+        a, b = _two_folders(tmp_path, isolated_config_path)
+        b.mkdir()
+        project = a / "images" / "o" / "p.1"
+        _image(project / "1.jpg", b"real file")
+        (project / "2.jpg").symlink_to(_image(tmp_path / "home" / "secret", b"private"))
+        if spelling == "relative":
+            monkeypatch.chdir(a)
+            typed = Path("images") / "o" / "p.1"
+        else:
+            typed = a / "images" / ".." / "images" / "o" / "p.1"
+        rows = [csv_row("1.jpg", split="train"), csv_row("2.jpg", split="train")]
+        with pytest.raises(Cveta2Error, match="не найдено 1 изображений"):
+            convert_to_yolo(write_convert_csv(tmp_path, rows), tmp_path / "out", image_dirs=[typed], link_mode="copy")
+        convert_to_yolo(write_convert_csv(tmp_path, rows[:1]), tmp_path / "out", image_dirs=[typed], link_mode="copy")
+        assert (tmp_path / "out" / "images" / "train" / "1.jpg").read_bytes() == b"real file"
+
+    def test_convert_never_takes_an_image_path_written_with_dot_dot_inside_a_folder(
+        self, tmp_path: Path, isolated_config_path: Path
+    ) -> None:
+        a, b = _two_folders(tmp_path, isolated_config_path)
+        b.mkdir()
+        _image(a / "images" / "o" / "p.1" / "1.jpg", b"from the folder")
+        # Read as written, the path leaves the folder through the link and comes back to another file.
+        _image(tmp_path / "home" / "o" / "p.1" / "1.jpg", b"private")
+        (tmp_path / "home" / "sub").mkdir()
+        (a / "images" / "link").symlink_to(tmp_path / "home" / "sub", target_is_directory=True)
+        written = a / "images" / "link" / ".." / "o" / "p.1" / "1.jpg"
+        assert written.read_bytes() == b"private"
+        csv = write_convert_csv(tmp_path, [csv_row("1.jpg", split="train", image_path=str(written))])
+        convert_to_yolo(csv, tmp_path / "out", link_mode="copy")
+        assert (tmp_path / "out" / "images" / "train" / "1.jpg").read_bytes() == b"from the folder"
+
     def _predictions(self, tmp_path: Path) -> tuple[Path, Path, Path]:
         """Write one prediction for ``img1`` and its class names; return the input, the CSV and the names file."""
         (tmp_path / "preds").mkdir()

@@ -17,7 +17,7 @@ from cveta2.adapters.files.dataset import (
 from cveta2.adapters.files.image_search import (
     _inside,
     _warn_unreadable,
-    folder_root_of,
+    folder_location,
     real_directory_below,
     real_file_below,
     resolve_images,
@@ -84,13 +84,15 @@ def _find_image_by_stem(
     such directories between calls, so each is reported and tried once.
     """
     for search_dir in search_dirs:
-        for directory in (search_dir, *(search_dir / sub for sub in subdirs or [])):
-            folder_root = folder_root_of(directory, folder_roots)
-            if folder_root is None:
-                found = _image_in_dir_by_stem(directory, stem)
-            elif closed is not None and directory in closed:
-                continue
+        for typed in (search_dir, *(search_dir / sub for sub in subdirs or [])):
+            location = folder_location(typed, folder_roots)
+            if location is None:
+                found = _image_in_dir_by_stem(typed, stem)
             else:
+                # Inside a folder the directory is searched as an absolute path without ``..``.
+                folder_root, directory = location
+                if closed is not None and directory in closed:
+                    continue
                 try:
                     found = _image_in_dir_by_stem(directory, stem, folder_root)
                 except OSError as error:
@@ -416,11 +418,16 @@ class LocalConversionFiles(LocalDatasetFiles):
         A path under one of *folder_roots*, the configured shared cache
         folders, must be a regular file that no symlink below that folder's
         root leads to; one that cannot be looked at is not available either.
+        Nor is one written with a ``..`` component: the caller reads the path
+        as written, and only a path without ``..`` is read the way it was checked.
         """
-        folder_root = folder_root_of(path, folder_roots)
-        if folder_root is None:
+        location = folder_location(path, folder_roots)
+        if location is None:
             exists = path.is_file()
         else:
+            folder_root, checked = location
+            if checked != path:
+                return False
             try:
                 exists = real_file_below(folder_root, path)
             except OSError:
