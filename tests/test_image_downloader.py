@@ -14,6 +14,7 @@ import pytest
 from cveta2.adapters.cvat.storage import parse_cloud_storage
 from cveta2.adapters.files import cache_folders
 from cveta2.adapters.files.cache_folders import FolderImageStore, SharedCacheFolders
+from cveta2.adapters.files.dataset import populate_record_paths
 from cveta2.adapters.s3.download import ImageDownloader, S3Syncer
 from cveta2.domain.errors import Cveta2Error
 from cveta2.domain.models import (
@@ -1037,6 +1038,50 @@ class TestFolderDownloads:
         assert (b / _REL / "2.jpg").read_bytes() == b"two"
         assert (c / _REL / "2.jpg").read_bytes() == b"two"
 
+    @_SKIP_ROOT
+    @pytest.mark.parametrize("second", ["read-only", "holds an unreadable copy"])
+    def test_image_only_unreadable_copies_hold_fails_without_s3(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_logs: list[str], second: str
+    ) -> None:
+        a, b = tmp_path / "a", tmp_path / "b"
+        a.mkdir()
+        b.mkdir()
+        s3 = _folder_bucket(monkeypatch, _FOLDER_OBJECTS)
+        hidden = [_put(a, "1.jpg", b"hidden")]
+        if second == "read-only":
+            b.chmod(0o555)
+        else:
+            hidden.append(_put(b, "1.jpg", b"hidden"))
+        for copy in hidden:
+            copy.chmod(0o000)
+        try:
+            store = _folder_store(a, b)
+            annotations = _named("1.jpg")
+            stats = ImageDownloader.for_folders(store).download(annotations, project_cloud_storage=_FOLDER_CS)
+            populate_record_paths(annotations, _FOLDER_CS, [root / _REL for root in store.folders.readable()])
+        finally:
+            b.chmod(0o755)
+        # The count agrees with the rows: no copy can be opened, so no ``image_path`` names one.
+        assert stats == DownloadStats(failed=1, total=1)
+        assert [record.image_path for record in annotations.annotations] == [None]
+        assert s3.get_calls == []
+        for copy in hidden:
+            read_warnings = [m for m in capture_logs if "не удалось прочитать" in m and str(copy.parent) in m]
+            assert len(read_warnings) == 1
+        assert store.folders.readable() == (a, b)
+
+    @_SKIP_ROOT
+    def test_image_with_one_readable_copy_among_unreadable_ones_is_cached(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        a, b, store = _two_folders(tmp_path)
+        s3 = _folder_bucket(monkeypatch, _FOLDER_OBJECTS)
+        _put(a, "1.jpg", b"hidden").chmod(0o000)
+        _put(b, "1.jpg", b"one")
+        stats = ImageDownloader.for_folders(store).download(_named("1.jpg"), project_cloud_storage=_FOLDER_CS)
+        assert stats == DownloadStats(cached=1, total=1)
+        assert s3.get_calls == []
+
     def test_absent_image_is_downloaded_once_and_written_to_every_folder(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1276,6 +1321,30 @@ class TestFolderSync:
         assert stats.copied == 2
         assert s3.get_calls == []
         assert (b / _REL / "sub" / "2.jpg").read_bytes() == b"local-two"
+
+    @_SKIP_ROOT
+    @pytest.mark.parametrize("second", ["read-only", "holds an unreadable copy"])
+    def test_sync_file_only_unreadable_copies_hold_fails_without_s3_get(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_logs: list[str], second: str
+    ) -> None:
+        a, b = tmp_path / "a", tmp_path / "b"
+        a.mkdir()
+        b.mkdir()
+        s3 = _folder_bucket(monkeypatch, {"data/1.jpg": b"one"})
+        hidden = [_put(a, "1.jpg", b"hidden")]
+        if second == "read-only":
+            b.chmod(0o555)
+        else:
+            hidden.append(_put(b, "1.jpg", b"hidden"))
+        for copy in hidden:
+            copy.chmod(0o000)
+        try:
+            stats = S3Syncer.for_folders(_folder_store(a, b)).sync(_FOLDER_CS)
+        finally:
+            b.chmod(0o755)
+        assert stats == DownloadStats(failed=1, total=1)
+        assert s3.get_calls == []
+        assert len([m for m in capture_logs if "не удалось прочитать" in m and str(a) in m]) == 1
 
     def test_sync_with_one_folder_missing_fills_the_rest(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         a, b = tmp_path / "a", tmp_path / "b"

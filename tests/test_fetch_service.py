@@ -1023,6 +1023,38 @@ class TestFetchIntoCacheFolders:
         assert stats.downloaded == 0
         assert stats.cached == 1
         assert stats.failed == len(_IMAGE_NAMES) - 1
+        # The closing advice names the folders, not a run without images that never happened.
+        (closing,) = [m for m in capture_logs if "пустым image_path" in m]
+        assert "--no-images" not in closing
+        assert "cveta2 doctor" in closing
+
+    @_SKIP_ROOT
+    def test_read_only_folders_with_an_images_override_warn_about_annotation_entries_only(
+        self,
+        normal_fake: LoadedFixtures,
+        tmp_path: Path,
+        isolated_config_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capture_logs: list[str],
+    ) -> None:
+        fake = normal_fake
+        self._bucket(monkeypatch)
+        monkeypatch.delenv("CVETA2_DISABLE_CACHE", raising=False)
+        a, b = self._folders(fake, tmp_path, isolated_config_path)
+        a.chmod(0o555)
+        b.chmod(0o555)
+        try:
+            self._run(self._client(fake), fake, tmp_path, FetchOptions(images_dir=tmp_path / "x"))
+        finally:
+            a.chmod(0o755)
+            b.chmod(0o755)
+
+        assert sorted(path.name for path in (tmp_path / "x").iterdir()) == sorted(_IMAGE_NAMES)
+        no_writable = [m for m in capture_logs if "Ни один общий каталог кэша не доступен для записи" in m]
+        assert len(no_writable) == 1
+        # The images were saved, into the override: only the annotation entries have nowhere to go.
+        assert "новые изображения" not in no_writable[0]
+        assert "записи кэша аннотаций" in no_writable[0]
 
     def test_draft_lists_the_project_directory_of_every_configured_folder(
         self, normal_fake: LoadedFixtures, tmp_path: Path, isolated_config_path: Path, monkeypatch: pytest.MonkeyPatch

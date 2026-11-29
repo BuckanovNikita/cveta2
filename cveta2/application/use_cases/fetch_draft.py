@@ -50,14 +50,19 @@ def write_fetch_draft(  # noqa: PLR0913
             logger.warning(BACKUP_NOTICE)
     except (OSError, UploadError) as error:
         logger.warning(f"Черновик dataset.yaml не записан: {error}")
-    _warn_gaps(draft, dataset, project_name)
+    _warn_gaps(draft, dataset, project_name, to_cache_folders=not isinstance(images_dir, (Path, type(None))))
     if draft.api_url is not None:
         _warn_coverage(draft.api_url, draft.empty_classes or [], dataset, services.classes)
     return draft
 
 
-def _warn_gaps(draft: DatasetDraft, dataset: pd.DataFrame, project_name: str) -> None:
-    """One warning per value the draft lacks, naming the fix."""
+def _warn_gaps(draft: DatasetDraft, dataset: pd.DataFrame, project_name: str, *, to_cache_folders: bool) -> None:
+    """One warning per value the draft lacks, naming the fix.
+
+    With *to_cache_folders* the images were meant for the shared cache
+    folders, so an empty ``image_path`` means a folder problem this run
+    already warned about, never a run without images.
+    """
     if draft.api_url is None:
         logger.warning(
             f"Для проекта {project_name!r} в конфигурации нет настроек публикации: в черновике dataset.yaml "
@@ -73,7 +78,15 @@ def _warn_gaps(draft: DatasetDraft, dataset: pd.DataFrame, project_name: str) ->
         )
     if "image_path" in dataset.columns:
         empty = int(dataset["image_path"].map(is_missing).sum())
-        if empty:
+        if empty and to_cache_folders:
+            logger.warning(
+                f"Строк dataset.csv с пустым image_path: {empty} — подготовка (cveta2 verify) остановится на них. "
+                "Этих изображений нет в общих каталогах кэша, или их там нельзя прочитать; причину называют "
+                "предупреждения выше (например, ни один общий каталог кэша не доступен для записи). "
+                "Проверьте каталоги (cveta2 doctor) и запустите cveta2 fetch заново, "
+                "или впишите абсолютные пути в image_path."
+            )
+        elif empty:
             logger.warning(
                 f"Строк dataset.csv с пустым image_path: {empty} — подготовка (cveta2 verify) остановится на них. "
                 "Запустите cveta2 fetch заново без --no-images (уже скачанные изображения возьмутся из кэша) "

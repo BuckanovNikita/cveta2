@@ -40,6 +40,10 @@ FolderState = Literal["ok", "read_only", "missing", "not_a_directory", "unreadab
 _DIR_MODE: Final = 0o2775
 _FILE_MODE: Final = 0o664
 _READ_CHUNK: Final = 1 << 20
+# How a file is opened for reading by path: never through a link at the file, never waiting for a FIFO.
+_NOFOLLOW_READ: Final[int] = (
+    os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+)
 # How a level that is already there is opened: to pass through it, which needs no read permission.
 _SEARCH_ONLY: Final[int] = getattr(os, "O_PATH", os.O_RDONLY)
 # Errors that say the folder as a whole cannot take writes, whatever the path was.
@@ -509,6 +513,30 @@ class FolderImageStore:
         """Return the writable folders with nothing at the place of *local_name*, in list order."""
         return tuple(root for root in self._folders.writable() if self._entry(root, local_name) == "absent")
 
+    def can_read(self, local_name: str, holders: Sequence[Path]) -> bool:
+        """Tell whether this user can open *local_name* in one of *holders*.
+
+        A copy another member saved without read permission for the group
+        is there but useless to this user: it never becomes an
+        ``image_path``. The file is opened as a copy between folders opens
+        it, never through a link below the holder, and closed at once; a
+        holder that cannot be opened is reported as a failed read.
+        """
+        for holder in holders:
+            source = self.destination(holder, local_name)
+            try:
+                descriptor = _open_file_below(holder, source)
+                try:
+                    if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+                        raise OSError(errno.EINVAL, "not a regular file in a shared cache folder")
+                finally:
+                    os.close(descriptor)
+            except OSError as error:
+                self._folders.record_error(holder, error, source.parent, action="read")
+                continue
+            return True
+        return False
+
     def copy_from(self, local_name: str, holders: Sequence[Path], targets: Sequence[Path]) -> CopyOutcome:
         """Copy *local_name* from the first holder that can be read into every target.
 
@@ -569,8 +597,7 @@ def read_file_nofollow(path: Path) -> bytes:
     planted FIFO cannot hang the caller. Links in the levels above the file
     are the caller's to rule out (``check_real_levels``).
     """
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
-    return _read_regular(os.open(path, flags))
+    return _read_regular(os.open(path, _NOFOLLOW_READ))
 
 
 def read_file_below(root: Path, path: Path) -> bytes:
@@ -586,18 +613,22 @@ def read_file_below(root: Path, path: Path) -> bytes:
     raises ``FileNotFoundError``. The root itself may be a symlink. *path*
     must lie lexically under *root* (``ValueError``).
     """
+    return _read_regular(_open_file_below(root, path))
+
+
+def _open_file_below(root: Path, path: Path) -> int:
+    """Open *path* below *root* for reading as ``read_file_below`` reaches it; the caller closes the descriptor."""
     # The name is checked too: ".." as the last component would open the level above.
     _parts_below(root, path)
     levels = _parts_below(root, path.parent)
     if not _walks_by_descriptor():
         check_real_levels(root, path)
-        return read_file_nofollow(path)
+        return os.open(path, _NOFOLLOW_READ)
     directory, _ = _open_levels(root, levels, create=False)
     try:
-        descriptor = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        return os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
     finally:
         os.close(directory)
-    return _read_regular(descriptor)
 
 
 @contextmanager

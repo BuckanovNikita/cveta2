@@ -180,6 +180,25 @@ def test_empty_image_path_rows_are_counted(tmp_path: Path, capture_logs: list[st
     assert "s3-sync" not in warning
 
 
+def test_empty_image_path_rows_of_a_fetch_into_shared_cache_folders_name_the_folders(
+    tmp_path: Path, capture_logs: list[str]
+) -> None:
+    dataset = rows("bowl", "cup", "bowl")
+    dataset.loc[[0, 2], "image_path"] = ""
+    dirs = [Path("/mnt/disk01/cveta2-cache/images/o/p.7"), Path("/mnt/disk02/cveta2-cache/images/o/p.7")]
+
+    write(tmp_path, dataset, publication=publication(), images_dir=dirs)
+
+    (warning,) = capture_logs
+    assert "image_path" in warning
+    assert re.search(r"\b2\b", warning)
+    assert "cveta2 verify" in warning
+    assert "cveta2 doctor" in warning
+    assert "cveta2 fetch" in warning
+    # The user ran no fetch without images: the advice must not send them looking for the flag.
+    assert "--no-images" not in warning
+
+
 def test_missing_image_path_column_is_not_a_failure(tmp_path: Path, capture_logs: list[str]) -> None:
     write(tmp_path, pd.DataFrame(), publication=publication())
 

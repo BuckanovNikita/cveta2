@@ -101,12 +101,14 @@ def _check_folders(store: "FolderImageStore", local_name: "str") -> "_FolderChec
     A file some folder holds is copied into the folders lacking it; it then
     counts as copied, or as cached when every folder already held it or no
     copy succeeded. A file no folder could give is pending for S3 while a
-    folder can take it, and failed otherwise.
+    folder can take it, and failed otherwise: that includes a file held
+    only by copies this user cannot read while no folder lacks it, which
+    never becomes an ``image_path`` either.
     """
     holders, lacking = store.presence(local_name)
     if holders:
         if not lacking:
-            return _FolderCheck("cached")
+            return _FolderCheck("cached" if store.can_read(local_name, holders) else "failed")
         copy = store.copy_from(local_name, holders, lacking)
         if copy != "unreadable":
             return _FolderCheck("copied" if copy == "copied" else "cached")

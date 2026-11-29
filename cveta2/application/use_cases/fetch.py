@@ -230,7 +230,9 @@ def _fetch_core(  # noqa: PLR0913
     cache_settings = deps.cache_settings
     cache = _build_task_cache(client, project_id, options, cache_settings, deps=deps)
     _require_cache_folders(
-        deps, needed=(cache is not None and deps.cache_folders is not None) or options.images_to_cache_folders
+        deps,
+        needed=(cache is not None and deps.cache_folders is not None) or options.images_to_cache_folders,
+        images_to_folders=options.images_to_cache_folders,
     )
     if cache is not None:
         legacy = cache.remove_legacy_entries()
@@ -317,20 +319,29 @@ def _build_task_cache(
     )
 
 
-def _require_cache_folders(deps: FetchDependencies, *, needed: bool) -> None:
+def _require_cache_folders(deps: FetchDependencies, *, needed: bool, images_to_folders: bool) -> None:
     """Stop a fetch that needs its shared cache folders while none can be read.
 
     Readable folders that cannot be written keep the fetch going: it warns
-    once that this run saves nothing new.
+    once that this run saves nothing new in them. With *images_to_folders*
+    that covers the images; otherwise they go to another directory and
+    only the annotation entries are concerned.
     """
     folders = deps.cache_folders
     if not needed or folders is None:
         return
     folders.require(write=False)
-    if not folders.writable():
+    if folders.writable():
+        return
+    if images_to_folders:
         logger.warning(
             "Ни один общий каталог кэша не доступен для записи: "
             "новые изображения и записи кэша аннотаций в этом запуске не сохраняются."
+        )
+    else:
+        logger.warning(
+            "Ни один общий каталог кэша не доступен для записи: "
+            "новые записи кэша аннотаций в этом запуске не сохраняются в общие каталоги кэша."
         )
 
 
