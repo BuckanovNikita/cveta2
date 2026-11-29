@@ -212,7 +212,7 @@ def test_from_cvat_drops_a_matching_personal_address_silently(
     assert not any("cvat.host" in message for message in capture_logs)
 
 
-@pytest.mark.parametrize("personal", [{"host": _OTHER}, {"organization": "x"}])
+@pytest.mark.parametrize("personal", [{"host": _OTHER}, {"organization": "x"}, {"host": "ftp://x"}])
 def test_from_cvat_drops_a_differing_personal_address_with_a_warning(
     tmp_path: Path, personal: dict[str, str], capture_logs: list[str]
 ) -> None:
@@ -237,6 +237,22 @@ def test_from_cvat_removes_the_new_global_file_when_attach_fails(tmp_path: Path)
     assert not target.exists()
     assert cfg.read_bytes() == before
     assert not (tmp_path / "projects.yaml").exists()
+
+
+@pytest.mark.parametrize("target_state", ["new", "existing"])
+def test_from_cvat_does_not_warn_about_the_address_when_attach_fails(
+    tmp_path: Path, target_state: str, capture_logs: list[str]
+) -> None:
+    cfg = write_config_yaml(tmp_path / "config.yaml", cvat={**_CREDENTIALS, "host": _OTHER}, extra=1)
+    before = cfg.read_bytes()
+    target = tmp_path / "team.yaml"
+    if target_state == "existing":
+        team(target)
+    _, patch = connected()
+    with patch, pytest.raises(ManagedError, match="cannot be attached"):
+        from_cvat(cfg, target, "--host", _HOST)
+    assert cfg.read_bytes() == before  # the personal address is still there
+    assert not any("отличался" in message for message in capture_logs)
 
 
 @pytest.mark.parametrize("obstacle", ["missing-parent", "file"])
@@ -476,6 +492,22 @@ def test_from_cvat_replaces_cache_folders_only_when_given(tmp_path: Path, captur
     assert read_config(target)["cache_folders"] == [str(d2)]
     assert d2.is_dir()
     assert any("(cache_folders) записаны: 1" in line for line in capture_info_logs)
+
+
+def test_from_cvat_creates_the_roots_of_an_unchanged_folder_list_without_writing(
+    tmp_path: Path, capture_info_logs: list[str]
+) -> None:
+    d1, _ = folders(tmp_path)  # listed in the file, not created yet
+    target = team(tmp_path / "team.yaml", projects={"retail": {"id": 3}}, cache_folders=[str(d1)])
+    before = target.read_bytes()
+    inode = target.stat().st_ino
+    _, patch = connected(listing_api(ProjectInfo(id=3, name="retail")))
+    with patch:
+        from_cvat(standalone(tmp_path), target, "--cache-folder", str(d1))
+    assert d1.is_dir()
+    assert target.read_bytes() == before
+    assert target.stat().st_ino == inode
+    assert not any("(cache_folders) записаны" in line for line in capture_info_logs)
 
 
 def test_from_cvat_uses_the_existing_targets_address(tmp_path: Path, capture_logs: list[str]) -> None:
