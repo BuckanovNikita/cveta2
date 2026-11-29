@@ -19,12 +19,15 @@ from cveta2.adapters.s3.diagnostics import check_aws_credentials
 from cveta2.interfaces.commands.doctor import (
     _check_one,
     _log_broken_summary,
+    _scan_group,
     _scan_permissions,
     check_cache_permissions,
     check_config,
     collect_cache_roots,
 )
-from tests.helpers import write_config_yaml
+from tests.helpers import write_config_yaml, write_split_config_yaml
+
+_SKIP_ROOT = pytest.mark.skipif(not hasattr(os, "getuid") or os.getuid() == 0, reason="root ignores permissions")
 
 # ---------------------------------------------------------------------------
 # check_config
@@ -384,3 +387,107 @@ def test_cache_permission_repair_leaves_per_user_prompt_history_alone() -> None:
     )
     assert history_modes[0] & 0o020 == 0
     assert check_cache_permissions(fix=False) is True
+
+
+# ---------------------------------------------------------------------------
+# shared cache folders
+# ---------------------------------------------------------------------------
+
+
+def _with_folders(personal: Path, folders: list[Path], **sections: object) -> Path:
+    """Write a personal file with CVAT credentials whose global file lists *folders*."""
+    return write_split_config_yaml(
+        personal,
+        project_ids={"proj": 5},
+        global_sections={"cache_folders": [str(folder) for folder in folders]},
+        cvat={"username": "u", "password": "p"},
+        **sections,
+    )
+
+
+@_SKIP_ROOT
+def test_doctor_reports_each_folder_state(
+    tmp_path: Path, isolated_config_path: Path, capture_info_logs: list[str]
+) -> None:
+    ok, ro, missing, file = tmp_path / "ok", tmp_path / "ro", tmp_path / "missing", tmp_path / "file"
+    ok.mkdir()
+    ro.mkdir()
+    ro.chmod(0o555)
+    file.write_bytes(b"x")
+    _with_folders(isolated_config_path, [ok, ro, missing, file])
+    assert check_config() is True
+    lines = {
+        root: [m for m in capture_info_logs if m.startswith(f"cache_folders: {root} — ")]
+        for root in (ok, ro, missing, file)
+    }
+    assert [len(found) for found in lines.values()] == [1, 1, 1, 1]
+    assert lines[ok][0].endswith("OK")
+    assert lines[ro][0].endswith("только чтение")
+    assert lines[missing][0].endswith("нет каталога")
+    assert lines[file][0].endswith("это не каталог")
+
+
+def test_doctor_required_checks_fail_only_when_no_folder_is_usable(
+    tmp_path: Path, isolated_config_path: Path, capture_logs: list[str]
+) -> None:
+    (tmp_path / "a").mkdir()
+    _with_folders(isolated_config_path, [tmp_path / "a", tmp_path / "gone"])
+    assert check_config() is True
+    assert not any("ни один общий каталог кэша" in m for m in capture_logs)
+    _with_folders(isolated_config_path, [tmp_path / "gone", tmp_path / "also-gone"])
+    assert check_config() is False
+    assert any("ни один общий каталог кэша" in m for m in capture_logs)
+
+
+def test_doctor_reports_personal_cache_paths_as_ignored(
+    tmp_path: Path, isolated_config_path: Path, capture_logs: list[str]
+) -> None:
+    (tmp_path / "a").mkdir()
+    _with_folders(isolated_config_path, [tmp_path / "a"], cache={"images_root": "/sentinel-root/images"})
+    check_config()
+    leftovers = [m for m in capture_logs if "(cache_folders):" in m]
+    assert len(leftovers) == 1
+    assert "cache.images_root" in leftovers[0]
+    assert "/sentinel-root" not in leftovers[0]
+
+
+def test_doctor_cache_scans_every_folder_and_the_personal_cache_base(
+    tmp_path: Path, isolated_config_path: Path
+) -> None:
+    personal_root = tmp_path / "personal"
+    cache_base = tmp_path / "xdg-cache" / "cveta2"
+    _make_dirs(tmp_path / "a", tmp_path / "b", personal_root, cache_base)
+    _with_folders(
+        isolated_config_path,
+        [tmp_path / "a", tmp_path / "b", tmp_path / "gone"],
+        cache={"images_root": str(personal_root)},
+    )
+    roots = collect_cache_roots(isolated_config_path)
+    assert list(roots) == ["cache_folders[0]", "cache_folders[1]", "cache_dir"]
+    assert list(roots.values()) == [tmp_path / "a", tmp_path / "b", cache_base]
+
+
+def test_doctor_cache_reports_lost_setgid(tmp_path: Path, isolated_config_path: Path, capture_logs: list[str]) -> None:
+    root = tmp_path / "a"
+    root.mkdir()
+    root.chmod(0o2775)
+    (root / "sub").mkdir()
+    (root / "sub").chmod(0o775)
+    _with_folders(isolated_config_path, [root])
+    assert _scan_group(root) == (0, 1)
+    check_cache_permissions()
+    assert any("cache_folders[0]" in m and "setgid" in m for m in capture_logs)
+
+
+def test_doctor_cache_fix_never_chmods_through_a_symlink_in_a_folder(
+    tmp_path: Path, isolated_config_path: Path
+) -> None:
+    root = tmp_path / "a"
+    root.mkdir()
+    secret = tmp_path / "secret"
+    secret.write_bytes(b"secret")
+    secret.chmod(0o600)
+    (root / "x.jpg").symlink_to(secret)
+    _with_folders(isolated_config_path, [root])
+    check_cache_permissions(fix=True)
+    assert stat.S_IMODE(secret.stat().st_mode) == 0o600
