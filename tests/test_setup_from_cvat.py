@@ -1,5 +1,6 @@
 """`cveta2 setup --global --from-cvat`: the global configuration from the projects of a CVAT organization."""
 
+import argparse
 from collections.abc import Mapping
 from contextlib import AbstractContextManager
 from pathlib import Path
@@ -16,7 +17,7 @@ from cveta2.domain.errors import CvatApiError, Cveta2Error
 from cveta2.domain.managed.models import ManagedError
 from cveta2.domain.models import ProjectInfo
 from cveta2.interfaces.cli import CliApp
-from cveta2.interfaces.commands.setup import run_setup
+from cveta2.interfaces.commands.setup import run_setup, validate_setup_request
 from tests.helpers import (
     listing_api,
     mock_client_ctx,
@@ -587,6 +588,7 @@ def test_from_cvat_cli_attaches_a_migrated_file_to_the_existing_target(tmp_path:
         (["--migrate-config"], ["cveta2 setup --migrate-config"]),
         (["--reset"], ["cveta2 setup --reset"]),
         (["--unset", "sync-root"], ["--unset", "cveta2 setup --global --unset OPTION"]),
+        (["--unset", "images-root", "sync-root"], ["cveta2 setup --global --unset OPTION"]),
         (["-p", "retail"], ["--project", "cveta2 setup --global --project P"]),
         (["-p", "retail", "--images-dir", "/d"], ["--project не сочетается"]),
         (["--username", "bob"], ["cveta2 setup --username …"]),
@@ -605,6 +607,34 @@ def test_from_cvat_refuses_every_other_option(tmp_path: Path, extra: list[str], 
     assert "не сочетается с --from-cvat" in message
     for fragment in fragments:
         assert fragment in message
+
+
+def separate_command(message: str, values: Mapping[str, str]) -> argparse.Namespace:
+    """Parse the separate command a refusal names, with its placeholders filled in from *values*."""
+    words = message.rsplit(": ", 1)[1].split()
+    assert words[0] == "cveta2"
+    return parse_cli_args(*(values.get(word, word) for word in words[1:]))
+
+
+def test_from_cvat_unset_refusal_names_a_command_that_setup_accepts(tmp_path: Path) -> None:
+    message = refused(
+        tmp_path, standalone(tmp_path), *_t(tmp_path), "--host", _HOST, "--unset", "images-root", "username"
+    )
+    args = separate_command(message, {"OPTION": "images-root"})
+    validate_setup_request(args, attached=True)  # raises when setup refuses the command
+    assert args.unset == ["images-root"]
+    assert args.global_scope is False
+
+
+def test_from_cvat_project_refusal_names_a_command_that_setup_accepts(tmp_path: Path) -> None:
+    message = refused(
+        tmp_path, standalone(tmp_path), *_t(tmp_path), "--host", _HOST, "-p", "retail", "--images-dir", "/d"
+    )
+    args = separate_command(message, {"P": "retail", "…": "/d"})
+    validate_setup_request(args, attached=True)  # raises when setup refuses the command
+    assert args.project == "retail"
+    assert args.images_dir == Path("/d")
+    assert args.global_scope is False
 
 
 def test_from_cvat_refusal_comes_before_the_list_check(tmp_path: Path) -> None:

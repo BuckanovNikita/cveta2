@@ -129,7 +129,8 @@ _CREATION_FORM = "cveta2 setup --global --global-config PATH --host URL [--organ
 _HIDDEN_PROMPT_HINT = "Задайте пароль через CVAT_PASSWORD или запустите cveta2 setup --password в терминале."
 # The SETUP_OPTIONS names that combine with --from-cvat.
 _FROM_CVAT_OPTIONS: Final = frozenset({"host", "organization", "cache-folder"})
-# The separate command for each other option that --from-cvat refuses.
+# The separate command for each other option that --from-cvat refuses; _separate_fixed_command
+# names another form where setup would refuse this one for what was given.
 _SEPARATE: Final[dict[str, str]] = {
     "--list": "cveta2 setup --list",
     "--migrate-config": "cveta2 setup --migrate-config",
@@ -279,6 +280,23 @@ def _separate_command(option: SetupOption) -> str:
     return f"cveta2 setup --global --project P {option.flag} …"
 
 
+def _separate_fixed_command(flag: str, args: "argparse.Namespace") -> str:
+    """Return the separate command for *flag*, in a form ``setup`` accepts for what was given with it.
+
+    With ``--global``, ``setup`` refuses a personal option. So ``--unset`` of
+    personal options only is named without ``--global``, and ``--project``
+    given with a personal per-project option is named by that option's own
+    command.
+    """
+    if flag == "--unset" and all(option.scope == "personal" for option in _unset(args)):
+        return "cveta2 setup --unset OPTION"
+    if flag == "--project":
+        for option, _ in _given(args):
+            if option.scope == "personal" and option.needs_project:
+                return _separate_command(option)
+    return _SEPARATE[flag]
+
+
 def _check_from_cvat_alone(args: "argparse.Namespace") -> None:
     """Refuse every option that does not combine with ``--from-cvat``, naming the separate command.
 
@@ -297,7 +315,8 @@ def _check_from_cvat_alone(args: "argparse.Namespace") -> None:
         if given:
             raise Cveta2Error(
                 f"{flag} не сочетается с --from-cvat; "
-                f"выполните отдельной командой после создания общей конфигурации: {_SEPARATE[flag]}"
+                "выполните отдельной командой после создания общей конфигурации: "
+                f"{_separate_fixed_command(flag, args)}"
             )
     for option, _ in _given(args):
         if option.name not in _FROM_CVAT_OPTIONS:
