@@ -38,8 +38,20 @@ from cveta2.domain.partition import PartitionResult
 from cveta2.domain.storage import CloudStorageInfo
 
 
-def fetch_dependencies(target: fetch.FetchTarget, options: fetch.FetchOptions) -> fetch.FetchDependencies:
-    """Resolve settings and assemble fetch effect dependencies."""
+def fetch_dependencies(
+    target: fetch.FetchTarget, options: fetch.FetchOptions, *, organization: str
+) -> fetch.FetchDependencies:
+    """Resolve settings and assemble fetch effect dependencies.
+
+    *organization* is the session organization the project was resolved in,
+    ``""`` for the personal workspace: it names the project's image directory
+    inside the shared cache folders.
+    """
+    folders = open_cache_folders(options.config_path, stale_hint=options.skip_validation)
+    if folders is None:
+        images_relpath = None
+    else:
+        images_relpath = project_images_relpath(organization, target.project_name, target.project_id)
     return fetch.FetchDependencies(
         caches=FolderCacheFactory(),
         files=LocalWorkflowFiles(),
@@ -49,7 +61,8 @@ def fetch_dependencies(target: fetch.FetchTarget, options: fetch.FetchOptions) -
         cache_settings=CacheConfig.load(options.config_path).for_project(target.project_name, target.project_id),
         cache_enabled=not is_cache_disabled(),
         cvat_workers=Workers.cvat,
-        cache_folders=open_cache_folders(options.config_path, stale_hint=options.skip_validation),
+        cache_folders=folders,
+        images_relpath=images_relpath,
     )
 
 
@@ -60,14 +73,19 @@ def fetch_project(client: ApplicationClient, target: fetch.FetchTarget, options:
     configuration stops it before any CVAT work. The draft step only warns.
     """
     publication = project_publication(target.project_id, config_path=options.config_path)
-    partition = fetch.fetch_project(client, target, options, deps=fetch_dependencies(target, options))
+    deps = fetch_dependencies(target, options, organization=client.organization or "")
+    partition = fetch.fetch_project(client, target, options, deps=deps)
+    images_dir: Path | list[Path] | None = options.images_dir
+    if options.images_to_cache_folders and deps.cache_folders is not None and deps.images_relpath is not None:
+        # Every configured folder, usable now or not: the draft is read on other machines too.
+        images_dir = [root.joinpath(*deps.images_relpath.parts) for root in deps.cache_folders.roots]
     write_fetch_draft(
         target.output_dir,
         partition.dataset,
         project_name=target.project_name,
         publication=publication,
         storage=target.cs_info,
-        images_dir=options.images_dir,
+        images_dir=images_dir,
         services=DraftServices(LocalBundleFiles(), HttpClassApi()),
     )
     return partition
@@ -77,7 +95,8 @@ def fetch_selected_tasks(
     client: ApplicationClient, target: fetch.FetchTarget, options: fetch.FetchOptions
 ) -> ProjectAnnotations:
     """Fetch selected tasks using configured production adapters."""
-    return fetch.fetch_selected_tasks(client, target, options, deps=fetch_dependencies(target, options))
+    deps = fetch_dependencies(target, options, organization=client.organization or "")
+    return fetch.fetch_selected_tasks(client, target, options, deps=deps)
 
 
 def load_ignore_sets(

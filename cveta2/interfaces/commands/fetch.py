@@ -18,6 +18,7 @@ from cveta2.application.use_cases.resolve import (
 from cveta2.composition.configuration import (
     ImageCacheConfig,
     prompts_available,
+    resolve_cache_locations,
     resolve_images_cache_dir,
 )
 from cveta2.composition.workflows import (
@@ -220,6 +221,7 @@ def _build_project_fetch_options(
 ) -> FetchOptions:
     """Map ``fetch`` CLI args onto FetchOptions (whole-project run)."""
     ignore_set, silent_set = load_ignore_sets(project_name, project_id=project_id)
+    to_folders = _images_to_cache_folders(args)
     return FetchOptions(
         completed_only=args.completed_only,
         skip_validation=args.skip_validation,
@@ -228,8 +230,9 @@ def _build_project_fetch_options(
         use_cache=not args.no_cache,
         force=args.force,
         save_tasks=args.save_tasks,
-        images_dir=_resolve_images_dir(args, project_name, project_id),
+        images_dir=None if to_folders else _resolve_images_dir(args, project_name, project_id),
         raw=args.raw,
+        images_to_cache_folders=to_folders,
     )
 
 
@@ -242,6 +245,7 @@ def _build_task_fetch_options(
 ) -> FetchOptions:
     """Resolve the task selector and map ``fetch-task`` CLI args onto FetchOptions."""
     ignore_set, silent_set = load_ignore_sets(project_name, project_id=project_id)
+    to_folders = _images_to_cache_folders(args)
     return FetchOptions(
         completed_only=args.completed_only,
         task_selector=_resolve_task_selector(explicit_tasks, client, project_id, ignore_set),
@@ -250,7 +254,8 @@ def _build_task_fetch_options(
         use_cache=not args.no_cache,
         force=args.force,
         save_tasks=args.save_tasks,
-        images_dir=_resolve_images_dir(args, project_name, project_id),
+        images_dir=None if to_folders else _resolve_images_dir(args, project_name, project_id),
+        images_to_cache_folders=to_folders,
     )
 
 
@@ -300,6 +305,17 @@ def _resolve_task_selector(
         return list(explicit_tasks)
     selected = select_tasks(client, project_id, exclude_ids=ignore_task_ids)
     return [t.id for t in selected]
+
+
+def _images_to_cache_folders(args: "argparse.Namespace") -> bool:
+    """Tell whether this run downloads its images into the shared cache folders.
+
+    True when images are wanted, ``--images-dir`` is not given and the global
+    configuration lists shared cache folders. The image directory is then
+    never resolved, asked for or saved: the folder object owns the paths and
+    never creates a folder root.
+    """
+    return not args.no_images and not args.images_dir and resolve_cache_locations().configured
 
 
 def _resolve_images_dir(

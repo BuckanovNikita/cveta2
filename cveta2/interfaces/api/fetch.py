@@ -11,7 +11,11 @@ from cveta2.application.use_cases.resolve import (
     resolve_project_spec,
 )
 from cveta2.composition.client import CvatClient
-from cveta2.composition.configuration import resolve_images_cache_dir
+from cveta2.composition.configuration import (
+    resolve_cache_locations,
+    resolve_images_cache_dir,
+    warn_ignored_personal_paths,
+)
 from cveta2.composition.workflows import (
     fetch_project,
     fetch_selected_tasks,
@@ -93,6 +97,17 @@ def _resolve_images_dir(
     )
 
 
+def _images_to_cache_folders(images_dir: str | Path | None, config_path: Path | None, *, download_images: bool) -> bool:
+    """Tell whether this call downloads its images into the shared cache folders.
+
+    True when images are wanted, *images_dir* is not given and the global
+    configuration lists shared cache folders. The image directory is then
+    never resolved: the folder object owns the paths and never creates a
+    folder root.
+    """
+    return download_images and not images_dir and resolve_cache_locations(config_path).configured
+
+
 def fetch(  # noqa: PLR0913
     project: int | str,
     output_dir: str | Path,
@@ -136,8 +151,10 @@ def fetch(  # noqa: PLR0913
     """
     use_cache, force = _cache_flags(cache)
     config_path = _config_path(connection)
+    warn_ignored_personal_paths(resolve_cache_locations(config_path).ignored_personal_paths)
     with _open(connection) as c:
         resolved, ignore_set, silent_set = _resolve_fetch_target(c, project, Path(output_dir), config_path)
+        to_folders = _images_to_cache_folders(images_dir, config_path, download_images=download_images)
         options = FetchOptions(
             completed_only=completed_only,
             skip_validation=skip_validation,
@@ -146,7 +163,9 @@ def fetch(  # noqa: PLR0913
             use_cache=use_cache,
             force=force,
             save_tasks=save_tasks,
-            images_dir=_resolve_images_dir(
+            images_dir=None
+            if to_folders
+            else _resolve_images_dir(
                 images_dir,
                 resolved.project_name,
                 config_path,
@@ -155,6 +174,7 @@ def fetch(  # noqa: PLR0913
             ),
             raw=raw,
             config_path=config_path,
+            images_to_cache_folders=to_folders,
         )
         return fetch_project(c, resolved, options)
 
@@ -184,12 +204,14 @@ def fetch_task(  # noqa: PLR0913
     """
     use_cache, force = _cache_flags(cache)
     config_path = _config_path(connection)
+    warn_ignored_personal_paths(resolve_cache_locations(config_path).ignored_personal_paths)
     with _open(connection) as c:
         if project is None:
             project = infer_project_from_tasks(c, tasks)
             if project is None:
                 raise Cveta2Error(_ERR_PROJECT_UNRESOLVED)
         resolved, ignore_set, silent_set = _resolve_fetch_target(c, project, Path(output_dir), config_path)
+        to_folders = _images_to_cache_folders(images_dir, config_path, download_images=download_images)
         options = FetchOptions(
             completed_only=completed_only,
             task_selector=list(tasks),
@@ -198,7 +220,9 @@ def fetch_task(  # noqa: PLR0913
             use_cache=use_cache,
             force=force,
             save_tasks=save_tasks,
-            images_dir=_resolve_images_dir(
+            images_dir=None
+            if to_folders
+            else _resolve_images_dir(
                 images_dir,
                 resolved.project_name,
                 config_path,
@@ -206,6 +230,7 @@ def fetch_task(  # noqa: PLR0913
                 project_id=resolved.project_id,
             ),
             config_path=config_path,
+            images_to_cache_folders=to_folders,
         )
         result = fetch_selected_tasks(c, resolved, options)
     return pd.DataFrame(result.to_csv_rows(), columns=list(CSV_COLUMNS))

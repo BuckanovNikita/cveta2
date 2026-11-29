@@ -8,7 +8,7 @@ directory) before calling in; the public API calls in directly.
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pandas as pd
 from loguru import logger
@@ -45,6 +45,7 @@ class FetchDependencies:
     cache_enabled: bool = True
     cvat_workers: int = 1
     cache_folders: CacheFolders | None = None
+    images_relpath: PurePosixPath | None = None
 
 
 @dataclass(frozen=True)
@@ -78,6 +79,7 @@ class FetchOptions:
     images_dir: Path | None = None
     raw: bool = False
     config_path: Path | None = None
+    images_to_cache_folders: bool = False
 
 
 def fetch_project(
@@ -227,7 +229,9 @@ def _fetch_core(  # noqa: PLR0913
     started = deps.clock()
     cache_settings = deps.cache_settings
     cache = _build_task_cache(client, project_id, options, cache_settings, deps=deps)
-    _require_cache_folders(deps, needed=cache is not None)
+    _require_cache_folders(
+        deps, needed=(cache is not None and deps.cache_folders is not None) or options.images_to_cache_folders
+    )
     if cache is not None:
         legacy = cache.remove_legacy_entries()
         if legacy:
@@ -252,7 +256,22 @@ def _fetch_core(  # noqa: PLR0913
             logger.info(f"Кэш аннотаций: удалено устаревших записей: {pruned}")
         logger.info(f"Очистка кэша аннотаций: прошло {deps.clock() - started:.1f} с")
 
-    if options.images_dir is not None:
+    folders, images_relpath = deps.cache_folders, deps.images_relpath
+    image_dirs: Path | list[Path] | None = options.images_dir
+    if options.images_to_cache_folders and folders is not None and images_relpath is not None:
+        started = deps.clock()
+        stats = client.download_images_to_folders(
+            result,
+            folders,
+            images_relpath,
+            project_id=project_id,
+            project_cloud_storage=target.cs_info,
+            ignored_prefix=cache_settings.ignored_prefix,
+        )
+        logger.info(f"Изображения: {stats.summary()}; прошло {deps.clock() - started:.1f} с")
+        # Read after the download: a folder switched off during it no longer names a path.
+        image_dirs = [root / images_relpath for root in folders.readable()]
+    elif options.images_dir is not None:
         started = deps.clock()
         stats = client.download_images(
             result,
@@ -266,7 +285,7 @@ def _fetch_core(  # noqa: PLR0913
     deps.files.populate_record_paths(
         result,
         target.cs_info,
-        options.images_dir,
+        image_dirs,
         ignored_prefix=cache_settings.ignored_prefix,
     )
     logger.info(f"Пути изображений: прошло {deps.clock() - started:.1f} с")

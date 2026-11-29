@@ -7,10 +7,12 @@ through the fetch service and :class:`CvatClient`.
 
 from __future__ import annotations
 
+import errno
+import os
 import shutil
 from contextlib import ExitStack
 from dataclasses import replace
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from threading import Lock
 from typing import TYPE_CHECKING
 from unittest.mock import patch
@@ -23,6 +25,7 @@ import cveta2
 from cveta2.adapters.config.settings import CvatConfig
 from cveta2.adapters.execution.concurrency import configure_workers
 from cveta2.adapters.files.dataset import read_dataset_csv
+from cveta2.adapters.s3.download import ImageDownloader
 from cveta2.adapters.s3.task_cache import TaskAnnotationCache
 from cveta2.application.client.job_cache import CachedAnnotations
 from cveta2.application.ports.dtos import (
@@ -40,6 +43,7 @@ from cveta2.application.use_cases.fetch import (
 )
 from cveta2.composition.client import CvatClient
 from cveta2.composition.workflows import fetch_dependencies, fetch_project, fetch_selected_tasks
+from cveta2.domain.cache_folders import encode_cache_component
 from cveta2.domain.errors import CvatApiError, Cveta2Error
 from cveta2.domain.models import (
     CSV_COLUMNS,
@@ -53,6 +57,7 @@ from cveta2.domain.partition import (
     completed_task_ids,
     partition_annotations_df,
 )
+from cveta2.domain.verification.cells import is_missing
 from tests.fixtures.fake_cvat_api import FakeCvatApi
 from tests.fixtures.fake_cvat_project import LoadedFixtures
 from tests.fixtures.fake_s3 import FakeS3Client
@@ -63,12 +68,16 @@ from tests.helpers import (
     make_fake_client,
     make_raw_shape,
     make_task,
+    output_tree,
     split_records,
     write_split_config_yaml,
 )
 
 if TYPE_CHECKING:
+    from cveta2.application.ports.cache_folders import CacheFolders
     from cveta2.composition.client import FetchContext
+    from cveta2.domain.models import ProjectAnnotations
+    from cveta2.domain.storage import CloudStorageInfo, DownloadStats
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -444,7 +453,9 @@ def _warm_source(client: CvatClient, task: TaskInfo, ctx: FetchContext, tmp_path
 
 
 def _accounting_dependencies(fake: LoadedFixtures) -> FetchDependencies:
-    return fetch_dependencies(FetchTarget(fake.project.id, fake.project.name, Path("unused")), FetchOptions())
+    return fetch_dependencies(
+        FetchTarget(fake.project.id, fake.project.name, Path("unused")), FetchOptions(), organization=""
+    )
 
 
 class TestRetrieveTaskAccounting:
@@ -752,6 +763,262 @@ class TestFetchCoreImageForwarding:
         local_paths = set(dataset["image_path"].dropna())
         assert local_paths
         assert all("/images/proj/" in path for path in local_paths)
+
+
+_SKIP_ROOT = pytest.mark.skipif(not hasattr(os, "getuid") or os.getuid() == 0, reason="root ignores permissions")
+
+
+def _paths(frame: pd.DataFrame) -> list[str]:
+    """Return the non-empty ``image_path`` values of *frame*."""
+    return [value for value in frame["image_path"] if isinstance(value, str) and value]
+
+
+class TestFetchIntoCacheFolders:
+    """With ``cache_folders`` a fetch fills the project's image directory of every shared cache folder."""
+
+    _STORAGE = make_cs_info(bucket="bkt", prefix="data/proj", endpoint_url="")
+
+    @staticmethod
+    def _bucket(monkeypatch: pytest.MonkeyPatch) -> FakeS3Client:
+        objects = {f"data/proj/{name}": b"IMG" for name in _IMAGE_NAMES}
+        s3 = FakeS3Client(objects, keyed_by_bucket=False)
+        monkeypatch.setattr("cveta2.adapters.s3.download.make_s3_client", lambda _endpoint=None: s3)
+        return s3
+
+    @staticmethod
+    def _folders(fake: LoadedFixtures, tmp_path: Path, config_path: Path, *, create: bool = True) -> tuple[Path, Path]:
+        """List two shared cache folders in the global file of the fixture project."""
+        a, b = tmp_path / "a", tmp_path / "b"
+        if create:
+            a.mkdir()
+            b.mkdir()
+        write_split_config_yaml(
+            config_path,
+            project_ids={fake.project.name: fake.project.id},
+            cvat={"organization": "my-team"},
+            global_sections={"cache_folders": [str(a), str(b)]},
+        )
+        return a, b
+
+    @staticmethod
+    def _client(fake: LoadedFixtures, organization: str | None = "my-team") -> CvatClient:
+        client = CvatClient(CvatConfig(), api=FakeCvatApi(fake))
+        client.set_organization(organization)
+        return client
+
+    def _run(
+        self,
+        client: CvatClient,
+        fake: LoadedFixtures,
+        tmp_path: Path,
+        options: FetchOptions | None = None,
+        *,
+        project_name: str | None = None,
+    ) -> PartitionResult:
+        return fetch_project(
+            client,
+            FetchTarget(fake.project.id, project_name or fake.project.name, tmp_path / "out", self._STORAGE),
+            options or FetchOptions(images_to_cache_folders=True),
+        )
+
+    @staticmethod
+    def _project_dir(fake: LoadedFixtures, organization: str = "my-team") -> str:
+        return f"images/{organization}/{encode_cache_component(fake.project.name)}.{fake.project.id}"
+
+    def test_fetch_downloads_into_the_project_directory_of_every_folder(
+        self, normal_fake: LoadedFixtures, tmp_path: Path, isolated_config_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        fake = normal_fake
+        self._bucket(monkeypatch)
+        a, b = self._folders(fake, tmp_path, isolated_config_path)
+
+        partition = self._run(self._client(fake), fake, tmp_path)
+
+        project_dir = self._project_dir(fake)
+        for root in (a, b):
+            assert (root / project_dir / _IMAGE_NAMES[0]).read_bytes() == b"IMG"
+        paths = _paths(partition.dataset)
+        assert paths
+        assert all(path.startswith(str(a / project_dir)) for path in paths)
+
+    def test_fetch_org_project_selection_uses_that_organization_directory(
+        self, normal_fake: LoadedFixtures, tmp_path: Path, isolated_config_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        fake = normal_fake
+        self._bucket(monkeypatch)
+        a, _b = self._folders(fake, tmp_path, isolated_config_path)
+
+        self._run(self._client(fake, "other-org"), fake, tmp_path)
+
+        assert (a / "images" / "other-org").is_dir()
+        assert not (a / "images" / "my-team").exists()
+
+    def test_fetch_personal_workspace_uses_the_empty_component(
+        self, normal_fake: LoadedFixtures, tmp_path: Path, isolated_config_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        fake = normal_fake
+        self._bucket(monkeypatch)
+        a, _b = self._folders(fake, tmp_path, isolated_config_path)
+
+        self._run(self._client(fake, None), fake, tmp_path)
+
+        assert (a / "images" / "%empty").is_dir()
+
+    def test_two_projects_with_one_name_get_separate_directories(
+        self, normal_fake: LoadedFixtures, tmp_path: Path, isolated_config_path: Path
+    ) -> None:
+        self._folders(normal_fake, tmp_path, isolated_config_path)
+        options = FetchOptions(images_to_cache_folders=True)
+
+        five = fetch_dependencies(FetchTarget(5, "proj", tmp_path / "o5"), options, organization="my-team")
+        six = fetch_dependencies(FetchTarget(6, "proj", tmp_path / "o6"), options, organization="my-team")
+
+        assert five.images_relpath == PurePosixPath("images/my-team/proj.5")
+        assert six.images_relpath == PurePosixPath("images/my-team/proj.6")
+
+    def test_renamed_project_gets_new_directory_old_left_on_disk(
+        self, normal_fake: LoadedFixtures, tmp_path: Path, isolated_config_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        fake = normal_fake
+        s3 = self._bucket(monkeypatch)
+        a, _b = self._folders(fake, tmp_path, isolated_config_path)
+        client = self._client(fake)
+
+        self._run(client, fake, tmp_path, project_name="old")
+        before = output_tree(a / f"images/my-team/old.{fake.project.id}")
+        first = sorted(s3.get_calls)
+        s3.get_calls.clear()
+        self._run(client, fake, tmp_path, project_name="new")
+
+        assert (a / f"images/my-team/new.{fake.project.id}" / _IMAGE_NAMES[0]).exists()
+        assert output_tree(a / f"images/my-team/old.{fake.project.id}") == before
+        assert first
+        assert sorted(s3.get_calls) == first
+
+    def test_image_path_names_next_folder_after_one_is_disabled_mid_run(
+        self, normal_fake: LoadedFixtures, tmp_path: Path, isolated_config_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        fake = normal_fake
+        self._bucket(monkeypatch)
+        a, b = self._folders(fake, tmp_path, isolated_config_path)
+        original = ImageDownloader.download
+
+        def vanish_then_download(
+            downloader: ImageDownloader,
+            annotations: ProjectAnnotations,
+            project_cloud_storage: CloudStorageInfo | None = None,
+        ) -> DownloadStats:
+            shutil.rmtree(a)
+            return original(downloader, annotations, project_cloud_storage=project_cloud_storage)
+
+        monkeypatch.setattr(ImageDownloader, "download", vanish_then_download)
+
+        partition = self._run(self._client(fake), fake, tmp_path)
+
+        assert not a.exists()
+        assert _paths(partition.dataset)
+        assert all(path.startswith(str(b)) for path in _paths(partition.dataset))
+
+    def test_image_path_skips_a_folder_disabled_mid_run_that_still_holds_the_file(
+        self, normal_fake: LoadedFixtures, tmp_path: Path, isolated_config_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A folder switched off during the download names no path, even for a file it still holds."""
+        fake = normal_fake
+        self._bucket(monkeypatch)
+        a, b = self._folders(fake, tmp_path, isolated_config_path)
+        client = self._client(fake)
+        original = client.download_images_to_folders
+
+        def download_then_lose_a(  # noqa: PLR0913, PLR0917 - the signature of the wrapped client method
+            annotations: ProjectAnnotations,
+            folders: CacheFolders,
+            relative_dir: PurePosixPath,
+            project_id: int | None = None,
+            project_cloud_storage: CloudStorageInfo | None = None,
+            ignored_prefix: str | None = None,
+        ) -> DownloadStats:
+            stats = original(
+                annotations,
+                folders,
+                relative_dir,
+                project_id=project_id,
+                project_cloud_storage=project_cloud_storage,
+                ignored_prefix=ignored_prefix,
+            )
+            folders.record_error(a, OSError(errno.EIO, "injected"), a)
+            return stats
+
+        monkeypatch.setattr(client, "download_images_to_folders", download_then_lose_a)
+
+        partition = self._run(client, fake, tmp_path)
+
+        assert (a / self._project_dir(fake) / _IMAGE_NAMES[0]).read_bytes() == b"IMG"
+        paths = _paths(partition.dataset)
+        assert len(set(paths)) == len(_IMAGE_NAMES)
+        assert all(path.startswith(str(b)) for path in paths)
+
+    @_SKIP_ROOT
+    def test_read_only_folders_fetch_reports_absent_images_failed(
+        self,
+        normal_fake: LoadedFixtures,
+        tmp_path: Path,
+        isolated_config_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capture_logs: list[str],
+    ) -> None:
+        fake = normal_fake
+        s3 = self._bucket(monkeypatch)
+        a, b = self._folders(fake, tmp_path, isolated_config_path)
+        held = a / self._project_dir(fake) / _IMAGE_NAMES[0]
+        held.parent.mkdir(parents=True)
+        held.write_bytes(b"IMG")
+        a.chmod(0o555)
+        b.chmod(0o555)
+        try:
+            before = (output_tree(a), output_tree(b))
+            s3.get_calls.clear()
+
+            partition = self._run(self._client(fake), fake, tmp_path)
+
+            assert s3.get_calls == []
+            assert (output_tree(a), output_tree(b)) == before
+        finally:
+            a.chmod(0o755)
+            b.chmod(0o755)
+        rows = partition.dataset
+        assert all(path.startswith(str(a)) for path in rows.loc[rows["image_name"] == _IMAGE_NAMES[0], "image_path"])
+        assert rows.loc[rows["image_name"] != _IMAGE_NAMES[0], "image_path"].map(is_missing).all()
+        assert len([m for m in capture_logs if "Ни один общий каталог кэша не доступен для записи" in m]) == 1
+
+    def test_draft_lists_the_project_directory_of_every_configured_folder(
+        self, normal_fake: LoadedFixtures, tmp_path: Path, isolated_config_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        fake = normal_fake
+        self._bucket(monkeypatch)
+        a, b = self._folders(fake, tmp_path, isolated_config_path)
+
+        self._run(self._client(fake), fake, tmp_path)
+
+        project_dir = self._project_dir(fake)
+        local_root = yaml.safe_load((tmp_path / "out" / "dataset.yaml").read_text())["images"]["local_root"]
+        assert local_root == [str(root / project_dir) for root in (a, b)]
+
+    def test_override_without_annotation_cache_warns_instead_of_stopping(
+        self,
+        normal_fake: LoadedFixtures,
+        tmp_path: Path,
+        isolated_config_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capture_logs: list[str],
+    ) -> None:
+        fake = normal_fake
+        self._bucket(monkeypatch)
+        a, b = self._folders(fake, tmp_path, isolated_config_path, create=False)
+
+        self._run(self._client(fake), fake, tmp_path, FetchOptions(images_dir=tmp_path / "x", use_cache=False))
+
+        assert (tmp_path / "x" / _IMAGE_NAMES[0]).exists()
+        assert len([m for m in capture_logs if str(a) in m or str(b) in m]) == 2
 
 
 def _one_frame_connection(
