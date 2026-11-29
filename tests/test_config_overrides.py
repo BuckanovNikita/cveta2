@@ -206,7 +206,9 @@ def test_override_that_collides_with_another_destination_is_rejected(tmp_path: P
 
     message = str(caught.value)
     assert "Локальные переопределения" in message
-    assert "Retail/Datasets/retail-shelves-alice" in message
+    # The rule is named; the ClearML names are input values and are not printed (ADR 0004).
+    assert "ClearML destination pairs must be unique" in message
+    assert "retail-shelves-alice" not in message
     assert "поля" not in message
 
 
