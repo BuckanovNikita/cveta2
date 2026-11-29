@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.19.0 (2026-11-29)
+
+### Features
+
+- **bundle**: Validate versioned detection datasets before publication
+  ([`c5d972e`](https://github.com/BuckanovNikita/cveta2/commit/c5d972e4d67082b758922646eaaf6762b405e8c5))
+
+
 ## v0.18.0 (2026-11-28)
 
 ### Bug Fixes
