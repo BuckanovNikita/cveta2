@@ -489,3 +489,25 @@ def test_strict_invalidation_tries_a_folder_disabled_earlier(tmp_path: Path) -> 
 def test_folder_task_cache_satisfies_the_task_cache_port(tmp_path: Path) -> None:
     port: TaskCache = FolderTaskCache(SharedCacheFolders([tmp_path]), PROJECT_ID)
     assert port.prune(set()) == 0
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_invalidate_warns_and_goes_on_when_the_annotation_directory_is_a_symlink(
+    tmp_path: Path, capture_logs: list[str], *, strict: bool
+) -> None:
+    a, b = _roots(tmp_path, "a", "b")
+    outside = tmp_path / "outside"
+    planted = outside / f"v{CACHE_SCHEMA_VERSION}" / f"project_{PROJECT_ID}" / "task_1" / "job_1.json"
+    _seed(planted, b"{}")
+    (a / "task_annotations").symlink_to(outside, target_is_directory=True)
+    _seed(entry(b, 1), b"{}")
+    cache = _cache(a, b)
+
+    cache.invalidate(1, strict=strict)
+
+    assert planted.read_bytes() == b"{}"
+    assert (a / "task_annotations").is_symlink()
+    assert not entry(b, 1).exists()
+    warnings = [m for m in capture_logs if str(a) in m]
+    assert len(warnings) == 1
+    assert ("fetch --force" in warnings[0]) is strict
