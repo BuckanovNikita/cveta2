@@ -2,6 +2,375 @@
 
 <!-- version list -->
 
+## v0.21.0 (2026-11-29)
+
+### Bug Fixes
+
+- **cache**: Add the stale-entries hint when the invalidation opens the folders itself
+  ([`34fa2da`](https://github.com/BuckanovNikita/cveta2/commit/34fa2dab52051d6c627ab1fd1144b8532a7536c4))
+
+- **cache**: Clear the shared cache folders even when the cache settings cannot be read
+  ([`d1db675`](https://github.com/BuckanovNikita/cveta2/commit/d1db675fde24082b9770bdb79ceca1f9ff3fc54e))
+
+- **cache**: Harden the folder root creation, the stale hint and the quiet invalidation
+  ([`cb316e2`](https://github.com/BuckanovNikita/cveta2/commit/cb316e28a0862a185d53cfc0fab067fb91fb4c70))
+
+- **cache**: Name the folder path in the error that stops a strict invalidation
+  ([`838bb25`](https://github.com/BuckanovNikita/cveta2/commit/838bb25c51a6df55b253435b7f3b442ff62a2e03))
+
+- **cache**: Never follow a symlink planted below a shared cache folder
+  ([`abbc8a6`](https://github.com/BuckanovNikita/cveta2/commit/abbc8a6bae2d2c8c7cb5477d5e4fd28707463d1b))
+
+- **cache**: Read a shared cache folder file through the descriptor walk
+  ([`1d161c7`](https://github.com/BuckanovNikita/cveta2/commit/1d161c700a69ab4d319d296a62617b933329d2eb))
+
+- **cache**: Read, list and remove annotation entries through directory descriptors
+  ([`74372f0`](https://github.com/BuckanovNikita/cveta2/commit/74372f0b1f9f94f836247eab13479e2d3b492ced))
+
+- **cache**: Report a failed read of a shared cache folder as a read
+  ([`2b23cc3`](https://github.com/BuckanovNikita/cveta2/commit/2b23cc31f1a5a1c2f63cec890759e7051d9560d7))
+
+- **cache**: Report a failed read of an annotation entry as a read
+  ([`f2ac16a`](https://github.com/BuckanovNikita/cveta2/commit/f2ac16a4432b6dda894c39fefa257e4034353370))
+
+- **cache**: Stop a task-changing command when a folder's entries cannot be listed
+  ([`7c502e2`](https://github.com/BuckanovNikita/cveta2/commit/7c502e2efc37bcfd9ff5e80b9146e3c12d87a13d))
+
+- **cli**: Keep the pre-flight warning from stopping a command on a broken reference
+  ([`9a8dc38`](https://github.com/BuckanovNikita/cveta2/commit/9a8dc38564f810d6669d126fa751ec5aac0f2f35))
+
+- **config**: Attach personal files with empty legacy sections or an empty address
+  ([`afa7ea5`](https://github.com/BuckanovNikita/cveta2/commit/afa7ea5a43487cb0406945c0dd58628b6a7863c9))
+
+- **config**: Create no lock file for a global configuration that does not exist
+  ([`292922a`](https://github.com/BuckanovNikita/cveta2/commit/292922ad8cc643630aa641d742b4a7a218526c49))
+
+- **config**: Keep the lock of a read-only global file usable
+  ([`cabad53`](https://github.com/BuckanovNikita/cveta2/commit/cabad5328bd540daa1e3808570adf005e3747622))
+
+- **config**: Leave a personal file the strict reader refuses out of the cache-path cleanup
+  ([`1a01522`](https://github.com/BuckanovNikita/cveta2/commit/1a0152290e9e032ef18c64fed1f58de61f5556b4))
+
+- **config**: Make the migration backup durable and require a regular global file
+  ([`ba6f7eb`](https://github.com/BuckanovNikita/cveta2/commit/ba6f7ebf3dd312783f93fa175cce6dc7b8c07bf2))
+
+- **config**: Name a file a global configuration by its shape only
+  ([`c7f0fdd`](https://github.com/BuckanovNikita/cveta2/commit/c7f0fdd75be67849b574d8c12364040857c7ee14))
+
+- **config**: Name the migration backup without a content hash
+  ([`cdd9709`](https://github.com/BuckanovNikita/cveta2/commit/cdd9709de0f0c6c721aba3e928c506632587111c))
+
+- **config**: Never migrate a file shaped like a global configuration
+  ([`76076e9`](https://github.com/BuckanovNikita/cveta2/commit/76076e92e22ee6caab924507b14767c35acb1b4b))
+
+- **config**: Refuse old personal layouts on every Python API route
+  ([`caa86c3`](https://github.com/BuckanovNikita/cveta2/commit/caa86c3706f3c85f0d4500f2385d808f3cff7eb5))
+
+- **config**: Remove a new global file after a failed attach only while it is still the one created
+  ([`512e998`](https://github.com/BuckanovNikita/cveta2/commit/512e998bac4f195899bc1a1684bb6dd01921704e))
+
+- **config**: Say what to do with a lock only when the lock exists
+  ([`8acf107`](https://github.com/BuckanovNikita/cveta2/commit/8acf1070a8dd0d905725897518857e53170af049))
+
+- **config**: Treat a file as old only by its layout, not by odd keys
+  ([`c288b0b`](https://github.com/BuckanovNikita/cveta2/commit/c288b0b92f469ee05c86995f05eabb903af14a46))
+
+- **convert**: Apply the folder rules to a search directory written with .. or as a relative path
+  ([`1e42648`](https://github.com/BuckanovNikita/cveta2/commit/1e4264891bc40af7bc79885f10b85508f92a05ad))
+
+- **convert**: Never follow a link or stop on an unreadable directory in the folder searches
+  ([`91ed905`](https://github.com/BuckanovNikita/cveta2/commit/91ed9053d5ced6a4895e1f9b0232e1aa7f943b73))
+
+- **convert**: Never take an image from the output directory by its image_path
+  ([`17d8d6b`](https://github.com/BuckanovNikita/cveta2/commit/17d8d6b3bed2701f98b53a796c64be3add5f1dfc))
+
+- **convert**: Use image_path whenever shared cache folders are configured
+  ([`bf2d501`](https://github.com/BuckanovNikita/cveta2/commit/bf2d5011e9660db2952414909129e30b8a7e9426))
+
+- **convert**: Warn about an unreadable project directory and treat a renamed project as one
+  ([`5456163`](https://github.com/BuckanovNikita/cveta2/commit/5456163e7fb62f825c8e9de91fdaa2aecd13f35f))
+
+- **doctor**: Never follow a link in a shared cache folder nested in another cache root
+  ([`4acbc64`](https://github.com/BuckanovNikita/cveta2/commit/4acbc64bf0298490b1c253e0d5a40993a70aac5b))
+
+- **doctor**: Stop the shared cache folder walk at a depth limit
+  ([`9507242`](https://github.com/BuckanovNikita/cveta2/commit/9507242d66330d0c34050de636cb17b121ab6dc9))
+
+- **doctor**: Walk a shared cache folder by descriptors
+  ([`f05fae5`](https://github.com/BuckanovNikita/cveta2/commit/f05fae5ba174edfb66dbfdbd64839c6f23e2216b))
+
+- **fetch**: Name in image_path only a file this user can read
+  ([`ecdeb9d`](https://github.com/BuckanovNikita/cveta2/commit/ecdeb9db7d3e844482f437c9d083996dfd44ecd8))
+
+- **fetch**: Stop when images are meant for the shared cache folders and none is configured
+  ([`b3b52bf`](https://github.com/BuckanovNikita/cveta2/commit/b3b52bfad2b412aab507dd3a7ea0472820b652e0))
+
+- **images**: Count an image another writer saved first as present, and stop asking S3 once no
+  folder can take it
+  ([`6699201`](https://github.com/BuckanovNikita/cveta2/commit/669920147b88c8077c8c823ed7f0ff70285f4f43))
+
+- **images**: Never copy or count an image through a level swapped for a link
+  ([`749e84c`](https://github.com/BuckanovNikita/cveta2/commit/749e84c85af53b628dbf90ce0930ce5a81874c82))
+
+- **images**: Treat an image only unreadable copies hold as absent
+  ([`c7190d3`](https://github.com/BuckanovNikita/cveta2/commit/c7190d36dfb74987189c6ae68bd4a9f074bc7c45))
+
+- **setup**: Check shared cache folder roots before anything is written
+  ([`9c3e2e0`](https://github.com/BuckanovNikita/cveta2/commit/9c3e2e013fa6706b7f04aa6dceaa1aecf426546a))
+
+- **setup**: Name --project in the separate command for a per-project option
+  ([`91b7134`](https://github.com/BuckanovNikita/cveta2/commit/91b71341e6719dfaadce002b6a2162ba00d9b13b))
+
+- **setup**: Name a separate command that setup accepts when refusing an option with --from-cvat
+  ([`b08a444`](https://github.com/BuckanovNikita/cveta2/commit/b08a444e9c7beb6dcb9926787951e769efbcd76d))
+
+- **setup**: Refuse a personal cache option with --from-cvat by its own rule when folders are set
+  ([`5073fbc`](https://github.com/BuckanovNikita/cveta2/commit/5073fbcfdf3ad6e5526037877473cfd1ef7f9c7d))
+
+- **setup**: Report a cache folder parent that cannot be used as a typed error
+  ([`a537979`](https://github.com/BuckanovNikita/cveta2/commit/a5379799e94dd5b557a3468f00d85ee2b813a1e3))
+
+- **setup**: Treat an empty --global-config as no path for --from-cvat
+  ([`825cfaf`](https://github.com/BuckanovNikita/cveta2/commit/825cfaf155b4928d2950926a54c5133190ea78f4))
+
+### Documentation
+
+- Bring the cache pages in line with the code after the final review
+  ([`8fc05a9`](https://github.com/BuckanovNikita/cveta2/commit/8fc05a9b86fb2d8ef30d9e4143a30197ffba088a))
+
+- Bring the command and configuration pages in line with the code after the final review
+  ([`e55b822`](https://github.com/BuckanovNikita/cveta2/commit/e55b8225ad4e1ffa7e627a08f12d1dfdf9978230))
+
+- Move issue tracking to GitHub
+  ([`4d540d2`](https://github.com/BuckanovNikita/cveta2/commit/4d540d2b5b036d714d7476229f2c537c4d0de1df))
+
+- **cache**: Bring the ADR and the cache guide in line with the folder guards
+  ([`66fa2ba`](https://github.com/BuckanovNikita/cveta2/commit/66fa2bad5b28a94708fdfb5b87ac7fbc13b29df7))
+
+- **cache**: Document shared cache folders in the guides
+  ([`d85f530`](https://github.com/BuckanovNikita/cveta2/commit/d85f53029ac82fc3bb576e103c877daf3d76658e))
+
+- **cache**: Quote the read-only and cleanup warnings as the code prints them
+  ([`544f9db`](https://github.com/BuckanovNikita/cveta2/commit/544f9db478ee0dbd2840e23b169e7a275750c737))
+
+- **cache**: Record the shared cache folder in the glossary and ADRs
+  ([`56ac3f2`](https://github.com/BuckanovNikita/cveta2/commit/56ac3f2a813044db57dc046ca30d033cea9df4c7))
+
+- **cache**: State exactly what the folder guards cover after the final review
+  ([`c1577fd`](https://github.com/BuckanovNikita/cveta2/commit/c1577fd7b7cbc87b5af4f313bd09a22b813fe199))
+
+- **config**: Align the migration docs with the code
+  ([`4b53309`](https://github.com/BuckanovNikita/cveta2/commit/4b533090b7de4948907e097c248bd717091c90b1))
+
+- **config**: Document the one-step migration of the personal configuration
+  ([`97bf00f`](https://github.com/BuckanovNikita/cveta2/commit/97bf00fcef78f9ca7a432aa3c185985371b26f5e))
+
+- **config**: Quote the migration diagnostics completely
+  ([`1e6f6b3`](https://github.com/BuckanovNikita/cveta2/commit/1e6f6b3bce0d72fa1be18c02321c0054d814bdb3))
+
+- **config**: Scope the suppressed leftover-paths warning to commands other than doctor
+  ([`c803c40`](https://github.com/BuckanovNikita/cveta2/commit/c803c406eed05eee30956b7b8142fb436900a224))
+
+- **config**: Show the one-command team setup from CVAT
+  ([`1db00c1`](https://github.com/BuckanovNikita/cveta2/commit/1db00c1b48fb575b27fc9b6658ad1564b91ce641))
+
+- **convert**: Say which directories the unreadable directory warning names
+  ([`10150a7`](https://github.com/BuckanovNikita/cveta2/commit/10150a70d6b0aec3c6c3e20f935b568c39a3d567))
+
+- **dataset**: Name the shared cache folder in the unusable local root error
+  ([`44830b8`](https://github.com/BuckanovNikita/cveta2/commit/44830b8e2ecdf5754abddac33be6ecb4c314d17a))
+
+- **doctor**: Say the depth warning comes for every directory at the limit
+  ([`b487029`](https://github.com/BuckanovNikita/cveta2/commit/b48702995eb4814bd59e8d07874ed88a3c496ba6))
+
+- **fetch**: Do not close the list of reasons for an empty image_path
+  ([`53b900a`](https://github.com/BuckanovNikita/cveta2/commit/53b900ae23a87d045786d66239703006e9248a25))
+
+- **fetch**: Quote the shared cache folder warnings fetch can print
+  ([`1ff9efa`](https://github.com/BuckanovNikita/cveta2/commit/1ff9efa5055e2285851c4908e54b366c53b7663b))
+
+- **setup**: Say exactly when the cache folder roots are checked and created
+  ([`0ce7505`](https://github.com/BuckanovNikita/cveta2/commit/0ce7505c70db043f26efc504890a5043a2ed2f72))
+
+### Features
+
+- **bundle**: Skip an unavailable local root that no row uses
+  ([`6511d43`](https://github.com/BuckanovNikita/cveta2/commit/6511d43fd318f99389aa2edb6e7bbffe6addc6be))
+
+- **cache**: Add the run-scoped shared cache folder set
+  ([`4877e5c`](https://github.com/BuckanovNikita/cveta2/commit/4877e5cd8b58c846305bb74b1fc28492fe4ab6a7))
+
+- **cache**: Invalidate annotation entries in every shared cache folder
+  ([`e44e0e6`](https://github.com/BuckanovNikita/cveta2/commit/e44e0e6b1318f8e1453825b81a478666e45c5fa5))
+
+- **cache**: Keep annotation entries in the shared cache folders
+  ([`d8f08c1`](https://github.com/BuckanovNikita/cveta2/commit/d8f08c169d59753c33d698b9632edc05df86576e))
+
+- **cache**: Read and write annotation entries in every shared cache folder
+  ([`9346fd3`](https://github.com/BuckanovNikita/cveta2/commit/9346fd37ae68210b6695d04568944f0bfb439966))
+
+- **cli**: Open a CVAT client at an explicit address
+  ([`794d7e7`](https://github.com/BuckanovNikita/cveta2/commit/794d7e7da01b343d03d02a3a94df0df0ddab0ad1))
+
+- **config**: Accept shared cache folders in the global configuration
+  ([`25d8fe4`](https://github.com/BuckanovNikita/cveta2/commit/25d8fe40db22acc91497590c05f0029c3f1fa45a))
+
+- **config**: Add missing project definitions to a global file under its lock
+  ([`166207f`](https://github.com/BuckanovNikita/cveta2/commit/166207f9cf7d2a3e68c45ac2c4339b5218520aca))
+
+- **config**: Build a current personal file from the migration keep-list
+  ([`63fc8c2`](https://github.com/BuckanovNikita/cveta2/commit/63fc8c2df6a2d0f1376226046c7a8179c73b2e07))
+
+- **config**: Create a global file with definitions and shared cache folders
+  ([`13e6ebb`](https://github.com/BuckanovNikita/cveta2/commit/13e6ebb68d93021634184a1eb0c09373c0204586))
+
+- **config**: Key new project definitions by one rule
+  ([`6119443`](https://github.com/BuckanovNikita/cveta2/commit/6119443e8e208143b11a1b7cbfed66173fbfff72))
+
+- **config**: Migrate an old personal configuration before every command
+  ([`e895717`](https://github.com/BuckanovNikita/cveta2/commit/e8957175d6883c1325a1ecd008cdca66011dbc97))
+
+- **config**: Migrate an old personal file in place with a private backup
+  ([`8637a22`](https://github.com/BuckanovNikita/cveta2/commit/8637a22c32f446fc23731754b2abbbcaca33563b))
+
+- **config**: Refuse older personal layouts in the Python API with MigrationRequired
+  ([`9cf42f0`](https://github.com/BuckanovNikita/cveta2/commit/9cf42f042bf983bc91a3bf746a2a6d4b47c09282))
+
+- **config**: Remove personal cache paths once the global file lists cache folders
+  ([`ad38c32`](https://github.com/BuckanovNikita/cveta2/commit/ad38c325fbdce88b64c0df95b413422bb2dc2ecd))
+
+- **config**: Resolve project image directories in the shared cache folders
+  ([`caefc9f`](https://github.com/BuckanovNikita/cveta2/commit/caefc9f89b1d91eb873967fb3b42397175764a74))
+
+- **config**: Resolve shared cache folders from the selected global file
+  ([`fcb8bea`](https://github.com/BuckanovNikita/cveta2/commit/fcb8beab8ec02bde7eb93c62c3c26a52c658827c))
+
+- **config**: Run setup --migrate-config without a preview or a new global file
+  ([`08d6719`](https://github.com/BuckanovNikita/cveta2/commit/08d6719992cde07344f4a7ecffb097296ade4ffd))
+
+- **config**: Use the global CVAT address when a personal file still holds one
+  ([`bb35263`](https://github.com/BuckanovNikita/cveta2/commit/bb35263409c145770a47423d0c243c91db52e2de))
+
+- **convert**: Find an image name in exactly one project directory of the shared cache folders
+  ([`75a2640`](https://github.com/BuckanovNikita/cveta2/commit/75a2640304793d9b5acb76bc6afb4e571656aba2))
+
+- **convert**: Search the shared cache folders for images
+  ([`5069e19`](https://github.com/BuckanovNikita/cveta2/commit/5069e19c58c9e40e79a7185b5f5ef5515525ffac))
+
+- **dataset**: List the shared cache folders as managed image roots
+  ([`4b578ed`](https://github.com/BuckanovNikita/cveta2/commit/4b578edd4045f51844b129fb89ab1f13fd7e6a35))
+
+- **doctor**: Check shared cache folders
+  ([`2cd5c0b`](https://github.com/BuckanovNikita/cveta2/commit/2cd5c0ba09d35b2666dc9ed7d5ac9cf8391e7d88))
+
+- **fetch**: Download images into the shared cache folders
+  ([`aa439dc`](https://github.com/BuckanovNikita/cveta2/commit/aa439dc57cd879912539ea465787bbaa8f13d8ff))
+
+- **fetch**: Record image paths and draft roots across several directories
+  ([`2d46534`](https://github.com/BuckanovNikita/cveta2/commit/2d46534c8985c7188281d74b6b1c52360d064e7b))
+
+- **images**: Expose folder transfers through the image port and client
+  ([`7273552`](https://github.com/BuckanovNikita/cveta2/commit/7273552541791a3e5020a534a027a392fab36f45))
+
+- **images**: Fill every shared cache folder when downloading images
+  ([`a8866cb`](https://github.com/BuckanovNikita/cveta2/commit/a8866cb9af22e33034c22a146df3cf2277e82189))
+
+- **images**: Fill every shared cache folder when syncing a prefix
+  ([`4f46a51`](https://github.com/BuckanovNikita/cveta2/commit/4f46a519e3dfc42ae372b8ff4493cf01e75410c9))
+
+- **s3-sync**: Sync one project into the shared cache folders
+  ([`251bab4`](https://github.com/BuckanovNikita/cveta2/commit/251bab465e6a8587a49b69261889efea2b9fcd86))
+
+- **setup**: Choose the CVAT address of a global file created from CVAT
+  ([`892b906`](https://github.com/BuckanovNikita/cveta2/commit/892b906f70795e563a850b998e7ed5aae3cbf5e1))
+
+- **setup**: Create the global configuration from CVAT with --from-cvat
+  ([`ffcfbcd`](https://github.com/BuckanovNikita/cveta2/commit/ffcfbcd6e330b8eeb6065f139e378229e5d8c714))
+
+- **setup**: Extend an existing global configuration from CVAT
+  ([`9a4697d`](https://github.com/BuckanovNikita/cveta2/commit/9a4697dfc8081e397035c6840f96c421832f41f4))
+
+- **setup**: Refuse options that do not combine with --from-cvat
+  ([`342338c`](https://github.com/BuckanovNikita/cveta2/commit/342338c0b58fbba7818f7b83e3a6b5abf2ae15f4))
+
+- **setup**: Refuse personal cache paths once the team lists cache folders
+  ([`aa41b7e`](https://github.com/BuckanovNikita/cveta2/commit/aa41b7eab46370282ee4bb2d967b4e5ac9f8c65c))
+
+- **setup**: Set shared cache folders with setup --global --cache-folder
+  ([`efdbabb`](https://github.com/BuckanovNikita/cveta2/commit/efdbabb465dd3d9156f200e2ba735f644fdab04d))
+
+- **setup**: Show shared cache folders in setup --list
+  ([`c3b6e63`](https://github.com/BuckanovNikita/cveta2/commit/c3b6e632da999bdaabe0121b604b8018469b3eff))
+
+- **upload**: Search the shared cache folders for images to upload
+  ([`6dcd37b`](https://github.com/BuckanovNikita/cveta2/commit/6dcd37b03fe94df3558f6d7393c077ae5901baee))
+
+### Refactoring
+
+- **config**: Remove the two-file migration with its preview, journal and recovery
+  ([`9545e06`](https://github.com/BuckanovNikita/cveta2/commit/9545e069ca01420b0ea026c239b582f61b4a05cd))
+
+- **dataset**: Drop the unused root checks of managed publication
+  ([`1bc163f`](https://github.com/BuckanovNikita/cveta2/commit/1bc163f0349b23797679b13061bf5e8de617d0c8))
+
+### Testing
+
+- Pin the remaining search and root-check rules found by the final review
+  ([`a06645c`](https://github.com/BuckanovNikita/cveta2/commit/a06645cb0e16aa01216b90680296992e8c75d68f))
+
+- **cache**: Pin invalidation when the annotation directory of a folder is a symlink
+  ([`5c376af`](https://github.com/BuckanovNikita/cveta2/commit/5c376af01534cbb3f9b5528e113f83a9c8401577))
+
+- **cache**: Pin the back-fill skip and the invalid-configuration warning
+  ([`a48350d`](https://github.com/BuckanovNikita/cveta2/commit/a48350d950eb9418a011414864ee8e44275e5dc4))
+
+- **cli**: Pin what the explicit-address client reads and applies
+  ([`8ece309`](https://github.com/BuckanovNikita/cveta2/commit/8ece309e124600db57807be782dcfcee994cda40))
+
+- **config**: Accept any mapping as global sections in the split-config helper
+  ([`47e4adb`](https://github.com/BuckanovNikita/cveta2/commit/47e4adb3543109b9a270f326ed1872e7f268fd4f))
+
+- **config**: Expect the destination rule without the ClearML names
+  ([`6da864e`](https://github.com/BuckanovNikita/cveta2/commit/6da864eb7fb25ebf290069942806b696f178c31d))
+
+- **config**: Pin what adding discovered projects leaves alone
+  ([`e1e19cd`](https://github.com/BuckanovNikita/cveta2/commit/e1e19cd4850ba81a1f39dfdb6b0ec3579d1a2e91))
+
+- **config**: Pin what the cache-path cleanup keeps and reports
+  ([`03e3f33`](https://github.com/BuckanovNikita/cveta2/commit/03e3f33ecb7ce662716e73ec892c5ec29b9b5d06))
+
+- **config**: Write current personal and global fixtures directly
+  ([`6d2024a`](https://github.com/BuckanovNikita/cveta2/commit/6d2024a43e8527b2de2e223cfb429b58c6421219))
+
+- **convert**: Cover the personal-file faults and the image_path order
+  ([`f1db03e`](https://github.com/BuckanovNikita/cveta2/commit/f1db03e761e412338784dc8f3cebe7ba527bd23e))
+
+- **doctor**: Pin that the descriptor repair still grants group access in a folder
+  ([`d2a7305`](https://github.com/BuckanovNikita/cveta2/commit/d2a73057ba7450585485f677279752830096f0da))
+
+- **fetch**: Pin the read-only run, the overrides and --no-images with shared cache folders
+  ([`63bc652`](https://github.com/BuckanovNikita/cveta2/commit/63bc652976003119bf6ff59c497ddf91f33f0f51))
+
+- **images**: Cover a symlinked level and a copy no target takes
+  ([`00aa439`](https://github.com/BuckanovNikita/cveta2/commit/00aa439ca75a092859ee4970f0be717ba7756e91))
+
+- **images**: Pin that an image a read-only folder holds is not failed before the request
+  ([`f827e20`](https://github.com/BuckanovNikita/cveta2/commit/f827e20407f68f59eb0f25f92e961fe6c7a98011))
+
+- **setup**: Pin the address warning, the unchanged folder list and the remaining rules of
+  --from-cvat
+  ([`b5014e2`](https://github.com/BuckanovNikita/cveta2/commit/b5014e2701754513841b3b44ea8286883068d13a))
+
+- **setup**: Pin the cache folder refusals by their own errors
+  ([`e5fb5c8`](https://github.com/BuckanovNikita/cveta2/commit/e5fb5c878790a5baf913b882e1914980562e18ab))
+
+### Breaking Changes
+
+- **fetch**: With cache_folders in the global configuration, fetch and fetch-task put images into
+  <folder>/images/<organization>/<CVAT project name>.<CVAT ID>/ of every shared cache folder, never
+  prompt for an image directory, and ignore the personal image_cache and cache.images_root paths.
+
+
 ## v0.20.0 (2026-11-29)
 
 ### Bug Fixes
