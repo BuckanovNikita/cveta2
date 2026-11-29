@@ -47,6 +47,7 @@ from cveta2.composition.workflows import (
 )
 from cveta2.domain.cache import CACHE_SCHEMA_VERSION, CachedJob
 from cveta2.domain.errors import CacheFoldersUnavailableError, CvatApiError, Cveta2Error
+from cveta2.domain.managed.models import ManagedError
 from cveta2.domain.models import ProjectInfo, TaskInfo
 from cveta2.domain.storage import CloudStorageInfo
 from tests.api_helpers import _scoped
@@ -1839,15 +1840,27 @@ class TestSharedCacheFolders:
         assert len([m for m in capture_logs if "Кэш задачи" in m]) == 1
 
     def test_public_invalidate_local_entry_warns_on_an_invalid_global_file(
-        self, normal_fake: LoadedFixtures, isolated_config_path: Path, capture_logs: list[str]
+        self,
+        normal_fake: LoadedFixtures,
+        tmp_path: Path,
+        isolated_config_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capture_logs: list[str],
     ) -> None:
         fake = normal_fake
-        write_split_config_yaml(
-            isolated_config_path,
-            project_ids={fake.project.name: fake.project.id},
-            global_sections={"cache_folders": ["relative"]},
-        )
+        a, b = self._configure(fake, tmp_path, isolated_config_path)
+        _fetch_task_cached(FakeCvatApi(fake), fake, tmp_path / "out", FetchOptions())
+        before = (output_tree(a), output_tree(b))
+        assert self._entries(a, fake)
+        assert self._entries(b, fake)
+
+        def unusable_global_file(_config_path: Path | None = None) -> None:
+            # The cache settings load; only opening the folders of the global file fails.
+            raise ManagedError("the global configuration cannot be used")
+
+        monkeypatch.setattr("cveta2.composition.workflows.open_cache_folders", unusable_global_file)
 
         cveta2.task_cache.invalidate_local_entry(fake.project.id, fake.tasks[0].id, fake.project.name)
 
         assert len([m for m in capture_logs if "Кэш задачи" in m]) == 1
+        assert (output_tree(a), output_tree(b)) == before

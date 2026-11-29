@@ -235,7 +235,7 @@ def test_read_only_folder_serves_reads_and_is_not_written(tmp_path: Path) -> Non
 def test_unreadable_entry_is_skipped_with_one_warning(tmp_path: Path, capture_logs: list[str]) -> None:
     a, b = _roots(tmp_path, "a", "b")
     task = make_task(1)
-    _seed(entry(a, task.id), _entry_bytes(task, shapes=_shapes(1)))
+    a_bytes = _seed(entry(a, task.id), _entry_bytes(task, shapes=_shapes(1)))
     entry(a, task.id).chmod(0o000)
     _seed(entry(b, task.id), _entry_bytes(task, shapes=_shapes(2)))
     cache = _cache(a, b)
@@ -244,6 +244,10 @@ def test_unreadable_entry_is_skipped_with_one_warning(tmp_path: Path, capture_lo
     warnings = [m for m in capture_logs if str(a) in m]
     assert len(warnings) == 1
     assert "PermissionError" in warnings[0]
+    # The back-fill leaves a folder alone whose entry it could not read.
+    entry(a, task.id).chmod(0o644)
+    assert entry(a, task.id).read_bytes() == a_bytes
+    assert a_bytes != entry(b, task.id).read_bytes()
 
 
 def test_symlinked_entry_is_never_read(tmp_path: Path) -> None:
