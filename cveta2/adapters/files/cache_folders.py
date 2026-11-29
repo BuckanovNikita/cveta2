@@ -9,10 +9,12 @@ user of the folder can write beside the others.
 
 Because the folder is group-writable, another member can plant a symlink in
 it. A link strictly below a root that is there when a write starts is
-refused, never followed (``check_real_levels``); where the platform has
-directory descriptors, a level swapped for a link during the write is
-refused too. ``check_real_levels`` with ``read_file_nofollow`` gives a reader
-the same guard. The root itself may be a link (a symlinked mount path).
+refused, never followed (``check_real_levels``). Where the platform has
+directory descriptors, the writes and ``read_file_below`` walk the levels by
+descriptor, so a level swapped for a link while they run is refused too.
+``check_real_levels`` followed by ``read_file_nofollow`` refuses a link that
+is there when each of them runs, but does not close the window between the
+two calls. The root itself may be a link (a symlinked mount path).
 """
 
 import errno
@@ -37,6 +39,8 @@ FolderState = Literal["ok", "read_only", "missing", "not_a_directory", "unreadab
 _DIR_MODE: Final = 0o2775
 _FILE_MODE: Final = 0o664
 _READ_CHUNK: Final = 1 << 20
+# How a level that is already there is opened: to pass through it, which needs no read permission.
+_SEARCH_ONLY: Final[int] = getattr(os, "O_PATH", os.O_RDONLY)
 # Errors that say the folder as a whole cannot take writes, whatever the path was.
 _FOLDER_ERRNOS: Final = frozenset({errno.EROFS, errno.ENOSPC, errno.EDQUOT, errno.EIO})
 _UNAVAILABLE_STATES: Final[frozenset[FolderState]] = frozenset({"missing", "not_a_directory", "unreadable"})
@@ -238,14 +242,29 @@ def _walks_by_descriptor() -> bool:
     )
 
 
-def _open_levels(root: Path, parts: Sequence[str]) -> tuple[int, int]:
+def _make_level(name: str, parent: int) -> bool:
+    """Create the directory *name* in the open directory *parent*; tell whether this call created it."""
+    try:
+        os.mkdir(name, dir_fd=parent)
+    except FileExistsError:
+        return False
+    return True
+
+
+def _open_levels(root: Path, parts: Sequence[str], *, create: bool) -> tuple[int, int]:
     """Open the directory *parts* below *root* and return its descriptor and the root's group.
 
-    Each level is created when missing and then opened relative to its
-    parent's descriptor without following a link, so a level that another
-    user swaps for a symlink at any moment fails here instead of leading the
-    caller out of the folder. The root is opened by path: it may be a
-    symlink, and it is never created. The caller closes the descriptor.
+    Each level is opened relative to its parent's descriptor without
+    following a link, so a level that another user swaps for a symlink at
+    any moment fails here instead of leading the caller out of the folder.
+    With *create* a missing level is created first; without it a missing
+    level raises ``FileNotFoundError``. The root is opened by path: it may
+    be a symlink, and it is never created. The caller closes the descriptor.
+
+    A level that was already there is opened for search only, so it needs
+    no read permission. A level this call created is opened for reading:
+    its group and mode are set through the descriptor, which a search-only
+    descriptor does not allow.
     """
     descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
     try:
@@ -253,14 +272,10 @@ def _open_levels(root: Path, parts: Sequence[str]) -> tuple[int, int]:
         current = root
         for part in parts:
             current = current / part
-            try:
-                os.mkdir(part, dir_fd=descriptor)
-            except FileExistsError:
-                created = False
-            else:
-                created = True
+            created = create and _make_level(part, descriptor)
+            access = os.O_RDONLY if created else _SEARCH_ONLY
             parent = descriptor
-            descriptor = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+            descriptor = os.open(part, access | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
             os.close(parent)
             if created:
                 # The group first: chmod drops the setgid bit for a group the user is not in.
@@ -302,7 +317,7 @@ def make_dirs_below(root: Path, directory: Path) -> None:
     """
     check_real_levels(root, directory)
     if _walks_by_descriptor():
-        descriptor, _ = _open_levels(root, _parts_below(root, directory))
+        descriptor, _ = _open_levels(root, _parts_below(root, directory), create=True)
         os.close(descriptor)
     else:
         _make_dirs(root, directory, root.stat().st_gid)
@@ -320,7 +335,7 @@ def _fill_temporary(descriptor: int, data: bytes, gid: int, temporary: Path) -> 
 
 
 def _write_by_descriptor(root: Path, destination: Path, data: bytes) -> None:
-    directory, gid = _open_levels(root, _parts_below(root, destination.parent))
+    directory, gid = _open_levels(root, _parts_below(root, destination.parent), create=True)
     try:
         name = f"{destination.name}.tmp{secrets.token_hex(4)}"
         descriptor = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory)
@@ -370,16 +385,12 @@ def write_file_atomic(root: Path, destination: Path, data: bytes) -> None:
         _write_by_path(root, destination, data)
 
 
-def read_file_nofollow(path: Path) -> bytes:
-    """Return the bytes of the regular file *path* without following a link in its last component.
+def _read_regular(descriptor: int) -> bytes:
+    """Return every byte of the open regular file *descriptor* and close it.
 
-    A symlink raises ``OSError`` (``ELOOP``); anything else that is not a
-    regular file raises ``OSError`` (``EINVAL``) without being read, so a
-    planted FIFO cannot hang the caller. Links in the levels above the file
-    are the caller's to rule out (``check_real_levels``).
+    Anything that is not a regular file raises ``OSError`` (``EINVAL``)
+    without being read.
     """
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
-    descriptor = os.open(path, flags)
     try:
         if not stat.S_ISREG(os.fstat(descriptor).st_mode):
             raise OSError(errno.EINVAL, "not a regular file in a shared cache folder")
@@ -391,8 +402,53 @@ def read_file_nofollow(path: Path) -> bytes:
     return b"".join(chunks)
 
 
+def read_file_nofollow(path: Path) -> bytes:
+    """Return the bytes of the regular file *path* without following a link in its last component.
+
+    A symlink raises ``OSError`` (``ELOOP``); anything else that is not a
+    regular file raises ``OSError`` (``EINVAL``) without being read, so a
+    planted FIFO cannot hang the caller. Links in the levels above the file
+    are the caller's to rule out (``check_real_levels``).
+    """
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    return _read_regular(os.open(path, flags))
+
+
+def read_file_below(root: Path, path: Path) -> bytes:
+    """Read a whole regular file below *root* without following a symlink at any level below the root.
+
+    Where the platform has directory descriptors, the levels and the file
+    are opened one by one relative to the level above, so a level or a file
+    that another user swaps for a link at any moment raises ``OSError``
+    (``ENOTDIR`` or ``ELOOP``) instead of handing over a file outside the
+    folder. Elsewhere a link that is there when the read starts is refused
+    (``check_real_levels``, ``read_file_nofollow``). Anything that is not a
+    regular file raises ``OSError`` (``EINVAL``); a missing level or file
+    raises ``FileNotFoundError``. The root itself may be a symlink. *path*
+    must lie lexically under *root* (``ValueError``).
+    """
+    # The name is checked too: ".." as the last component would open the level above.
+    _parts_below(root, path)
+    levels = _parts_below(root, path.parent)
+    if not _walks_by_descriptor():
+        check_real_levels(root, path)
+        return read_file_nofollow(path)
+    directory, _ = _open_levels(root, levels, create=False)
+    try:
+        descriptor = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    finally:
+        os.close(directory)
+    return _read_regular(descriptor)
+
+
 def copy_file_atomic(root: Path, source: Path, destination: Path) -> None:
-    """Copy the bytes of *source* to *destination* below *root* through ``write_file_atomic``."""
+    """Copy the bytes of *source* to *destination* below *root* through ``write_file_atomic``.
+
+    Only the last component of *source* is guarded here
+    (``read_file_nofollow``): the caller checked the levels of the source's
+    folder. A caller that needs the full guard on both sides reads with
+    ``read_file_below`` and writes with ``write_file_atomic``.
+    """
     write_file_atomic(root, destination, read_file_nofollow(source))
 
 
