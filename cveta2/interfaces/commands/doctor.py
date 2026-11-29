@@ -6,6 +6,7 @@ permission check also repairs what the running user owns and names the
 users who have to repair the rest themselves.
 """
 
+import errno
 import os
 import pwd
 import stat
@@ -194,6 +195,9 @@ def collect_cache_roots(config_path: Path | None = None) -> dict[str, Path]:
 
     Roots that do not exist are dropped, and a root nested inside
     another one is dropped too — the outer walk already covers it.
+    A shared cache folder is the exception: inside a root that is not
+    a folder it is kept, because only its own walk leaves symbolic
+    links alone and scans the group; the outer walk skips it.
     """
     locations = resolve_cache_locations(config_path)
     if locations.configured:
@@ -206,7 +210,11 @@ def collect_cache_roots(config_path: Path | None = None) -> dict[str, Path]:
     existing.sort(key=lambda item: len(item[1].parts))
     roots: dict[str, Path] = {}
     for label, path in existing:
-        if any(path == kept or kept in path.parents for kept in roots.values()):
+        shared = label.startswith(_FOLDER_LABEL)
+        if any(
+            (path == kept or kept in path.parents) and (not shared or kept_label.startswith(_FOLDER_LABEL))
+            for kept_label, kept in roots.items()
+        ):
             continue
         roots[label] = path
     return roots
@@ -255,10 +263,14 @@ def check_cache_permissions(*, fix: bool = False) -> bool:
     unfixed: Counter[str] = Counter()
     # Prompt history is per-user by design; it must not become group-writable.
     excluded = frozenset({prompt_history_dir().resolve()})
+    # A folder nested in another root is walked once, under its own label and rules.
+    folder_roots = frozenset(root for label, root in roots.items() if label.startswith(_FOLDER_LABEL))
 
     for label, root in roots.items():
         shared = label.startswith(_FOLDER_LABEL)
-        result = _scan_permissions(root, fix=fix, excluded=excluded, skip_symlinks=shared)
+        result = _scan_permissions(
+            root, fix=fix, excluded=excluded if shared else excluded | folder_roots, skip_symlinks=shared
+        )
         foreign, lost = _scan_group(root) if shared else (0, 0)
         if foreign or lost:
             logger.warning(
@@ -357,7 +369,9 @@ def _check_one(path: Path, *, is_dir: bool, out: "_BrokenList", fix: bool = Fals
     has the required bits is neither repaired nor recorded.  With
     *skip_symlinks* a symbolic link is left alone: ``chmod`` follows
     links, so a link planted in a shared cache folder could otherwise
-    open a file outside it to the group.
+    open a file outside it to the group.  The repair then goes through
+    a descriptor of the very file that was examined, so a path replaced
+    after the check is not repaired either.
     """
     try:
         st = os.lstat(path) if skip_symlinks else path.stat()
@@ -371,17 +385,47 @@ def _check_one(path: Path, *, is_dir: bool, out: "_BrokenList", fix: bool = Fals
     if (st.st_mode & need) == need:
         return False
 
-    if fix and st.st_uid == os.getuid() and _grant_group_access(path, st.st_mode | need):
+    examined = st if skip_symlinks else None
+    if fix and st.st_uid == os.getuid() and _grant_group_access(path, st.st_mode | need, examined, is_dir=is_dir):
         return True
 
     out.append((path, _owner_name(st.st_uid)))
     return False
 
 
-def _grant_group_access(path: Path, mode: int) -> bool:
-    """Add the missing group bits to *path*; report failure instead of raising."""
+def _chmod_examined(path: Path, mode: int, examined: os.stat_result, *, is_dir: bool) -> None:
+    """Set *mode* on *path* only while it still is the file *examined* describes, never through a link.
+
+    ``chmod`` by path follows a link put in place after the check.  The
+    path is opened without following a link in its last component and the
+    mode is set on the descriptor.  A link there, or any other file than
+    the one examined, raises ``OSError``.
+    """
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    if is_dir:
+        flags |= getattr(os, "O_DIRECTORY", 0)
+    descriptor = os.open(path, flags)
     try:
-        path.chmod(stat.S_IMODE(mode))
+        opened = os.fstat(descriptor)
+        if (opened.st_dev, opened.st_ino) != (examined.st_dev, examined.st_ino):
+            # Replaced after the check: reported like a link in the last component.
+            raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), os.fspath(path))
+        os.fchmod(descriptor, mode)
+    finally:
+        os.close(descriptor)
+
+
+def _grant_group_access(path: Path, mode: int, examined: os.stat_result | None = None, *, is_dir: bool = False) -> bool:
+    """Add the missing group bits to *path*; report failure instead of raising.
+
+    With *examined* (the status the check read without following a link)
+    the bits are set only on that very file.
+    """
+    try:
+        if examined is None:
+            path.chmod(stat.S_IMODE(mode))
+        else:
+            _chmod_examined(path, stat.S_IMODE(mode), examined, is_dir=is_dir)
     except OSError as e:
         logger.warning(f"doctor: cannot set permissions on {path}: {e}")
         return False

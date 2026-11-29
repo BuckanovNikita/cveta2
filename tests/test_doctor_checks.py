@@ -491,3 +491,71 @@ def test_doctor_cache_fix_never_chmods_through_a_symlink_in_a_folder(
     _with_folders(isolated_config_path, [root])
     check_cache_permissions(fix=True)
     assert stat.S_IMODE(secret.stat().st_mode) == 0o600
+
+
+def test_doctor_cache_fix_never_chmods_through_a_symlink_in_a_folder_inside_the_cache_base(
+    tmp_path: Path, isolated_config_path: Path, capture_logs: list[str]
+) -> None:
+    cache_base = tmp_path / "xdg-cache" / "cveta2"
+    root = cache_base / "shared"
+    root.mkdir(parents=True)
+    root.chmod(0o2775)
+    (root / "sub").mkdir()
+    (root / "sub").chmod(0o775)
+    secret = tmp_path / "secret"
+    secret.write_bytes(b"secret")
+    secret.chmod(0o600)
+    (root / "x.jpg").symlink_to(secret)
+    _with_folders(isolated_config_path, [root])
+    assert collect_cache_roots(isolated_config_path) == {"cache_dir": cache_base, "cache_folders[0]": root}
+    check_cache_permissions(fix=True)
+    assert stat.S_IMODE(secret.stat().st_mode) == 0o600
+    assert any("cache_folders[0]" in m and "setgid" in m for m in capture_logs)
+
+
+def test_doctor_cache_drops_a_root_nested_in_a_folder(tmp_path: Path, isolated_config_path: Path) -> None:
+    outer = tmp_path / "a"
+    cache_home = tmp_path / "xdg-cache"
+    _make_dirs(outer / "b", cache_home / "cveta2")
+    # The configuration refuses a folder written inside another one; a link can still lead into one.
+    alias = tmp_path / "alias"
+    alias.symlink_to(outer / "b", target_is_directory=True)
+    _with_folders(isolated_config_path, [outer, alias, cache_home])
+    assert collect_cache_roots(isolated_config_path) == {"cache_folders[0]": outer, "cache_folders[2]": cache_home}
+
+
+@pytest.mark.parametrize("replacement", ["symlink", "hard-link"])
+def test_scan_permissions_fix_never_follows_a_path_replaced_after_the_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replacement: str
+) -> None:
+    root = tmp_path / "a"
+    root.mkdir()
+    root.chmod(0o2775)
+    entry = root / "x.jpg"
+    entry.write_bytes(b"x")
+    entry.chmod(0o600)
+    secret = tmp_path / "secret"
+    secret.write_bytes(b"secret")
+    secret.chmod(0o600)
+    real_lstat = os.lstat
+    replaced: list[Path] = []
+
+    def lstat_then_replace(path: str | Path, *, dir_fd: int | None = None) -> os.stat_result:
+        status = real_lstat(path, dir_fd=dir_fd)
+        if Path(path) == entry and not replaced:
+            # Another group member replaces the path right after the check has looked at it.
+            replaced.append(entry)
+            entry.unlink()
+            if replacement == "symlink":
+                entry.symlink_to(secret)
+            else:
+                entry.hardlink_to(secret)
+        return status
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "lstat", lstat_then_replace)
+        result = _scan_permissions(root, fix=True, skip_symlinks=True)
+    assert replaced == [entry]
+    assert stat.S_IMODE(secret.stat().st_mode) == 0o600
+    assert result.fixed == 0
+    assert [path for path, _ in result.broken_files] == [entry]
