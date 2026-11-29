@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import errno
 import os
+import shutil
 import stat
+from pathlib import PurePosixPath
 from typing import IO, TYPE_CHECKING, Any, NamedTuple, override
 
 import pytest
 
 from cveta2.adapters.cvat.storage import parse_cloud_storage
+from cveta2.adapters.files import cache_folders
+from cveta2.adapters.files.cache_folders import FolderImageStore, SharedCacheFolders
 from cveta2.adapters.s3.download import ImageDownloader, S3Syncer
 from cveta2.domain.errors import Cveta2Error
 from cveta2.domain.models import (
@@ -23,6 +27,7 @@ from cveta2.domain.paths import (
     _validate_relative_key,
     parse_sync_root,
 )
+from cveta2.domain.storage import DownloadStats
 from tests.fixtures.fake_s3 import FakeS3Client
 from tests.helpers import make_bbox, make_cs_info, patch_recording_s3
 
@@ -902,3 +907,219 @@ def test_download_adds_listing_misses_and_transfer_failures(
     assert stats.downloaded == 1
     assert (target / "ok.jpg").read_bytes() == b"data-ok"
     assert "broken.jpg (key=images/broken.jpg)" in "\n".join(capture_logs)
+
+
+_SKIP_ROOT = pytest.mark.skipif(not hasattr(os, "getuid") or os.getuid() == 0, reason="root ignores permissions")
+_REL = PurePosixPath("images/o/p.1")
+
+
+def _put(root: Path, name: str, data: bytes) -> Path:
+    """Write one image into the project directory of the shared cache folder *root*."""
+    path = root / _REL / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return path
+
+
+def _folder_store(*roots: Path) -> FolderImageStore:
+    return FolderImageStore(SharedCacheFolders(list(roots)), _REL)
+
+
+def _two_folders(tmp_path: Path) -> tuple[Path, Path, FolderImageStore]:
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    return a, b, _folder_store(a, b)
+
+
+def _folder_bucket(monkeypatch: pytest.MonkeyPatch, objects: dict[str, bytes]) -> FakeS3Client:
+    s3 = FakeS3Client(objects, keyed_by_bucket=False)
+    patch_recording_s3(monkeypatch, "cveta2.adapters.s3.download", s3)
+    return s3
+
+
+def _fail_writes_below(monkeypatch: pytest.MonkeyPatch, *roots: Path) -> None:
+    """Make every write below one of *roots* fail as a full disk does."""
+    original = cache_folders.write_file_atomic
+
+    def guarded(root: Path, destination: Path, data: bytes) -> None:
+        if root in roots:
+            raise OSError(errno.ENOSPC, "no space left")
+        original(root, destination, data)
+
+    monkeypatch.setattr("cveta2.adapters.files.cache_folders.write_file_atomic", guarded)
+
+
+def _named(*names: str) -> ProjectAnnotations:
+    return ProjectAnnotations(annotations=[make_bbox(image_name=name) for name in names], deleted_images=[])
+
+
+_FOLDER_CS = make_cs_info(bucket="bkt", prefix="data")
+_FOLDER_OBJECTS = {"data/1.jpg": b"one", "data/2.jpg": b"two"}
+
+
+class TestFolderDownloads:
+    """``ImageDownloader.for_folders``: every shared cache folder ends up with the same images."""
+
+    def test_image_present_in_every_folder_is_cached_without_s3(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        a, b, store = _two_folders(tmp_path)
+        s3 = _folder_bucket(monkeypatch, _FOLDER_OBJECTS)
+        for root in (a, b):
+            _put(root, "1.jpg", b"one")
+            _put(root, "2.jpg", b"two")
+        stats = ImageDownloader.for_folders(store).download(_named("1.jpg", "2.jpg"), project_cloud_storage=_FOLDER_CS)
+        assert stats == DownloadStats(cached=2, total=2)
+        assert s3.get_calls == []
+
+    def test_image_in_one_folder_is_copied_without_s3(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        a, b, store = _two_folders(tmp_path)
+        s3 = _folder_bucket(monkeypatch, _FOLDER_OBJECTS)
+        _put(a, "1.jpg", b"local-one")
+        _put(a, "2.jpg", b"local-two")
+        stats = ImageDownloader.for_folders(store).download(_named("1.jpg", "2.jpg"), project_cloud_storage=_FOLDER_CS)
+        assert stats == DownloadStats(copied=2, total=2)
+        assert (b / _REL / "1.jpg").read_bytes() == (a / _REL / "1.jpg").read_bytes()
+        assert (b / _REL / "2.jpg").read_bytes() == b"local-two"
+        assert s3.get_calls == []
+
+    @_SKIP_ROOT
+    def test_unreadable_source_falls_back_to_next_folder_then_s3(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        a, b, c = tmp_path / "a", tmp_path / "b", tmp_path / "c"
+        for root in (a, b, c):
+            root.mkdir()
+        s3 = _folder_bucket(monkeypatch, _FOLDER_OBJECTS)
+        _put(a, "1.jpg", b"hidden-one").chmod(0o000)
+        _put(c, "1.jpg", b"local-one")
+        _put(a, "2.jpg", b"hidden-two").chmod(0o000)
+        stats = ImageDownloader.for_folders(_folder_store(a, b, c)).download(
+            _named("1.jpg", "2.jpg"), project_cloud_storage=_FOLDER_CS
+        )
+        assert (b / _REL / "1.jpg").read_bytes() == (c / _REL / "1.jpg").read_bytes()
+        assert s3.get_calls == ["data/2.jpg"]
+        assert stats.copied == 1
+        assert stats.downloaded == 1
+        assert (b / _REL / "2.jpg").read_bytes() == b"two"
+        assert (c / _REL / "2.jpg").read_bytes() == b"two"
+
+    def test_absent_image_is_downloaded_once_and_written_to_every_folder(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        a, b, store = _two_folders(tmp_path)
+        s3 = _folder_bucket(monkeypatch, _FOLDER_OBJECTS)
+        annotations = _named("1.jpg", "2.jpg")
+        stats = ImageDownloader.for_folders(store).download(annotations, project_cloud_storage=_FOLDER_CS)
+        assert stats == DownloadStats(downloaded=2, total=2)
+        assert sorted(s3.get_calls) == ["data/1.jpg", "data/2.jpg"]
+        assert (a / _REL / "1.jpg").read_bytes() == b"one"
+        assert (b / _REL / "1.jpg").read_bytes() == b"one"
+        assert [record.s3_image_path for record in annotations.annotations] == ["data/1.jpg", "data/2.jpg"]
+
+    def test_write_failure_in_one_folder_still_counts_downloaded(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        a, b, store = _two_folders(tmp_path)
+        _folder_bucket(monkeypatch, _FOLDER_OBJECTS)
+        _fail_writes_below(monkeypatch, b)
+        stats = ImageDownloader.for_folders(store).download(_named("1.jpg", "2.jpg"), project_cloud_storage=_FOLDER_CS)
+        assert stats.downloaded == 2
+        assert b not in store.folders.writable()
+        assert (a / _REL / "2.jpg").read_bytes() == b"two"
+
+    def test_image_held_by_no_folder_after_run_is_failed(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        a, b, store = _two_folders(tmp_path)
+        _folder_bucket(monkeypatch, _FOLDER_OBJECTS)
+        _fail_writes_below(monkeypatch, a, b)
+        stats = ImageDownloader.for_folders(store).download(_named("1.jpg", "2.jpg"), project_cloud_storage=_FOLDER_CS)
+        assert stats == DownloadStats(failed=2, total=2)
+
+    @_SKIP_ROOT
+    def test_absent_image_with_no_writable_folder_fails_without_s3(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_info_logs: list[str]
+    ) -> None:
+        a, b = tmp_path / "a", tmp_path / "b"
+        for root in (a, b):
+            root.mkdir()
+            root.chmod(0o555)
+        s3 = _folder_bucket(monkeypatch, _FOLDER_OBJECTS)
+        stats = ImageDownloader.for_folders(_folder_store(a, b)).download(
+            _named("1.jpg", "2.jpg"), project_cloud_storage=_FOLDER_CS
+        )
+        assert stats == DownloadStats(failed=2, total=2)
+        assert s3.get_calls == []
+        assert [m for m in capture_info_logs if "уже есть" in m] == []
+
+    def test_presence_rule_applies_after_listing_resolution(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        a, b, store = _two_folders(tmp_path)
+        s3 = _folder_bucket(monkeypatch, {"data/sub/1.jpg": b"one"})
+        _put(a, "sub/1.jpg", b"local-one")
+        stats = ImageDownloader.for_folders(store).download(_named("1.jpg"), project_cloud_storage=_FOLDER_CS)
+        assert stats.copied == 1
+        assert (b / _REL / "sub" / "1.jpg").exists()
+        assert s3.get_calls == ["data/1.jpg"]
+
+    def test_symlinked_file_in_a_folder_is_never_copied(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        a, b, store = _two_folders(tmp_path)
+        _folder_bucket(monkeypatch, _FOLDER_OBJECTS)
+        (tmp_path / "secret").write_bytes(b"secret")
+        (a / _REL).mkdir(parents=True)
+        (a / _REL / "1.jpg").symlink_to(tmp_path / "secret")
+        stats = ImageDownloader.for_folders(store).download(_named("1.jpg", "2.jpg"), project_cloud_storage=_FOLDER_CS)
+        assert (b / _REL / "1.jpg").read_bytes() == b"one"
+        assert (a / _REL / "1.jpg").is_symlink()
+        assert (tmp_path / "secret").read_bytes() == b"secret"
+        assert stats.copied == 0
+        assert stats.downloaded == 2
+
+    def test_counts_add_up_to_total(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        a, b, store = _two_folders(tmp_path)
+        _folder_bucket(monkeypatch, {"data/both.jpg": b"both", "data/one.jpg": b"one", "data/remote.jpg": b"remote"})
+        _put(a, "both.jpg", b"both")
+        _put(b, "both.jpg", b"both")
+        _put(a, "one.jpg", b"one")
+        four = _named("both.jpg", "one.jpg", "gone.jpg", "remote.jpg")
+        stats = ImageDownloader.for_folders(store).download(four, project_cloud_storage=_FOLDER_CS)
+        assert stats.downloaded + stats.cached + stats.copied + stats.failed == stats.total == 4
+        assert stats == DownloadStats(downloaded=1, cached=1, copied=1, failed=1, total=4)
+
+    def test_root_vanishing_mid_run_is_disabled_not_recreated(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_logs: list[str]
+    ) -> None:
+        a, b, store = _two_folders(tmp_path)
+        _folder_bucket(monkeypatch, _FOLDER_OBJECTS)
+        store.folders.readable()
+        shutil.rmtree(b)
+        stats = ImageDownloader.for_folders(store).download(_named("1.jpg", "2.jpg"), project_cloud_storage=_FOLDER_CS)
+        assert not b.exists()
+        assert stats.downloaded == 2
+        assert len([m for m in capture_logs if str(b) in m and "отключён" in m]) == 1
+        assert (a / _REL / "1.jpg").read_bytes() == b"one"
+
+    def test_everything_held_reports_the_folders_and_creates_nothing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_info_logs: list[str]
+    ) -> None:
+        a, _, store = _two_folders(tmp_path)
+        _folder_bucket(monkeypatch, _FOLDER_OBJECTS)
+        _put(a, "1.jpg", b"one")
+        stats = ImageDownloader.for_folders(store).download(_named("1.jpg"), project_cloud_storage=_FOLDER_CS)
+        assert stats == DownloadStats(copied=1, total=1)
+        assert len([m for m in capture_info_logs if "уже есть в общих каталогах кэша" in m]) == 1
+        assert sorted(entry.name for entry in tmp_path.iterdir()) == ["a", "b"]
+
+    def test_ignored_prefix_keeps_the_key_remainder_in_every_folder(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        a, b, store = _two_folders(tmp_path)
+        _folder_bucket(monkeypatch, {"data/project/1.jpg": b"one"})
+        storage = make_cs_info(bucket="bkt", prefix="data/project")
+        stats = ImageDownloader.for_folders(store, ignored_prefix="data").download(
+            _named("1.jpg"), project_cloud_storage=storage
+        )
+        assert stats == DownloadStats(downloaded=1, total=1)
+        assert (a / _REL / "project" / "1.jpg").read_bytes() == b"one"
+        assert (b / _REL / "project" / "1.jpg").read_bytes() == b"one"

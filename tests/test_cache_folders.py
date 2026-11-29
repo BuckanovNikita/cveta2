@@ -522,6 +522,70 @@ def test_copy_refuses_a_symlinked_source(tmp_path: Path) -> None:
     assert not (root / "images" / "x.jpg").exists()
 
 
+def test_summary_shows_copied_only_when_nonzero() -> None:
+    from cveta2.domain.storage import DownloadStats
+
+    assert "скопировано" not in DownloadStats(downloaded=1, cached=2, total=3).summary()
+    assert "3 скопировано" in DownloadStats(copied=3, total=3).summary()
+
+
+def test_store_holders_and_lacking_follow_list_order(tmp_path: Path) -> None:
+    from pathlib import PurePosixPath
+
+    from cveta2.adapters.files.cache_folders import FolderImageStore
+
+    a, b, c = tmp_path / "a", tmp_path / "b", tmp_path / "c"
+    for root in (a, b, c):
+        root.mkdir()
+    held = b / "images" / "o" / "p.1" / "x.jpg"
+    held.parent.mkdir(parents=True)
+    held.write_bytes(b"x")
+    store = FolderImageStore(SharedCacheFolders([a, b, c]), PurePosixPath("images/o/p.1"))
+    assert store.holders("x.jpg") == (b,)
+    assert store.lacking("x.jpg") == (a, c)
+    assert store.destination(a, "sub/x.jpg") == a / "images" / "o" / "p.1" / "sub" / "x.jpg"
+
+
+def test_store_treats_a_symlinked_file_as_neither_held_nor_lacking(tmp_path: Path, capture_logs: list[str]) -> None:
+    from pathlib import PurePosixPath
+
+    from cveta2.adapters.files.cache_folders import FolderImageStore
+
+    a, b = tmp_path / "a", tmp_path / "b"
+    directory = a / "images" / "o" / "p.1"
+    directory.mkdir(parents=True)
+    b.mkdir()
+    (tmp_path / "secret").write_bytes(b"secret")
+    (directory / "x.jpg").symlink_to(tmp_path / "secret")
+    folders = SharedCacheFolders([a, b])
+    store = FolderImageStore(folders, PurePosixPath("images/o/p.1"))
+    assert store.holders("x.jpg") == ()
+    assert store.lacking("x.jpg") == (b,)
+    assert folders.writable() == (a, b)
+    assert len([m for m in capture_logs if str(directory) in m]) == 1
+
+
+def test_store_copy_reports_held_when_no_target_takes_the_file(tmp_path: Path) -> None:
+    from pathlib import PurePosixPath
+
+    from cveta2.adapters.files.cache_folders import FolderImageStore
+
+    a, b = tmp_path / "a", tmp_path / "b"
+    held = a / "images" / "o" / "p.1" / "x.jpg"
+    held.parent.mkdir(parents=True)
+    held.write_bytes(b"x")
+    b.mkdir()
+    store = FolderImageStore(SharedCacheFolders([a, b]), PurePosixPath("images/o/p.1"))
+    assert store.copy_from("x.jpg", (a,), (b,)) == "copied"
+    assert (b / "images" / "o" / "p.1" / "x.jpg").read_bytes() == b"x"
+    assert store.copy_from("x.jpg", (a,), ()) == "held"
+    assert store.copy_from("gone.jpg", (a,), (b,)) == "unreadable"
+    assert not (b / "images" / "o" / "p.1" / "gone.jpg").exists()
+    assert store.write("y.jpg", b"y", ()) is False
+    assert store.write("y.jpg", b"y", (a, b)) is True
+    assert (a / "images" / "o" / "p.1" / "y.jpg").read_bytes() == b"y"
+
+
 def test_concurrent_writes_leave_one_complete_file(tmp_path: Path) -> None:
     root = tmp_path / "c"
     root.mkdir()

@@ -24,12 +24,13 @@ import stat
 import threading
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager, suppress
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from tempfile import mkstemp
 from typing import Final, Literal
 
 from loguru import logger
 
+from cveta2.application.ports.cache_folders import CacheFolders
 from cveta2.domain.cache_folders import validate_cache_folders
 from cveta2.domain.errors import CacheFoldersUnavailableError, Cveta2Error
 from cveta2.domain.managed.models import ManagedError
@@ -383,6 +384,100 @@ def write_file_atomic(root: Path, destination: Path, data: bytes) -> None:
         _write_by_descriptor(root, destination, data)
     else:
         _write_by_path(root, destination, data)
+
+
+CopyOutcome = Literal["copied", "held", "unreadable"]
+
+
+class FolderImageStore:
+    """One directory of images kept the same in every shared cache folder.
+
+    *relative_dir* is the directory below each folder root, for instance a
+    project's ``images/<organization>/<project>.<ID>``. Paths are joined
+    lexically and never resolved, so a link planted in a folder is seen as a
+    link: a root with a link at a level of the path or at the file itself
+    neither holds the file nor lacks it, which keeps the link from being
+    copied from, written through or replaced. No folder root is created.
+    """
+
+    def __init__(self, folders: CacheFolders, relative_dir: PurePosixPath) -> None:
+        """Keep the folder set of the run and the directory below each root."""
+        self._folders = folders
+        self._relative_dir = relative_dir
+
+    @property
+    def folders(self) -> CacheFolders:
+        """Return the run-scoped folder set the store reads and writes."""
+        return self._folders
+
+    def destination(self, root: Path, local_name: str) -> Path:
+        """Return where *local_name* lives below *root*; a lexical join, nothing is resolved."""
+        return root.joinpath(*self._relative_dir.parts, *PurePosixPath(local_name).parts)
+
+    def _entry(self, root: Path, local_name: str) -> Literal["file", "absent", "other"]:
+        """Look at the destination below *root* without following a link.
+
+        A linked level, a link at the file and any other failed look are
+        reported once per directory and leave the root out for this file.
+        """
+        destination = self.destination(root, local_name)
+        try:
+            check_real_levels(root, destination)
+            mode = os.lstat(destination).st_mode
+        except FileNotFoundError:
+            return "absent"
+        except OSError as error:
+            self._folders.record_error(root, error, destination.parent)
+            return "other"
+        return "file" if stat.S_ISREG(mode) else "other"
+
+    def presence(self, local_name: str) -> tuple[tuple[Path, ...], tuple[Path, ...]]:
+        """Return ``holders`` and ``lacking`` of *local_name* from one look at every folder."""
+        writable = set(self._folders.writable())
+        readable = self._folders.readable()
+        entries = {root: self._entry(root, local_name) for root in readable}
+        return (
+            tuple(root for root in readable if entries[root] == "file"),
+            tuple(root for root in readable if root in writable and entries[root] == "absent"),
+        )
+
+    def holders(self, local_name: str) -> tuple[Path, ...]:
+        """Return the readable folders that hold *local_name* as a regular file, in list order."""
+        return tuple(root for root in self._folders.readable() if self._entry(root, local_name) == "file")
+
+    def lacking(self, local_name: str) -> tuple[Path, ...]:
+        """Return the writable folders with nothing at the place of *local_name*, in list order."""
+        return tuple(root for root in self._folders.writable() if self._entry(root, local_name) == "absent")
+
+    def copy_from(self, local_name: str, holders: Sequence[Path], targets: Sequence[Path]) -> CopyOutcome:
+        """Copy *local_name* from the first holder that can be read into every target.
+
+        The file is read once. ``copied`` means at least one target took it,
+        ``held`` that it was read but no target took it, ``unreadable`` that
+        no holder could be read. Each failure is reported for its own folder.
+        """
+        for holder in holders:
+            source = self.destination(holder, local_name)
+            try:
+                data = read_file_nofollow(source)
+            except OSError as error:
+                self._folders.record_error(holder, error, source.parent)
+                continue
+            return "copied" if self.write(local_name, data, targets) else "held"
+        return "unreadable"
+
+    def write(self, local_name: str, data: bytes, targets: Sequence[Path]) -> bool:
+        """Write *data* as *local_name* into every target; true when at least one took it."""
+        written = False
+        for target in targets:
+            destination = self.destination(target, local_name)
+            try:
+                write_file_atomic(target, destination, data)
+            except OSError as error:
+                self._folders.record_error(target, error, destination.parent)
+            else:
+                written = True
+        return written
 
 
 def _read_regular(descriptor: int) -> bytes:

@@ -4,9 +4,14 @@ When *project_cloud_storage* is provided, all images (including images without
 annotations) are downloaded from that storage by name lookup; task
 ``source_storage`` is not used. When *project_cloud_storage* is None, all
 pending images are counted as failed. Already-cached files are skipped.
+
+A downloader or syncer built with ``for_folders`` fills the shared cache
+folders instead of one directory: a file some folder holds is copied into
+the folders lacking it without contacting S3, and a file no folder holds is
+downloaded once and written to every writable folder.
 """
 
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Literal, NamedTuple
 
 from botocore.exceptions import ClientError
 from loguru import logger
@@ -37,8 +42,11 @@ from cveta2.domain.paths import (
 from cveta2.domain.storage import CloudStorageInfo, DownloadStats
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
     from pathlib import Path
+    from typing import Self
 
+    from cveta2.adapters.files.cache_folders import FolderImageStore
     from cveta2.adapters.s3.types import S3Client
     from cveta2.domain.models import AnnotationRecord, DeletedImage, ProjectAnnotations
 
@@ -75,17 +83,79 @@ def _lookup_name(record: "AnnotationRecord | DeletedImage", prefix: str) -> str:
     return frame if frame and _resembles_sibling_key(frame, prefix) else record.image_name
 
 
-def _download_pending(
+_Presence = Literal["cached", "copied", "pending", "failed"]
+"""What the shared cache folders make of one file before S3 is contacted."""
+
+
+class _FolderCheck(NamedTuple):
+    """The presence outcome of one file; a pending file comes with its first destination."""
+
+    outcome: "_Presence"
+    path: "Path | None" = None
+
+
+def _check_folders(store: "FolderImageStore", local_name: "str") -> "_FolderCheck":
+    """Apply the presence rule of the shared cache folders to one file.
+
+    A file some folder holds is copied into the folders lacking it; it then
+    counts as copied, or as cached when every folder already held it or no
+    copy succeeded. A file no folder could give is pending for S3 while a
+    folder can take it, and failed otherwise.
+    """
+    holders, lacking = store.presence(local_name)
+    if holders:
+        if not lacking:
+            return _FolderCheck("cached")
+        copy = store.copy_from(local_name, holders, lacking)
+        if copy != "unreadable":
+            return _FolderCheck("copied" if copy == "copied" else "cached")
+    if not lacking:
+        return _FolderCheck("failed")
+    return _FolderCheck("pending", store.destination(lacking[0], local_name))
+
+
+def _check_all_folders(store: "FolderImageStore", local_names: "Sequence[str]", unit: "str") -> "list[_FolderCheck]":
+    """Check every name against the folders, as many at a time as S3 transfers run.
+
+    On a network disk each look is a round-trip and each copy a transfer.
+    The counters are the caller's to update: nothing here runs them in a worker.
+    """
+    outcomes = run_concurrent(
+        local_names,
+        lambda local_name: _check_folders(store, local_name),
+        max_workers=Workers.s3,
+        catch=(),
+        desc="Checking shared cache folders",
+        unit=unit,
+    )
+    return [outcome for outcome in outcomes if not isinstance(outcome, Exception)]
+
+
+def _count_check(stats: "DownloadStats", outcome: "_Presence") -> "None":
+    """Add one settled presence outcome to *stats*; a pending file is counted by its download."""
+    if outcome == "cached":
+        stats.cached += 1
+    elif outcome == "copied":
+        stats.copied += 1
+    elif outcome == "failed":
+        stats.failed += 1
+
+
+def _download_pending(  # noqa: PLR0913, PLR0917
     s3_client: "S3Client",
     bucket: "str",
     pending: "list[Transfer]",
     stats: "DownloadStats",
     progress: "_ProgressLabels",
+    transfer: "Callable[[Transfer], None] | None" = None,
 ) -> "None":
-    """Download *pending* transfers, adding the outcome counts to *stats*."""
+    """Download *pending* transfers, adding the outcome counts to *stats*.
+
+    *transfer* replaces the download of one object into ``Transfer.path``.
+    """
     ok, failed = run_s3_transfers(
         pending,
-        lambda t: _download_one_s3(s3_client, bucket, t.key, t.path),
+        transfer or (lambda t: _download_one_s3(s3_client, bucket, t.key, t.path)),
         lambda t: f"{t.name} (key={t.key})",
         desc=progress.desc,
         unit=progress.unit,
@@ -101,12 +171,29 @@ class ImageDownloader:
     With *ignored_prefix* set (the ``cache.projects.<name>.ignored_prefix``
     setting), the local layout mirrors the S3 key below that prefix, so
     subfolders are preserved.
+
+    :meth:`for_folders` builds a downloader that keeps the same layout in
+    the shared cache folders of a store instead of in one directory.
     """
+
+    _store: "FolderImageStore | None" = None
 
     def __init__(self, target_dir: "Path", ignored_prefix: "str | None" = None) -> "None":
         """Store the target directory and optional S3 prefix to strip."""
         self._target_dir = target_dir
         self._ignored_prefix = ignored_prefix
+
+    @classmethod
+    def for_folders(cls, store: "FolderImageStore", ignored_prefix: "str | None" = None) -> "Self":
+        """Build a downloader that fills every shared cache folder of *store*.
+
+        There is no single target directory in this mode, so none is set:
+        every path comes from the store, which never creates a folder root.
+        """
+        downloader = cls.__new__(cls)
+        downloader._ignored_prefix = ignored_prefix  # noqa: SLF001 - this factory owns the new instance
+        downloader._store = store  # noqa: SLF001 - this factory owns the new instance
+        return downloader
 
     def download(
         self,
@@ -115,7 +202,7 @@ class ImageDownloader:
     ) -> "DownloadStats":
         """Download images referenced in *annotations*.
 
-        Returns counters of downloaded / cached / failed images.
+        Returns counters of downloaded / cached / copied / failed images.
         When *project_cloud_storage* is provided, all images are downloaded
         from that storage by name; task source_storage is not used. When
         *project_cloud_storage* is None, all pending images are counted
@@ -129,13 +216,24 @@ class ImageDownloader:
             return DownloadStats(total=0)
 
         stats = DownloadStats(total=len(image_tasks))
-        pending = self._filter_cached(image_tasks, stats, project_cloud_storage)
-        if not pending:
-            logger.info(f"Все {stats.cached} изображений уже загружены в {self._target_dir}")
-            return stats
+        first: dict[str, Path] = {}
+        if self._store is None:
+            pending = self._filter_cached(image_tasks, stats, project_cloud_storage)
+            if not pending:
+                logger.info(f"Все {stats.cached} изображений уже загружены в {self._target_dir}")
+                return stats
+            ensure_shared_dir(self._target_dir)
+        else:
+            pending, first = self._filter_held(self._store, image_tasks, stats, project_cloud_storage)
+            if not pending and stats.failed:
+                # No folder could take these images, so S3 was not asked for them.
+                logger.info(f"Загрузка изображений: {stats.summary()}")
+                return stats
+            if not pending:
+                logger.info(f"Все {stats.cached + stats.copied} изображений уже есть в общих каталогах кэша")
+                return stats
 
-        ensure_shared_dir(self._target_dir)
-        resolved = self._download_all(pending, stats, project_cloud_storage)
+        resolved = self._download_all(pending, stats, project_cloud_storage, first)
         for record in (*annotations.annotations, *annotations.deleted_images):
             key = resolved.get(_lookup_name(record, prefix))
             if key is not None:
@@ -155,11 +253,19 @@ class ImageDownloader:
         stripped instead of the full storage prefix (keeping more of the
         S3 hierarchy locally).
         """
+        local_name = self._local_name(frame_ref, project_cloud_storage)
+        return _confined_destination(self._target_dir, local_name, original=frame_ref)
+
+    def _local_name(
+        self,
+        frame_ref: "str",
+        project_cloud_storage: "CloudStorageInfo | None",
+    ) -> "str":
+        """Name of the image below the local root, mirroring the S3 key; see :meth:`_dest_path`."""
         prefix = project_cloud_storage.prefix if project_cloud_storage else ""
         full_key = _canonical_frame_key(prefix, frame_ref)
         local_root = self._ignored_prefix or prefix
-        local_name = _local_name_from_key(full_key, local_root, original=frame_ref)
-        return _confined_destination(self._target_dir, local_name, original=frame_ref)
+        return _local_name_from_key(full_key, local_root, original=frame_ref)
 
     def _filter_cached(
         self,
@@ -189,13 +295,43 @@ class ImageDownloader:
                 pending[image_name] = frame_ref
         return pending
 
+    def _filter_held(
+        self,
+        store: "FolderImageStore",
+        image_tasks: "dict[str, str]",
+        stats: "DownloadStats",
+        project_cloud_storage: "CloudStorageInfo | None",
+    ) -> "tuple[dict[str, str], dict[str, Path]]":
+        """Settle the images the shared cache folders hold, updating *stats*.
+
+        Return the images left for S3 and, by image name, where each of
+        them is first written.
+        """
+        entries = list(image_tasks.items())
+        local_names = [self._local_name(frame_ref, project_cloud_storage) for _, frame_ref in entries]
+        pending: dict[str, str] = {}
+        first: dict[str, Path] = {}
+        for (image_name, frame_ref), check in zip(
+            entries, _check_all_folders(store, local_names, _PROJECT_STORAGE_PROGRESS.unit), strict=True
+        ):
+            _count_check(stats, check.outcome)
+            if check.path is not None:
+                pending[image_name] = frame_ref
+                first[image_name] = check.path
+        return pending, first
+
     def _download_all(
         self,
         pending: "dict[str, str]",
         stats: "DownloadStats",
         project_cloud_storage: "CloudStorageInfo | None" = None,
+        first: "dict[str, Path] | None" = None,
     ) -> "dict[str, str]":
-        """Download all pending images from project cloud storage by name lookup."""
+        """Download all pending images from project cloud storage by name lookup.
+
+        *first* is filled when the images go to the shared cache folders: the
+        first destination of every pending image, by image name.
+        """
         if project_cloud_storage is None:
             stats.failed += len(pending)
             if pending:
@@ -205,27 +341,31 @@ class ImageDownloader:
                 )
             return {}
         with s3_operation("загрузка изображений из S3", project_cloud_storage.bucket, project_cloud_storage.prefix):
-            return self._download_from(pending, stats, project_cloud_storage)
+            return self._download_from(pending, stats, project_cloud_storage, first or {})
 
     def _download_from(
         self,
         pending: "dict[str, str]",
         stats: "DownloadStats",
         project_cloud_storage: "CloudStorageInfo",
+        first: "dict[str, Path]",
     ) -> "dict[str, str]":
         """Download *pending* from the project storage; see :meth:`_download_all`."""
         s3_client = make_s3_client(project_cloud_storage.endpoint_url or None)
+        store = self._store
+        save = _folder_save(store) if store is not None else None
         resolved: dict[str, str] = {}
         if len(pending) <= _DIRECT_KEY_PROBE_LIMIT:
             direct = [
                 Transfer(
                     name=name,
                     key=_canonical_frame_key(project_cloud_storage.prefix, frame),
-                    path=self._dest_path(frame, project_cloud_storage),
+                    path=first[name] if store is not None else self._dest_path(frame, project_cloud_storage),
+                    local_name=self._local_name(frame, project_cloud_storage) if store is not None else "",
                 )
                 for name, frame in pending.items()
             ]
-            absent = _download_image_batch(s3_client, project_cloud_storage.bucket, direct, stats)
+            absent = _download_image_batch(s3_client, project_cloud_storage.bucket, direct, stats, save)
             resolved = {t.name: t.key for t in direct if t.name not in absent}
             pending = {name: pending[name] for name in absent}
             if not pending:
@@ -233,10 +373,15 @@ class ImageDownloader:
         name_to_key = self._resolve_s3_keys(s3_client, project_cloud_storage, pending)
         to_download: list[Transfer] = []
         missing: list[str] = []
+        listed: dict[str, str] = {}
         for image_name in pending:
             s3_key = name_to_key.get(image_name)
             if s3_key is None:
                 missing.append(image_name)
+                continue
+            if store is not None:
+                # The listing may have moved the image to another local name: ask the folders again.
+                listed[image_name] = s3_key
                 continue
             dest = self._dest_path(f"/{s3_key}", project_cloud_storage)
             if dest.is_file():
@@ -250,11 +395,34 @@ class ImageDownloader:
                 f"{', '.join(missing[:_MISSING_PREVIEW_LIMIT])}"
                 f"{'...' if len(missing) > _MISSING_PREVIEW_LIMIT else ''}"
             )
-        vanished = _download_image_batch(s3_client, project_cloud_storage.bucket, to_download, stats)
+        if store is not None:
+            to_download = self._listed_transfers(store, listed, stats, project_cloud_storage)
+        vanished = _download_image_batch(s3_client, project_cloud_storage.bucket, to_download, stats, save)
         if vanished:
             stats.failed += len(vanished)
             logger.warning(f"Объекты исчезли с S3 после listing: {', '.join(vanished[:_MISSING_PREVIEW_LIMIT])}")
         return resolved | name_to_key
+
+    def _listed_transfers(
+        self,
+        store: "FolderImageStore",
+        listed: "dict[str, str]",
+        stats: "DownloadStats",
+        project_cloud_storage: "CloudStorageInfo",
+    ) -> "list[Transfer]":
+        """Settle the listed keys the shared cache folders hold; return the transfers left for S3."""
+        local_names = [self._local_name(f"/{s3_key}", project_cloud_storage) for s3_key in listed.values()]
+        transfers: list[Transfer] = []
+        for (image_name, s3_key), local_name, check in zip(
+            listed.items(),
+            local_names,
+            _check_all_folders(store, local_names, _PROJECT_STORAGE_PROGRESS.unit),
+            strict=True,
+        ):
+            _count_check(stats, check.outcome)
+            if check.path is not None:
+                transfers.append(Transfer(name=image_name, key=s3_key, path=check.path, local_name=local_name))
+        return transfers
 
     def _resolve_s3_keys(
         self,
@@ -326,8 +494,26 @@ def _image_bytes(s3_client: "S3Client", bucket: str, key: str) -> bytes:
     return data
 
 
-def _download_image(s3_client: "S3Client", bucket: str, transfer: Transfer) -> bool:
-    """Return False only for a missing key; abort on other request failures."""
+def _folder_save(store: "FolderImageStore") -> "Callable[[Transfer, bytes], None]":
+    """Build the save step that writes a downloaded image into every folder still lacking it."""
+
+    def save(transfer: Transfer, data: bytes) -> None:
+        if not store.write(transfer.local_name, data, store.lacking(transfer.local_name)):
+            raise _ImageTransferError("ни один общий каталог кэша не сохранил файл")
+
+    return save
+
+
+def _download_image(
+    s3_client: "S3Client",
+    bucket: str,
+    transfer: Transfer,
+    save: "Callable[[Transfer, bytes], None] | None" = None,
+) -> bool:
+    """Return False only for a missing key; abort on other request failures.
+
+    *save* stores the bytes in place of the write into ``transfer.path``.
+    """
     try:
         data = _image_bytes(s3_client, bucket, transfer.key)
     except ClientError as error:
@@ -339,19 +525,26 @@ def _download_image(s3_client: "S3Client", bucket: str, transfer: Transfer) -> b
         # failures, as before; they never trigger a missing-key lookup.
         raise _ImageTransferError(f"Некорректный ответ S3 {transfer.key}") from error
     try:
-        replace_shared_bytes(transfer.path, data)
+        if save is None:
+            replace_shared_bytes(transfer.path, data)
+        else:
+            save(transfer, data)
     except OSError as error:
         raise _ImageTransferError(f"Запись {transfer.path}: {error}") from error
     return True
 
 
 def _download_image_batch(
-    s3_client: "S3Client", bucket: str, transfers: list[Transfer], stats: DownloadStats
+    s3_client: "S3Client",
+    bucket: str,
+    transfers: list[Transfer],
+    stats: DownloadStats,
+    save: "Callable[[Transfer, bytes], None] | None" = None,
 ) -> list[str]:
     """Count successes/body/write failures and return missing names in order."""
     outcomes = run_concurrent(
         transfers,
-        lambda transfer: _download_image(s3_client, bucket, transfer),
+        lambda transfer: _download_image(s3_client, bucket, transfer, save),
         max_workers=Workers.s3,
         catch=(_ImageTransferError,),
         desc=_PROJECT_STORAGE_PROGRESS.desc,
