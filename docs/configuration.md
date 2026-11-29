@@ -391,8 +391,10 @@ CVAT API: попытка cveta2 1/5 не удалась; повтор через
 
 Личный файл старого формата, записанный версиями v0.1–v0.15, переводится в текущий автоматически. Старым считается файл:
 
-- без `schema_version`, в котором есть непустые `sync_roots`, `ignore`, `clearml`, `projects`, `datasets`, `ignored_prefix` или `task_cache_s3` в `cache.projects`, либо повторяющиеся или нестроковые ключи;
+- без `schema_version`, в котором есть непустые `sync_roots`, `ignore`, `clearml`, `projects`, `datasets`, `ignored_prefix` или `task_cache_s3` в `cache.projects`;
 - или с ключом `project_config`.
+
+Повторяющиеся или нестроковые ключи (например, `image_cache: {2024: /x}`) сами по себе не делают файл старым: такой файл не переводится, и команда завершается прежней ошибкой `Configuration mapping keys must be unique strings: <путь>, line N, column M`. Старый файл с такими ключами переводится как обычно.
 
 Файл в текущем формате никогда не пересобирается, даже если в нём опечатка. Общий файл не переносится никогда: файл, который проходит проверку общей конфигурации, не переводится. Не переводится и файл, похожий на общий, даже если сейчас он проверку не проходит: в нём есть непустые `projects` или `datasets` и нет ничего, что бывает только в личном файле (`cvat.username`, `cvat.password`, `cache`, `image_cache`, `network`, `upload`, `sync_roots`, `ignore`, `clearml`, `global_config`, `project_config`). Если такой похожий на общий файл без `schema_version` выбран как личный (`--config` или `CVETA2_CONFIG`), команды и функции Python API завершаются ошибкой `Configuration <путь> is a global configuration, not a personal one; …`: личный файл задают `--config` или `CVETA2_CONFIG`, общий — `--global-config` или `CVETA2_GLOBAL_CONFIG`.
 

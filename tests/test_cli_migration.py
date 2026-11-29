@@ -13,6 +13,7 @@ from tests.helpers import csv_row, write_dataset_csv
 from tests.legacy_layouts import (
     CURRENT_LAYOUTS,
     GLOBAL_AS_PERSONAL,
+    ODD_KEYS_ONLY,
     OLD_LAYOUTS,
     SENTINELS,
     TEAM,
@@ -160,7 +161,7 @@ def test_summary_and_errors_never_echo_values(
     assert not any(sentinel in text for text in texts for sentinel in SENTINELS)
 
 
-def test_a_duplicate_key_file_is_migrated_before_the_command(tmp_path: Path, capture_logs: list[str]) -> None:
+def test_an_old_file_with_odd_keys_is_migrated_before_the_command(tmp_path: Path, capture_logs: list[str]) -> None:
     path = write_layout(tmp_path, OLD_LAYOUTS["v0.11-int-key-duplicate-cvat"])
     CliApp().run(["setup", "--list"])
     assert read_config(path) == {
@@ -168,6 +169,22 @@ def test_a_duplicate_key_file_is_migrated_before_the_command(tmp_path: Path, cap
     }
     assert len(list(tmp_path.glob("config.yaml.pre-migration-*.bak"))) == 1
     assert any(str(path.resolve()) in m and "image_cache" in m for m in capture_logs)
+
+
+@pytest.mark.parametrize("name", sorted(ODD_KEYS_ONLY))
+def test_odd_keys_alone_leave_the_file_and_stop_with_the_strict_reader_error(
+    isolated_config_path: Path, tmp_path: Path, capture_logs: list[str], name: str
+) -> None:
+    isolated_config_path.write_text(CURRENT_LAYOUTS[name].personal, encoding="utf-8")
+    before = isolated_config_path.read_bytes()
+    with pytest.raises(SystemExit) as caught:
+        CliApp().run(["setup", "--list"])
+    assert isinstance(caught.value.code, str)
+    assert f"{isolated_config_path}, {ODD_KEYS_ONLY[name]}" in caught.value.code
+    assert "unique strings" in caught.value.code
+    assert isolated_config_path.read_bytes() == before
+    assert [p.name for p in tmp_path.iterdir()] == [isolated_config_path.name]
+    assert capture_logs == []  # no migration summary
 
 
 @pytest.mark.parametrize("name", GLOBAL_AS_PERSONAL)

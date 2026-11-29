@@ -157,12 +157,6 @@ def _mixed_policy(raw: dict[str, object]) -> bool:
     )
 
 
-def _keys_are_unique_strings(content: bytes) -> bool:
-    """Tell whether every mapping key is a unique string; a recursive alias is the strict reader's error."""
-    node = yaml.compose(content, Loader=yaml.SafeLoader)
-    return node is None or not any(problem == "keys" for problem, _ in _node_problems(node, set()))
-
-
 def _global_shaped(raw: dict[str, object]) -> bool:
     """Tell whether *raw* has a project section and nothing that only a personal file holds."""
     if not (raw.get("projects") or raw.get("datasets")):
@@ -170,16 +164,13 @@ def _global_shaped(raw: dict[str, object]) -> bool:
     return not (set(raw) & _PERSONAL_ONLY_KEYS or set(_dict(raw.get("cvat"))) & _PERSONAL_ONLY_CVAT_KEYS)
 
 
-def _validates_as_global(raw: dict[str, object]) -> bool:
-    try:
-        ProjectConfig.model_validate(raw)
-    except (ValidationError, TypeError):
-        return False
-    return True
-
-
 def _classify(content: bytes) -> LegacyLayout | Literal["global"] | None:
-    """Classify a migration candidate as an older layout or, by its shape, as a global configuration."""
+    """Classify a migration candidate as an older layout or, by its shape, as a global configuration.
+
+    The parse is lenient (the last duplicate wins, non-string keys stay), so an old
+    file is recognized even with keys the strict reader refuses; such keys alone
+    never make a file old.
+    """
     try:
         raw: object = yaml.safe_load(content)
         if not isinstance(raw, dict):
@@ -189,16 +180,14 @@ def _classify(content: bytes) -> LegacyLayout | Literal["global"] | None:
         candidate: LegacyLayout
         if "project_config" in raw and version in (None, 1):
             candidate = "project_config"
-        elif version is None and (_mixed_policy(raw) or not _keys_are_unique_strings(content)):
+        elif version is None and _mixed_policy(raw):
             candidate = "mixed"
         else:
             return None
     except _UNPARSABLE:
         return None
-    if _global_shaped(raw):
-        return "global"
-    # A candidate that validates (a connection-only file with a duplicated key, say) is not old, nor named global.
-    return None if _validates_as_global(raw) else candidate
+    # A candidate always holds a key a global file forbids, unless it has the global shape.
+    return "global" if _global_shaped(raw) else candidate
 
 
 def legacy_layout(content: bytes) -> LegacyLayout | None:
@@ -206,10 +195,11 @@ def legacy_layout(content: bytes) -> LegacyLayout | None:
 
     ``"project_config"`` (v0.13 to v0.15) is the ``project_config`` key in a file
     that is unversioned or ``schema_version: 1``. ``"mixed"`` (v0.1 to v0.12) is an
-    unversioned file with per-project entries or keys the strict reader refuses.
-    A file that validates as a global configuration, or has its shape (``projects``
-    or ``datasets`` and nothing only a personal file holds), is never a marker; nor
-    is a file that does not parse.
+    unversioned file with per-project entries. A duplicated or non-string key does
+    not make a file old on its own: such a file keeps the strict reader's error.
+    A file with the shape of a global configuration (``projects`` or ``datasets``
+    and nothing only a personal file holds) is never a marker; nor is a file that
+    does not parse.
     """
     layout = _classify(content)
     return None if layout == "global" else layout

@@ -117,7 +117,7 @@ cvat:
   username: SENTINEL_LOGIN
   password: SENTINEL_PASSWORD
 """
-_INT_KEY_DUPLICATE_CVAT = """\
+_DUPLICATE_CVAT = """\
 cvat:
   host: https://sentinel-host.invalid
   username: SENTINEL_LOGIN
@@ -125,9 +125,13 @@ cvat:
   host: https://sentinel-host.invalid
   username: SENTINEL_LOGIN
   password: SENTINEL_PASSWORD
+"""
+_INT_KEY_IMAGE_CACHE = """\
 image_cache:
   2024: /sentinel-root/x
 """
+# The `ignore` section is the marker; the keys alone would not make the file old.
+_INT_KEY_DUPLICATE_CVAT = _DUPLICATE_CVAT + _INT_KEY_IMAGE_CACHE + "ignore:\n  SENTINEL_PROJECT: [101]\n"
 
 OLD_LAYOUTS: dict[str, Layout] = {
     "v0.1.0": Layout(_V010),
@@ -168,7 +172,13 @@ CURRENT_LAYOUTS: dict[str, Layout] = {
     "versioned-duplicate-key": Layout(
         "schema_version: 1\nglobal_config: sentinel-team.yaml\ncvat: {username: a}\ncvat: {username: a}\n", TEAM
     ),
-    # An unversioned global file with projects: `_mixed_policy` is true, only the `ProjectConfig` guard keeps it.
+    # Unversioned standalone files whose only problem is a key the strict reader refuses: no marker.
+    "unversioned-duplicate-cvat": Layout(_DUPLICATE_CVAT),
+    "unversioned-int-key-image-cache": Layout(
+        "cvat: {host: https://sentinel-host.invalid, username: SENTINEL_LOGIN, password: SENTINEL_PASSWORD}\n"
+        + _INT_KEY_IMAGE_CACHE
+    ),
+    # An unversioned global file with projects: `_mixed_policy` is true, only its shape keeps it from migration.
     "global-as-personal": Layout(TEAM.replace("schema_version: 1\n", "")),
     # Hand-written global files that do not validate today: only their shape keeps them from migration.
     "global-as-personal-misspelled-key": Layout(TEAM.replace("schema_version: 1\n", "") + "local_overides: true\n"),
@@ -178,3 +188,8 @@ CURRENT_LAYOUTS: dict[str, Layout] = {
 }
 # The layouts above that are global configurations given as the personal file.
 GLOBAL_AS_PERSONAL: Final = ("global-as-personal", "global-as-personal-misspelled-key", "global-as-personal-splits")
+# The layouts above whose only problem is a duplicated or non-string key, with the position the strict reader names.
+ODD_KEYS_ONLY: Final = {
+    "unversioned-duplicate-cvat": "line 4, column 1",
+    "unversioned-int-key-image-cache": "line 3, column 3",
+}

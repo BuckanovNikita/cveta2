@@ -12,6 +12,7 @@ from cveta2.domain.managed.models import ManagedError, MigrationRequired
 from tests.legacy_layouts import (
     CURRENT_LAYOUTS,
     GLOBAL_AS_PERSONAL,
+    ODD_KEYS_ONLY,
     OLD_LAYOUTS,
     SENTINELS,
     TEAM_FILE,
@@ -73,12 +74,16 @@ def test_python_api_refuses_a_global_file_as_personal_without_the_migrate_hint(t
     assert [p.name for p in tmp_path.iterdir()] == ["config.yaml"]
 
 
-def test_a_valid_connection_only_file_with_a_duplicate_key_keeps_todays_error(tmp_path: Path) -> None:
-    path = tmp_path / "config.yaml"
-    path.write_text("cvat: {host: https://team-cvat.example}\n" * 2, encoding="utf-8")
+@pytest.mark.parametrize("name", sorted(ODD_KEYS_ONLY))
+def test_odd_keys_alone_keep_the_strict_reader_error_in_the_python_api(tmp_path: Path, name: str) -> None:
+    path = write_layout(tmp_path, CURRENT_LAYOUTS[name])
+    before = path.read_bytes()
     with pytest.raises(ManagedError, match="unique strings") as caught:
         cveta2.list_datasets(config_path=path)
     assert not isinstance(caught.value, MigrationRequired | GlobalConfigAsPersonalError)
+    assert f"{path}, {ODD_KEYS_ONLY[name]}" in str(caught.value)
+    assert path.read_bytes() == before
+    assert [p.name for p in tmp_path.iterdir()] == ["config.yaml"]
 
 
 @pytest.mark.parametrize("name", sorted(OLD_LAYOUTS))
