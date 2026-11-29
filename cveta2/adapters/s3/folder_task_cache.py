@@ -150,7 +150,8 @@ class FolderTaskCache:
         set. With ``strict=True`` (before the mutation) every folder is
         tried again first, a folder that is unavailable or fails as a whole
         only gets the stale-entries warning, and the call raises when a task
-        directory that can be reached still holds entries, or S3 fails.
+        directory that can be reached still holds entries, when the task
+        directories of a folder cannot be listed, or S3 fails.
         """
         if strict:
             self._folders.recheck()
@@ -189,11 +190,25 @@ class FolderTaskCache:
         ]
 
     def _clear(self, root: Path, task_id: int, *, strict: bool) -> None:
-        """Remove the task's directories from *root*; strict removal raises when entries remain."""
+        """Remove the task's directories from *root*; strict removal raises when entries remain.
+
+        A level that cannot be listed may hide entries a later fetch would
+        trust, so strict removal raises for it too. Only a failure of the
+        whole folder, or a level that is a link or not a directory (which no
+        reader passes either), is reported and left behind.
+        """
         try:
             task_dirs = self._task_dirs(root, task_id)
         except OSError as error:
+            if strict and not (is_folder_error(root, error) or isinstance(error, NotADirectoryError)):
+                raise
             self._folders.record_error(root, error, root / TASKS_SUBDIR, stale=strict)
+            return
+        if not task_dirs:
+            # Nothing found may mean the root went away after the folders were checked (a disk unmounted).
+            gone = FileNotFoundError(errno.ENOENT, "shared cache folder root is gone")
+            if is_folder_error(root, gone):
+                self._folders.record_error(root, gone, root, stale=True)
             return
         for task_dir in task_dirs:
             if strict:

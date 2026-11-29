@@ -511,3 +511,42 @@ def test_invalidate_warns_and_goes_on_when_the_annotation_directory_is_a_symlink
     warnings = [m for m in capture_logs if str(a) in m]
     assert len(warnings) == 1
     assert ("fetch --force" in warnings[0]) is strict
+
+
+@_SKIP_ROOT
+@pytest.mark.parametrize(("version", "mode"), [(CACHE_SCHEMA_VERSION, 0o311), (5, 0o000)])
+def test_strict_invalidation_stops_when_a_version_level_cannot_be_listed(
+    tmp_path: Path, *, version: int, mode: int
+) -> None:
+    (a,) = _roots(tmp_path, "a")
+    _seed_task(a)
+    cache = _cache(a)
+    level = a / "task_annotations" / f"v{version}"
+    level.chmod(mode)
+
+    try:
+        with pytest.raises(PermissionError):
+            cache.invalidate(1, strict=True)
+    finally:
+        level.chmod(0o755)
+
+    assert entry(a, 1).exists()
+    assert entry(a, 1, version=5).exists()
+
+
+def test_invalidate_disables_a_folder_whose_root_is_gone(tmp_path: Path, capture_logs: list[str]) -> None:
+    a, b = _roots(tmp_path, "a", "b")
+    _seed(entry(a, 1), b"{}")
+    folders = SharedCacheFolders([a, b])
+    cache = FolderTaskCache(folders, PROJECT_ID)
+    a.rename(tmp_path / "unmounted")
+
+    cache.invalidate(1)
+    cache.invalidate(2)
+
+    warnings = [m for m in capture_logs if str(a) in m]
+    assert len(warnings) == 1
+    assert "fetch --force" in warnings[0]
+    assert a not in folders.writable()
+    assert folders.writable() == (b,)
+    assert [m for m in capture_logs if str(b) in m] == []
