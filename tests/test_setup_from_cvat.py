@@ -765,6 +765,76 @@ def test_from_cvat_project_refusal_names_a_command_that_setup_accepts(tmp_path: 
     assert args.global_scope is False
 
 
+_NOT_APPLIED = "не применяется: общая конфигурация задаёт общие каталоги кэша (cache_folders)"
+_PERSONAL_CACHE = [
+    pytest.param(["--images-root", "/d"], "--images-root", id="images-root"),
+    pytest.param(["--tasks-root", "/d"], "--tasks-root", id="tasks-root"),
+    pytest.param(["-p", "retail", "--images-dir", "/d"], "--images-dir", id="images-dir"),
+]
+
+
+def _accepted_by_setup(message: str, folder: Path) -> None:
+    """Check that the command a personal-cache refusal names is one ``setup`` accepts with folders listed."""
+    args = separate_command(message, {"DIR": str(folder)})
+    validate_setup_request(args, attached=True, cache_folders=[folder])  # raises when setup refuses the command
+    assert args.global_scope is True
+    assert args.cache_folders == [folder]
+
+
+@pytest.mark.parametrize(("extra", "flag"), _PERSONAL_CACHE)
+def test_from_cvat_with_cache_folders_refuses_a_personal_cache_option_by_its_own_rule(
+    tmp_path: Path, extra: list[str], flag: str
+) -> None:
+    d1, _ = folders(tmp_path)
+    message = refused(tmp_path, standalone(tmp_path), *_t(tmp_path), "--host", _HOST, "--cache-folder", str(d1), *extra)
+    assert f"{flag} {_NOT_APPLIED}" in message
+    assert "не сочетается с --from-cvat" not in message
+    _accepted_by_setup(message, d1)
+
+
+@pytest.mark.parametrize(("extra", "flag"), _PERSONAL_CACHE)
+@pytest.mark.parametrize("named_by", ["flag", "environment"])
+def test_from_cvat_on_a_target_with_cache_folders_refuses_a_personal_cache_option_by_its_own_rule(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extra: list[str], flag: str, named_by: str
+) -> None:
+    d1, _ = folders(tmp_path)
+    d1.mkdir()
+    target = team(tmp_path / "team.yaml", cache_folders=[str(d1)])
+    if named_by == "flag":
+        argv = ["--global", "--global-config", str(target), "--from-cvat", *extra]
+    else:
+        monkeypatch.setenv("CVETA2_GLOBAL_CONFIG", str(target))
+        argv = ["--global", "--from-cvat", *extra]
+    message = refused(tmp_path, standalone(tmp_path), *argv)
+    assert f"{flag} {_NOT_APPLIED}" in message
+    assert "не сочетается с --from-cvat" not in message
+    _accepted_by_setup(message, d1)
+
+
+@pytest.mark.parametrize(("extra", "flag"), _PERSONAL_CACHE)
+def test_from_cvat_without_cache_folders_still_names_the_separate_command_of_a_personal_cache_option(
+    tmp_path: Path, extra: list[str], flag: str
+) -> None:
+    del flag
+    target = team(tmp_path / "team.yaml")  # an existing target that lists no folders
+    message = refused(tmp_path, standalone(tmp_path), "--global", "--global-config", str(target), "--from-cvat", *extra)
+    assert "не сочетается с --from-cvat" in message
+    assert _NOT_APPLIED not in message
+    # Without folders setup accepts the command the refusal names.
+    args = separate_command(message, {"P": "retail", "…": "/d"})
+    validate_setup_request(args, attached=True)
+
+
+def test_from_cvat_personal_cache_option_with_an_unreadable_target_keeps_the_separate_command(tmp_path: Path) -> None:
+    target = write_config_yaml(tmp_path / "team.yaml", schema_version=1, cvat={"host": "ftp://x"})  # invalid
+    message = refused(
+        tmp_path,
+        standalone(tmp_path),
+        *("--global", "--global-config", str(target), "--from-cvat", "--images-root", "/d"),
+    )
+    assert "не сочетается с --from-cvat" in message
+
+
 def test_from_cvat_refusal_comes_before_the_list_check(tmp_path: Path) -> None:
     message = refused(
         tmp_path,

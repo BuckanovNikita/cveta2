@@ -33,6 +33,7 @@ from cveta2.composition.configuration import (
     project_config_path,
     project_key_for,
     read_config,
+    read_global_file,
     read_local_overrides,
     require_interactive,
     resolve_cache_locations,
@@ -51,7 +52,7 @@ from cveta2.interfaces.commands._helpers import (
 )
 from cveta2.interfaces.commands._parsers import add_config_arg, add_global_config_arg, add_list_arg, add_project_arg
 from cveta2.interfaces.commands.interactive import primitives, wizard
-from cveta2.interfaces.commands.setup_from_cvat import run_from_cvat
+from cveta2.interfaces.commands.setup_from_cvat import from_cvat_target, run_from_cvat
 
 if TYPE_CHECKING:
     import argparse
@@ -303,14 +304,42 @@ def _separate_fixed_command(flag: str, args: "argparse.Namespace") -> str:
     return _SEPARATE[flag]
 
 
+def _personal_cache_refusal(option: SetupOption) -> Cveta2Error:
+    """Return the refusal of a new personal cache path while the global file lists shared cache folders."""
+    return Cveta2Error(
+        f"{option.flag} не применяется: общая конфигурация задаёт общие каталоги кэша (cache_folders). "
+        "Измените их: cveta2 setup --global --cache-folder DIR"
+    )
+
+
+def _from_cvat_has_folders(args: "argparse.Namespace") -> bool:
+    """Whether a ``--from-cvat`` run has shared cache folders: given by ``--cache-folder`` or listed by its target.
+
+    A target that is not named, is absent or cannot be read lists none here;
+    ``run_from_cvat`` reports such a target itself.
+    """
+    if args.cache_folders:
+        return True
+    try:
+        return bool(read_global_file(from_cvat_target(args)).cache_folders)
+    except Cveta2Error:
+        return False
+
+
 def _check_from_cvat_alone(args: "argparse.Namespace") -> None:
     """Refuse every option that does not combine with ``--from-cvat``, naming the separate command.
 
-    Checked before the target is read and before any login. Without
-    ``--global`` nothing is checked here: ``run_from_cvat`` refuses that run.
+    A personal cache option is refused by its own rule when the run has
+    shared cache folders: ``setup`` would refuse the separate command too.
+    Checked before any login, and before the target is read for anything but
+    that rule. Without ``--global`` nothing is checked here: ``run_from_cvat``
+    refuses that run.
     """
     if not args.global_scope:
         return
+    for option, _ in _given(args):
+        if option.name in _PERSONAL_CACHE_OPTIONS and _from_cvat_has_folders(args):
+            raise _personal_cache_refusal(option)
     for flag, given in (
         ("--list", args.list_only),
         ("--migrate-config", args.migrate_config),
@@ -363,10 +392,7 @@ def validate_setup_request(  # noqa: C901, PLR0912 - one check per row of the do
         and cache_folders
         and (option := next((o for o in given if o.name in _PERSONAL_CACHE_OPTIONS), None))
     ):
-        raise Cveta2Error(
-            f"{option.flag} не применяется: общая конфигурация задаёт общие каталоги кэша (cache_folders). "
-            "Измените их: cveta2 setup --global --cache-folder DIR"
-        )
+        raise _personal_cache_refusal(option)
     if not global_scope and (option := _first(requested, ("switch",))):
         raise Cveta2Error(
             f"{option.flag} задаётся только в общей конфигурации: cveta2 setup --global {option.flag} on|off"
