@@ -23,7 +23,7 @@ When the global configuration lists `cache_folders`, both caches live in every l
 <folder>/task_annotations/v<cache schema version>/project_<CVAT ID>/task_<ID>/
 ```
 
-The organization is the one the project was resolved in, `%empty` for the personal workspace; both names use the existing safe encoding. The CVAT ID in the directory name keeps two projects apart. A project renamed in CVAT gets a new directory, the old one stays on disk and its images are downloaded again; the owner accepted that cost. A folder serves one CVAT server. Upload manifests, prompt history and the project list stay per user. Existing caches are not moved into the folders.
+The organization is the session organization the project was resolved in, `%empty` when none is selected (a global file without an organization, or `/PROJECT`); both names use the existing safe encoding. The CVAT ID in the directory name keeps two projects apart. A project renamed in CVAT gets a new directory, the old one stays on disk and its images are downloaded again; the owner accepted that cost. A folder serves one CVAT server. Upload manifests, prompt history and the project list stay per user. Existing caches are not moved into the folders.
 
 ### Annotation entries
 

@@ -15,8 +15,6 @@ from loguru import logger
 from pydantic import ValidationError
 
 from cveta2.composition.configuration import (
-    PERSONAL_WORKSPACE_SLUG,
-    PERSONAL_WORKSPACE_TITLE,
     GlobalConfigExistsError,
     add_discovered_projects,
     attach_existing_project_config,
@@ -208,13 +206,14 @@ def _stray_override_keys(config_path: Path, target: Path) -> int:
 def _after_attach(
     config_path: Path, target: Path, sources: AddressSources, identity: CvatIdentity, listed: "list[ProjectInfo]"
 ) -> None:
-    """Report what the attached personal file no longer fits, then refresh the ``projects.yaml`` list.
+    """Report what the attached personal file no longer fits, then refresh the organization in ``projects.yaml``.
 
     That is a dropped personal address that differed, and local overrides
     of projects the global file does not define. The list is stored under
-    the organization, or without one under the personal-workspace slug,
-    which is the entry commands through a configuration without an
-    organization read when they resolve a project by name.
+    the organization only. Without one nothing is stored: the listing holds
+    every project the user can reach, while the interactive project picker
+    reads the ``""`` entry as the personal workspace and selects it before
+    reading a project.
     """
     if _personal_address_differs(sources, identity):
         logger.warning(
@@ -227,12 +226,8 @@ def _after_attach(
             f"в общей конфигурации {target} ({stray}); пока они есть, команды останавливаются. "
             "Удалите их для каждого такого проекта: cveta2 setup --project P --unset publication"
         )
-    update_org_projects(
-        identity.organization or PERSONAL_WORKSPACE_SLUG,
-        identity.organization or PERSONAL_WORKSPACE_TITLE,
-        listed,
-        get_projects_cache_path(config_path),
-    )
+    if identity.organization:
+        update_org_projects(identity.organization, identity.organization, listed, get_projects_cache_path(config_path))
 
 
 def _log_summary(path: Path, *, added: int, present: int, folders: int | None) -> None:

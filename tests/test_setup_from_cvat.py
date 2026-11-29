@@ -162,7 +162,7 @@ _ELSEWHERE = ProjectInfo(id=21, name="elsewhere")  # a project of another organi
 
 
 def reaching_api() -> Any:
-    """Return a fake CVAT that lists the personal projects plus one project of another organization.
+    """Return a fake CVAT that lists the listing projects in every context plus one project of another organization.
 
     Like CVAT, it lists that project when no organization is selected and
     with its own slug, never for the personal workspace or for ``_ORG``.
@@ -199,15 +199,16 @@ def test_from_cvat_without_organization_defines_every_reachable_project(tmp_path
     assert [entry.organization for entry in seen] == [None]
     assert api.organization_calls == []
     assert cvat_section(target)["organization"] is None
-    cached = load_projects_cache(get_projects_cache_path(cfg), org="")
-    assert cached == [*_LISTING, _ELSEWHERE]
+    assert load_projects_cache(get_projects_cache_path(cfg), org="") == []
 
 
 def test_from_cvat_with_organization_defines_only_its_projects(tmp_path: Path) -> None:
     target = tmp_path / "team.yaml"
-    _, patch = connected(reaching_api())
+    api = reaching_api()
+    _, patch = connected(api)
     with patch:
         from_cvat(standalone(tmp_path), target, "--host", _HOST, "--organization", _ORG)
+    assert api.organization_calls == [_ORG]
     assert project_ids(target) == {"retail": 3, "project-7": 7, "project-9": 9}
 
 

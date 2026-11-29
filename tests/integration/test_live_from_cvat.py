@@ -19,7 +19,6 @@ from cvat_sdk import make_client
 from cvat_sdk.core.helpers import get_paginated_collection
 from loguru import logger
 
-from cveta2.adapters.config.projects_cache import PERSONAL_WORKSPACE_TITLE
 from cveta2.adapters.config.settings import CvatConfig, get_projects_cache_path
 from cveta2.adapters.cvat.connection import open_sdk_api
 from cveta2.adapters.cvat.sdk_adapter import SdkCvatApiAdapter
@@ -403,10 +402,10 @@ def test_from_cvat_without_organization_defines_every_reachable_project(
     # personal workspace alone, which does not hold the seeded organization project.
     assert set(defined.values()) == views["no header"]
     assert seeded_id not in views["empty header"]
-    cache = _read(get_projects_cache_path(personal))
-    entry = next(org for org in cache["organizations"] if org["slug"] == "")
-    assert entry["name"] == PERSONAL_WORKSPACE_TITLE
-    assert {p["id"] for p in entry["projects"]} == {p.id for p in listing}
+    # The interactive picker reads the "" entry as the personal workspace, so a run without an organization
+    # stores no list there.
+    cache_path = get_projects_cache_path(personal)
+    assert not cache_path.exists() or all(org["slug"] != "" for org in _read(cache_path)["organizations"])
 
 
 def test_a_global_file_without_organization_fetches_its_personal_project(

@@ -113,10 +113,13 @@ class FakeCvatApi:
     ``organization_header`` mirrors: ``None`` until ``set_organization`` is
     called (no header, as for a session opened without an organization),
     ``""`` after ``set_organization(None)`` (the personal workspace), else
-    the slug. The fixture project and ``other_projects`` are listed in every
-    context. ``organization_projects`` holds projects that belong to an
-    organization, by slug: CVAT lists them with no header and with their
-    own slug, never with an empty header or another slug.
+    the slug. The fixture project and ``other_projects`` are not filtered by
+    organization: they are listed in every context, unlike on CVAT, which
+    lists only that organization under a slug and only the personal
+    workspace under an empty header. ``organization_projects`` holds
+    projects that belong to an organization, by slug: CVAT lists them with
+    no header and with their own slug, never with an empty header or
+    another slug.
 
     *flaky* makes any method fail its first N calls and then succeed, which
     is what a retry policy has to be tested against: ``call_counts`` then
