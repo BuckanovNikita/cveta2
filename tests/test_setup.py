@@ -158,7 +158,7 @@ def test_unattended_migration_never_waits_on_an_open_input_pipe(tmp_path: Path) 
     assert "Подтвердить" not in result.stderr
     assert str(tmp_path / "team.yaml") in result.stderr
     assert not (tmp_path / "team.yaml").exists()
-    backups = list(tmp_path.glob("config.yaml.pre-migration-*.bak"))
+    backups = list(tmp_path.glob("config.yaml.pre-migration*.bak"))
     assert [backup.read_bytes() for backup in backups] == [original]
     assert "sync_roots" not in yaml.safe_load(config.read_text(encoding="utf-8"))
 

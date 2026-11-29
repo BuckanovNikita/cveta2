@@ -34,7 +34,7 @@ def test_setup_list_migrates_an_old_file_first_and_prints_one_summary(
     assert len(_summaries(capture_logs, path)) == 1
     assert "upload.image_quality" in _summaries(capture_logs, path)[0]
     assert "sync_roots" not in read_config(path)
-    assert len(list(tmp_path.glob("config.yaml.pre-migration-*.bak"))) == 1
+    assert [p.name for p in tmp_path.glob("config.yaml.pre-migration*.bak")] == ["config.yaml.pre-migration.bak"]
     assert "cvat.username" in capsys.readouterr().out
     CliApp().run(["setup", "--list"])
     assert len(_summaries(capture_logs, path)) == 1
@@ -167,7 +167,7 @@ def test_an_old_file_with_odd_keys_is_migrated_before_the_command(tmp_path: Path
     assert read_config(path) == {
         "cvat": {"host": "https://sentinel-host.invalid", "username": "SENTINEL_LOGIN", "password": "SENTINEL_PASSWORD"}
     }
-    assert len(list(tmp_path.glob("config.yaml.pre-migration-*.bak"))) == 1
+    assert [p.name for p in tmp_path.glob("config.yaml.pre-migration*.bak")] == ["config.yaml.pre-migration.bak"]
     assert any(str(path.resolve()) in m and "image_cache" in m for m in capture_logs)
 
 
@@ -202,7 +202,7 @@ def test_a_global_file_passed_as_config_is_never_migrated(
     assert "--migrate-config" not in caught.value.code
     assert isolated_config_path.read_bytes() == before
     assert stat.S_IMODE(isolated_config_path.stat().st_mode) == 0o664
-    assert list(tmp_path.glob("config.yaml.pre-migration-*.bak")) == []
+    assert list(tmp_path.glob("config.yaml.pre-migration*.bak")) == []
 
 
 @pytest.mark.parametrize(
@@ -219,4 +219,4 @@ def test_a_personal_file_yaml_cannot_load_leaves_merge_running(
     CliApp().run(["merge", "--old", str(old), "--new", str(new), "-o", str(tmp_path / "merged.csv")])
     assert (tmp_path / "merged.csv").exists()
     assert isolated_config_path.read_bytes() == content
-    assert list(tmp_path.glob("config.yaml.pre-migration-*.bak")) == []
+    assert list(tmp_path.glob("config.yaml.pre-migration*.bak")) == []

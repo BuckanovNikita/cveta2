@@ -4,7 +4,6 @@ Never touches a global configuration.
 """
 
 import errno
-import hashlib
 import os
 import stat
 from collections.abc import Mapping
@@ -335,13 +334,21 @@ def _sync_directory(directory: Path) -> None:
         os.close(descriptor)
 
 
+def _backup_name(target: Path, number: int) -> Path:
+    """Return the *number*-th backup candidate: ``<name>.pre-migration.bak``, then ``-2``, ``-3``, ..."""
+    suffix = "" if number == 1 else f"-{number}"
+    return target.with_name(f"{target.name}.pre-migration{suffix}.bak")
+
+
 def _write_backup(target: Path, content: bytes) -> Path:
-    """Keep *content* in a private file beside *target*, never overwriting a different backup."""
-    digest = hashlib.sha256(content).hexdigest()[:12]
+    """Keep *content* in a private file beside *target*, never overwriting a different backup.
+
+    Candidates are examined in order: one with the same bytes is reused, an empty one is
+    replaced, anything else is left alone. The name carries nothing derived from *content*.
+    """
     number = 1
     while True:
-        suffix = "" if number == 1 else f"-{number}"
-        candidate = target.with_name(f"{target.name}.pre-migration-{digest}{suffix}.bak")
+        candidate = _backup_name(target, number)
         try:
             existing = candidate.lstat()
         except FileNotFoundError:

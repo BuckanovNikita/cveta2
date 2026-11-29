@@ -134,8 +134,8 @@ def test_an_unused_reference_is_reported_for_a_standalone_result() -> None:
     assert build_migrated({"global_config": None}, global_config=None).report.reference_dropped is False
 
 
-def _backup_name(content: bytes, suffix: str = "") -> str:
-    return f"config.yaml.pre-migration-{hashlib.sha256(content).hexdigest()[:12]}{suffix}.bak"
+def _backup_name(suffix: str = "") -> str:
+    return f"config.yaml.pre-migration{suffix}.bak"
 
 
 def _old(directory: Path, **sections: object) -> Path:
@@ -173,7 +173,7 @@ def test_a_released_layout_becomes_a_current_personal_file(tmp_path: Path, name:
     result = _migrate(path)
 
     assert result.path == path.resolve()
-    assert result.backup.name == _backup_name(original)
+    assert result.backup.name == _backup_name()
     assert result.backup.read_bytes() == original
     assert stat.S_IMODE(result.backup.stat().st_mode) == 0o600
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
@@ -183,7 +183,7 @@ def test_a_released_layout_becomes_a_current_personal_file(tmp_path: Path, name:
     NetworkConfig.load(path)
     UploadConfig.load(path)
     assert migrate_personal_file(path, selected_global=None) is None
-    assert len(list(tmp_path.glob("config.yaml.pre-migration-*.bak"))) == 1
+    assert [backup.name for backup in _backups(tmp_path)] == [_backup_name()]
     if team_before is not None:
         assert (tmp_path / TEAM_FILE).read_bytes() == team_before
     if name in {"v0.13.0-attached", "unversioned-project-config"}:
@@ -402,7 +402,7 @@ def test_a_symlink_is_followed_and_kept(tmp_path: Path) -> None:
 def test_an_equal_backup_is_reused_and_made_private(tmp_path: Path) -> None:
     path = write_layout(tmp_path, OLD_LAYOUTS["v0.1.0"])
     original = path.read_bytes()
-    existing = tmp_path / _backup_name(original)
+    existing = tmp_path / _backup_name()
     existing.write_bytes(original)
     existing.chmod(0o644)
 
@@ -410,13 +410,13 @@ def test_an_equal_backup_is_reused_and_made_private(tmp_path: Path) -> None:
 
     assert result.backup == existing.resolve()
     assert stat.S_IMODE(existing.stat().st_mode) == 0o600
-    assert not (tmp_path / _backup_name(original, "-2")).exists()
+    assert not (tmp_path / _backup_name("-2")).exists()
 
 
 def test_an_empty_backup_is_replaced(tmp_path: Path) -> None:
     path = write_layout(tmp_path, OLD_LAYOUTS["v0.1.0"])
     original = path.read_bytes()
-    existing = tmp_path / _backup_name(original)
+    existing = tmp_path / _backup_name()
     existing.write_bytes(b"")
     _migrate(path)
     assert existing.read_bytes() == original
@@ -425,14 +425,64 @@ def test_an_empty_backup_is_replaced(tmp_path: Path) -> None:
 def test_a_backup_with_other_bytes_is_kept_and_a_suffixed_one_is_written(tmp_path: Path) -> None:
     path = write_layout(tmp_path, OLD_LAYOUTS["v0.1.0"])
     original = path.read_bytes()
-    existing = tmp_path / _backup_name(original)
+    existing = tmp_path / _backup_name()
     existing.write_bytes(b"other")
 
     result = _migrate(path)
 
     assert existing.read_bytes() == b"other"
-    assert result.backup.name == _backup_name(original, "-2")
+    assert result.backup.name == _backup_name("-2")
     assert result.backup.read_bytes() == original
+
+
+def test_an_equal_backup_further_in_the_sequence_is_reused(tmp_path: Path) -> None:
+    path = write_layout(tmp_path, OLD_LAYOUTS["v0.1.0"])
+    original = path.read_bytes()
+    first = tmp_path / _backup_name()
+    first.write_bytes(b"other")
+    second = tmp_path / _backup_name("-2")
+    second.write_bytes(original)
+    second.chmod(0o644)
+
+    result = _migrate(path)
+
+    assert result.backup == second.resolve()
+    assert stat.S_IMODE(second.stat().st_mode) == 0o600
+    assert first.read_bytes() == b"other"
+    assert sorted(backup.name for backup in _backups(tmp_path)) == [_backup_name("-2"), _backup_name()]
+
+
+@pytest.mark.parametrize("kind", ["directory", "fifo"])
+def test_a_directory_or_fifo_under_the_backup_name_is_left_alone(tmp_path: Path, kind: str) -> None:
+    path = write_layout(tmp_path, OLD_LAYOUTS["v0.1.0"])
+    original = path.read_bytes()
+    first = tmp_path / _backup_name()
+    if kind == "directory":
+        first.mkdir()
+    else:
+        os.mkfifo(first)
+
+    result = _migrate(path)
+
+    assert result.backup.name == _backup_name("-2")
+    assert result.backup.read_bytes() == original
+    assert first.is_dir() if kind == "directory" else stat.S_ISFIFO(first.lstat().st_mode)
+
+
+def test_no_file_name_carries_a_hash_of_the_content(tmp_path: Path) -> None:
+    path = write_layout(tmp_path, OLD_LAYOUTS["v0.1.0"])
+    contents = [path.read_bytes()]
+    _migrate(path)
+    write_layout(tmp_path, OLD_LAYOUTS["v0.2.0"])
+    contents.append(path.read_bytes())
+
+    result = _migrate(path)
+
+    assert result.backup.name == _backup_name("-2")
+    names = sorted(p.name for p in tmp_path.iterdir())
+    assert names == ["config.yaml", _backup_name("-2"), _backup_name()]
+    digests = [hashlib.sha256(content).hexdigest() for content in contents]
+    assert not any(digest[:8] in name for digest in digests for name in names)
 
 
 def test_a_link_under_the_backup_name_is_never_followed(tmp_path: Path) -> None:
@@ -441,11 +491,11 @@ def test_a_link_under_the_backup_name_is_never_followed(tmp_path: Path) -> None:
     elsewhere = tmp_path / "elsewhere"
     elsewhere.write_bytes(original)
     elsewhere.chmod(0o644)
-    (tmp_path / _backup_name(original)).symlink_to(elsewhere)
+    (tmp_path / _backup_name()).symlink_to(elsewhere)
 
     result = _migrate(path)
 
-    assert result.backup.name == _backup_name(original, "-2")
+    assert result.backup.name == _backup_name("-2")
     assert result.backup.read_bytes() == original
     assert stat.S_IMODE(elsewhere.stat().st_mode) == 0o644
 
@@ -454,7 +504,7 @@ def test_a_link_under_the_backup_name_is_never_followed(tmp_path: Path) -> None:
 def test_an_unreadable_file_under_the_backup_name_is_kept(tmp_path: Path) -> None:
     path = write_layout(tmp_path, OLD_LAYOUTS["v0.1.0"])
     original = path.read_bytes()
-    existing = tmp_path / _backup_name(original)
+    existing = tmp_path / _backup_name()
     existing.write_bytes(b"")
     existing.chmod(0)
     try:
@@ -462,7 +512,8 @@ def test_an_unreadable_file_under_the_backup_name_is_kept(tmp_path: Path) -> Non
     finally:
         existing.chmod(0o600)
     assert existing.read_bytes() == b""
-    assert result.backup.name == _backup_name(original, "-2")
+    assert result.backup.name == _backup_name("-2")
+    assert result.backup.read_bytes() == original
 
 
 def test_a_leftover_journal_is_reported_and_kept(tmp_path: Path) -> None:
