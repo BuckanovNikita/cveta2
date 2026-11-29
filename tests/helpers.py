@@ -41,7 +41,7 @@ from tests.fixtures.fake_cvat_project import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Sequence
+    from collections.abc import Callable, Iterator, Mapping, Sequence
     from pathlib import Path
 
     import pytest
@@ -194,7 +194,7 @@ def write_split_config_yaml(
     path: Path,
     *,
     project_ids: dict[str, int],
-    global_sections: dict[str, object] | None = None,
+    global_sections: Mapping[str, object] | None = None,
     **sections: Any,
 ) -> Path:
     """Build explicit shared/personal fixtures without weakening legacy loaders.
