@@ -1,5 +1,7 @@
 # Preserve the user’s published split for each image
 
+Pinned source references use `BuckanovNikita/cveta2@8bf1e29ad4176e47419c87797b554315798051b3`.
+
 The user assigns each new image to train, val or test. An empty split is pending during preparation and prevents publication. Version 0.16 removed the 0.15 proportional split policy.
 
 | Workflow | Image identity | Parent assignment during preparation |
@@ -9,4 +11,4 @@ The user assigns each new image to train, val or test. An empty split is pending
 
 Changing a published assignment requires `--force-resplit` on the publishing command. Within one managed version, identical content must occupy a single split even with that flag. A first managed lineage over non-managed history uses `dataset prepare --first` and takes its splits from the CSV.
 
-A published split makes evaluation comparable across versions. Moving copies of the same image between train and test risks evaluation leakage. The flag makes a deliberate resplit visible. [splits tests](https://github.com/BuckanovNikita/cveta2/blob/8bf1e29ad4176e47419c87797b554315798051b3/tests/bundle/test_splits.py) [managed workflow tests](https://github.com/BuckanovNikita/cveta2/blob/8bf1e29ad4176e47419c87797b554315798051b3/tests/test_managed_workflow.py)
+A published split makes evaluation comparable across versions. Moving copies of the same image between train and test risks evaluation leakage. The flag makes a deliberate resplit visible. splits tests (`tests/bundle/test_splits.py`) managed workflow tests (`tests/test_managed_workflow.py`)

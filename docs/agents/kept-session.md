@@ -12,7 +12,7 @@ Each invocation starts in `/workspace`. The session supplies the CVAT project `s
 
 ## Stage a script and retrieve its output
 
-Save the split-assignment script in the [workflow guide](../workflows.md) as `assign_split.py` locally. Shell redirections below run on the host. The script, datasets and downloaded images are shared between all runner commands in this session.
+Save the split-assignment script in `docs/workflows.md` as `assign_split.py` locally. Shell redirections below run on the host. The script, datasets and downloaded images are shared between all runner commands in this session.
 
 ```bash
 session run -- tee assign_split.py < assign_split.py > /dev/null

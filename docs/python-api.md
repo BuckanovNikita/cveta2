@@ -2,15 +2,7 @@
 
 Пакет `cveta2` можно использовать из Python вместо командной строки. У каждой команды для работы с данными есть функция с тем же поведением. Её сигнатура и пример описаны в разделе «Из Python» на странице команды. Эта страница описывает общее для всех функций: подключение к CVAT, класс `CvatClient`, исключения, типы данных и функции, у которых нет своей команды.
 
-В конце страницы есть [таблица всех имён](#все-публичные-имена) из `cveta2.__all__`.
-
-## Импорт
-
-```python
-import cveta2
-```
-
-Все публичные имена доступны прямо из `cveta2`. Модуль каждого имени загружается при первом обращении к этому имени, поэтому сам `import cveta2` не загружает CVAT SDK, ClearML и pandas.
+Импортируйте публичные имена из `cveta2`. Список экспортов доступен в `cveta2.__all__`. CVAT SDK, ClearML и pandas загружаются при первом обращении к имени, которому они нужны.
 
 ## Подключение к CVAT
 
@@ -26,7 +18,7 @@ import cveta2
 | `username` | `str \| None` | Логин CVAT. |
 | `password` | `str \| None` | Пароль CVAT. |
 | `organization` | `str \| None` | Организация CVAT, например `my-team`. Пустая строка `""` выбирает личное пространство (без организации). |
-| `config_path` | `Path \| None` | Путь к файлу личной конфигурации ([personal configuration](../GLOSSARY.md)). Без него используется файл по умолчанию или `CVETA2_CONFIG`. |
+| `config_path` | `Path \| None` | Путь к файлу личной конфигурации. Без него используется файл по умолчанию или `CVETA2_CONFIG`. |
 | `client` | `CvatClient \| None` | Уже открытый клиент. Если он задан, функция работает через него и не открывает новое соединение. |
 
 ### Откуда берутся настройки
@@ -38,9 +30,9 @@ import cveta2
 3. Секция `cvat` личной конфигурации.
 4. Встроенные значения пакета. Там задан только адрес: `http://localhost:8080`.
 
-Переменные окружения и ключи конфигурации описаны на странице [Конфигурация](configuration.md).
+Переменные окружения и ключи конфигурации описаны на странице `docs/configuration.md`.
 
-Если подключена общая конфигурация ([global configuration](../GLOSSARY.md)), адрес CVAT и организация берутся только из неё:
+Если подключена общая конфигурация, адрес CVAT и организация берутся только из неё:
 
 - `host` или `organization` в `Connection`, которые с ней не совпадают, вызывают `Cveta2Error` («Explicit host cannot override shared CVAT identity» или «Explicit organization cannot override shared CVAT identity»).
 - Клиент в `Connection.client` с другим адресом или организацией вызывает `Cveta2Error` («Injected client conflicts with shared CVAT identity»).
@@ -63,7 +55,7 @@ result = cveta2.fetch("Retail shelves", "output/fetch", download_images=False, c
 print(len(result.dataset), len(result.obsolete), len(result.in_progress))
 ```
 
-Как и команда `cveta2 fetch`, `cveta2.fetch` пишет рядом с CSV черновик `dataset.yaml` ([dataset draft](../GLOSSARY.md)) и печатает предупреждения о его пробелах и о покрытии классов; исключений они не вызывают (см. [Черновик dataset.yaml](commands/fetch.md#черновик-datasetyaml)).
+Как и команда `cveta2 fetch`, `cveta2.fetch` пишет рядом с CSV черновик `dataset.yaml` и печатает предупреждения о его пробелах и о покрытии классов; исключений они не вызывают (см. `docs/commands/fetch.md`).
 
 ### Пример: один клиент на несколько вызовов
 
@@ -87,7 +79,7 @@ with cveta2.CvatClient(cfg) as client:
 Переданный client не готов к работе: войдите в его контекст (with CvatClient(cfg) as client: ...) или создайте его с фейковым api=.
 ```
 
-`config_path` из того же `Connection` по-прежнему используется для чтения конфигурации (кэш изображений ([image cache](../GLOSSARY.md)), общие каталоги кэша, список игнорируемых задач ([ignore list](../GLOSSARY.md)) и так далее).
+`config_path` из того же `Connection` по-прежнему используется для чтения конфигурации (кэш изображений, общие каталоги кэша, список игнорируемых задач и так далее).
 
 ### Как указать проект
 
@@ -103,8 +95,8 @@ with cveta2.CvatClient(cfg) as client:
 | Логин и пароль | `MissingCredentialsError`. |
 | Каталог для изображений | Аргумент `images_dir=` или `download_images=False`. Если ни того, ни другого нет и кэш изображений не настроен, `Cveta2Error`. С [общими каталогами кэша](#общие-каталоги-кэша) аргумент не нужен: изображения попадают в них. |
 | Проект или задачи (task) из списка | Аргументы `project` и `tasks`. Не найден проект: `ProjectNotFoundError`. Не найдена задача: `TaskNotFoundError`. Исключение: `fetch_task` без `project` определяет проект по первому числовому ID задачи, и если такой задачи нет, вызывает `CvatApiError`. |
-| Решения при подготовке датасета (проект ClearML, имя датасета, API классов, корни изображений) | Поля `PrepareOptions` или черновик `dataset.yaml` из `fetch`. Если решения не хватает, `MissingDecisions` со списком недостающих решений. О классах ничего не спрашивается. См. [verify](commands/verify.md#из-python). |
-| Подтверждение удаления меток проекта ([project label](../GLOSSARY.md)) или задачи | Подтверждения нет: `update_labels(delete=...)`, `task_delete` и методы `CvatClient` сразу выполняют действие. |
+| Решения при подготовке датасета (проект ClearML, имя датасета, API классов, корни изображений) | Поля `PrepareOptions` или черновик `dataset.yaml` из `fetch`. Если решения не хватает, `MissingDecisions` со списком недостающих решений. О классах ничего не спрашивается. См. `docs/commands/verify.md`. |
+| Подтверждение удаления меток проекта или задачи | Подтверждения нет: `update_labels(delete=...)`, `task_delete` и методы `CvatClient` сразу выполняют действие. |
 
 `InteractiveModeRequiredError` вызывает только CLI. Это происходит, когда команде нужен ответ пользователя, а интерактивный режим выключен (`CVETA2_NO_INTERACTIVE=true`) или стандартный ввод закрыт или не является терминалом. Функции Python его не вызывают.
 
@@ -112,22 +104,22 @@ with cveta2.CvatClient(cfg) as client:
 
 ## Общие каталоги кэша
 
-Если общая конфигурация задаёт общие каталоги кэша ([shared cache folder](../GLOSSARY.md), ключ `cache_folders`), функции работают с ними так же, как команды. Раскладка каталогов, правила заполнения и доступности описаны на странице [Изображения и кэши](images-and-cache.md#общие-каталоги-кэша).
+Если общая конфигурация задаёт общие каталоги кэша (shared cache folder, ключ `cache_folders`), функции работают с ними так же, как команды. Раскладка каталогов, правила заполнения и доступности описаны на странице `docs/images-and-cache.md`.
 
 | Функция | Что меняется с общими каталогами кэша |
 |---|---|
 | `fetch`, `fetch_task` | Без `images_dir` изображения попадают в каталог проекта `<каталог>/images/<организация>/<имя проекта>.<ID>/` каждого общего каталога кэша, а `image_path` называет файл в первом по списку каталоге, где он есть. `images_dir=` заменяет общие каталоги на один вызов: изображения скачиваются только в него. `download_images=False` работает как раньше. Записи кэша аннотаций хранятся в общих каталогах. |
-| `s3_sync(project, target_dir=None, *, root=None, connection=None)` | `target_dir` стал необязательным. Без него файлы попадают в каталог проекта каждого общего каталога кэша; с ним — только в `target_dir`, общие каталоги не используются. Без `target_dir` и без `cache_folders` функция вызывает `Cveta2Error` с текстом `s3_sync: передайте target_dir= или задайте cache_folders в общей конфигурации.` Если записать нельзя ни в один общий каталог кэша — `Cveta2Error` с текстом `No shared cache folder in cache_folders can be written; check permissions and free space: cveta2 doctor`. См. [s3-sync](commands/s3-sync.md#из-python). |
-| `upload` | Изображения ищутся в `image_dirs`, затем в каталоге проекта каждого общего каталога кэша, доступного для чтения. См. [upload](commands/upload.md#из-python). |
+| `s3_sync(project, target_dir=None, *, root=None, connection=None)` | `target_dir` стал необязательным. Без него файлы попадают в каталог проекта каждого общего каталога кэша; с ним — только в `target_dir`, общие каталоги не используются. Без `target_dir` и без `cache_folders` функция вызывает `Cveta2Error` с текстом `s3_sync: передайте target_dir= или задайте cache_folders в общей конфигурации.` Если записать нельзя ни в один общий каталог кэша — `Cveta2Error` с текстом `No shared cache folder in cache_folders can be written; check permissions and free space: cveta2 doctor`. См. `docs/commands/s3-sync.md`. |
+| `upload` | Изображения ищутся в `image_dirs`, затем в каталоге проекта каждого общего каталога кэша, доступного для чтения. См. `docs/commands/upload.md`. |
 | `upload`, `task_set_status`, `task_delete`, `task_drop_label`, `task_mark_deleted`, `fetch(skip_validation=True)` | До первого изменения в CVAT проверяют общие каталоги кэша. Если ни один нельзя прочитать — `Cveta2Error` с текстом `No shared cache folder in cache_folders can be read; check that the disks are mounted: cveta2 doctor`. |
 | `cveta2.config.resolve_images_cache_dir(project_name, config_path=None, project_id=None, *, organization=None)` | Возвращает каталог проекта в первом каталоге списка, даже если его ещё нет на диске. Нужен `project_id`: без него `Cveta2Error`. `organization=None` — организация общего файла, `organization=""` — личное пространство. Без общих каталогов кэша поведение прежнее, `organization` не используется. |
-| `cveta2.config.resolve_images_cache_dirs(...)` | Те же аргументы; возвращает `list[Path]`: каталог проекта в каждом общем каталоге кэша, который сейчас доступен для чтения, в порядке списка. Без общих каталогов кэша — список из одного каталога или пустой. См. [setup](commands/setup.md#из-python). |
+| `cveta2.config.resolve_images_cache_dirs(...)` | Те же аргументы; возвращает `list[Path]`: каталог проекта в каждом общем каталоге кэша, который сейчас доступен для чтения, в порядке списка. Без общих каталогов кэша — список из одного каталога или пустой. См. `docs/commands/setup.md`. |
 
 `s3_sync` возвращает `DownloadStats` с полями `downloaded`, `cached`, `copied`, `failed` и `total`. `copied` — файлы, которые уже были в одном общем каталоге кэша и скопированы в остальные без обращения к S3; без общих каталогов кэша это `0`. Всегда `downloaded + cached + copied + failed == total`.
 
 Ошибки о недоступных общих каталогах кэша — подкласс `Cveta2Error`, который не экспортируется из `cveta2`: ловите его как `cveta2.Cveta2Error`.
 
-Функции Python API личный файл не переписывают. Личные пути кэша, которые общие каталоги кэша заменили (`cache.images_root`, `cache.tasks_root`, корни в `cache.projects`, записи `image_cache`), удаляет только шаг перед командой CLI (см. [Личные пути кэша при общих каталогах кэша](configuration.md#личные-пути-кэша-при-общих-каталогах-кэша)). Если этот шаг не выполняется (его условия перечислены там же), удалите пути сами: `cveta2 setup --unset images-root tasks-root` и `cveta2 setup -p <проект> --unset images-dir`; корни `cache.projects.<проект>.images_root` и `cache.projects.<проект>.tasks_root` флагами `setup` не удаляются, удалите их из личного файла вручную. Пока пути остаются в файле, `fetch`, `fetch_task`, `s3_sync` и `upload` при каждом вызове один раз предупреждают в журнале:
+Функции Python API личный файл не переписывают. Личные пути кэша, которые общие каталоги кэша заменили (`cache.images_root`, `cache.tasks_root`, корни в `cache.projects`, записи `image_cache`), удаляет только шаг перед командой CLI (см. `docs/configuration.md`). Если этот шаг не выполняется (его условия перечислены там же), удалите пути сами: `cveta2 setup --unset images-root tasks-root` и `cveta2 setup -p <проект> --unset images-dir`; корни `cache.projects.<проект>.images_root` и `cache.projects.<проект>.tasks_root` флагами `setup` не удаляются, удалите их из личного файла вручную. Пока пути остаются в файле, `fetch`, `fetch_task`, `s3_sync` и `upload` при каждом вызове один раз предупреждают в журнале:
 
 ```text
 Личные пути кэша не используются, потому что общая конфигурация задаёт общие каталоги кэша (cache_folders): <ключи>.
@@ -175,12 +167,12 @@ list_projects() requires a context manager. Use: with CvatClient(cfg) as client:
 | `find_project_by_name(name)` | `ProjectInfo` по имени без учёта регистра. Нет проекта: `ProjectNotFoundError`. Несколько: `Cveta2Error`. |
 | `list_project_tasks(project_id)` | Задачи проекта, список `TaskInfo`. |
 | `get_task(task_id)` | Одна задача, `TaskInfo`. |
-| `get_task_size(task_id)` | Число кадров ([frame](../GLOSSARY.md)) задачи. |
+| `get_task_size(task_id)` | Число кадров задачи. |
 | `get_project_labels(project_id)` | Метки проекта, список `LabelInfo`. |
 | `count_label_usage(project_id)` | Словарь «ID метки → число аннотаций» по всем задачам. Задачи, которые не удалось прочитать, пропускаются с предупреждением в журнале. |
 | `label_usage(project_id)` | Объект с полями `counts` (тот же словарь), `skipped_task_ids` (ID задач, которые не удалось прочитать) и свойством `complete` (`True`, если прочитаны все задачи). |
 | `list_new_completed_tasks(project_id, cutoff, known_task_ids)` | Задачи проекта со статусом CVAT `completed`, ID которых нет в `known_task_ids`, по возрастанию ID. `cutoff` на отбор не влияет. |
-| `count_task_shapes(task_id)` | Число bbox и других фигур ([shape](../GLOSSARY.md)) в задаче. |
+| `count_task_shapes(task_id)` | Число bbox и других фигур в задаче. |
 | `count_task_label_shapes(task_id, label)` | Число фигур метки `label` в задаче. |
 
 ### Методы изменения задач
@@ -189,16 +181,16 @@ list_projects() requires a context manager. Use: with CvatClient(cfg) as client:
 
 | Метод | Что делает |
 |---|---|
-| `set_task_jobs_status(task_id, *, stage=None, state=None)` | Ставит stage и/или state всем [job](../GLOSSARY.md) задачи. Возвращает число job. Без `stage` и `state` — `Cveta2Error`. |
+| `set_task_jobs_status(task_id, *, stage=None, state=None)` | Ставит stage и/или state всем job задачи. Возвращает число job. Без `stage` и `state` — `Cveta2Error`. |
 | `complete_task(task_id)` | Ставит всем job stage `acceptance` и state `completed`. Возвращает число job. |
 | `delete_task(task_id)` | Удаляет задачу навсегда, вместе с данными и job. |
 | `drop_label_annotations(task_id, label)` | Удаляет из задачи все фигуры метки `label`. Возвращает число удалённых. |
 
-Для тех же действий есть функции `task_set_status`, `task_delete`, `task_drop_label`, `task_mark_deleted` (см. [task](commands/task.md#из-python-4)).
+Для тех же действий есть функции `task_set_status`, `task_delete`, `task_drop_label`, `task_mark_deleted` (см. `docs/commands/task.md`).
 
 ### Выгрузка через клиент
 
-`prepare_fetch(project_id, *, completed_only=False, ignore_task_ids=None, silent_task_ids=None, task_selector=None, project_name="")` читает список задач и метки проекта, применяет фильтры и возвращает `FetchContext`. Затем `CvatClient.fetch_one_task(client.api, task, ctx)` выгружает одну задачу и возвращает `TaskAnnotations`, или `None`, если задача пропущена: это задача без данных ([task without data](../GLOSSARY.md)) или CVAT ответил ошибкой 5xx, а `raise_on_failure` выключен. Это низкоуровневый путь: он не пишет CSV, не использует кэш аннотаций ([annotation cache](../GLOSSARY.md)) и не делит строки на файлы. Обычно удобнее `cveta2.fetch` и `cveta2.fetch_task`.
+`prepare_fetch(project_id, *, completed_only=False, ignore_task_ids=None, silent_task_ids=None, task_selector=None, project_name="")` читает список задач и метки проекта, применяет фильтры и возвращает `FetchContext`. Затем `CvatClient.fetch_one_task(client.api, task, ctx)` выгружает одну задачу и возвращает `TaskAnnotations`, или `None`, если задача пропущена: это задача без данных или CVAT ответил ошибкой 5xx, а `raise_on_failure` выключен. Это низкоуровневый путь: он не пишет CSV, не использует кэш аннотаций и не делит строки на файлы. Обычно удобнее `cveta2.fetch` и `cveta2.fetch_task`.
 
 | Поле `FetchContext` | Значение |
 |---|---|
@@ -226,7 +218,7 @@ list_projects() requires a context manager. Use: with CvatClient(cfg) as client:
 
 | Метод | Что делает |
 |---|---|
-| `CvatConfig.load(config_path=None, *, project_path=None)` | Собирает настройки из встроенных значений, личной конфигурации и переменных окружения (по возрастанию приоритета) с учётом общей конфигурации. `project_path` задаёт файл общей конфигурации явно (см. [Где cveta2 ищет общую конфигурацию](configuration.md#где-cveta2-ищет-общую-конфигурацию)). |
+| `CvatConfig.load(config_path=None, *, project_path=None)` | Собирает настройки из встроенных значений, личной конфигурации и переменных окружения (по возрастанию приоритета) с учётом общей конфигурации. `project_path` задаёт файл общей конфигурации явно (см. `docs/configuration.md`). |
 | `CvatConfig.from_file(path)` | Только секция `cvat` файла. Нет файла — пустые настройки. Файл старого формата — `MigrationRequired`, файл не меняется. |
 | `CvatConfig.from_env()` | Только переменные окружения. |
 | `cfg.merge(other)` | Новые настройки: непустые значения `other` заменяют значения `cfg`. |
@@ -253,7 +245,7 @@ list_projects() requires a context manager. Use: with CvatClient(cfg) as client:
 | `MigrationRequired` | `Cveta2Error` (через внутренний класс `ManagedError`) | Личный файл старого формата (v0.1–v0.15); функции Python API файлы не переписывают. Класс не экспортируется из `cveta2`: ловите его как `cveta2.Cveta2Error`. | Текст с командой `cveta2 setup --migrate-config`. |
 | `InteractiveModeRequiredError` | `Cveta2Error` | Только в CLI: нужен ответ пользователя, а интерактивный режим выключен или стандартный ввод не является терминалом. | Текст с подсказкой, какой флаг или переменную использовать. |
 | `LabelsMismatchError` | `Cveta2Error` | Метки из CSV не найдены в проекте. | `unknown_labels`, `available_labels`. |
-| `DatasetInputError` | `Cveta2Error`, `ValueError` | CSV нельзя прочитать как таблицу, профиль проверки ([verification profile](../GLOSSARY.md)) неизвестен, каталог отчёта нельзя создать, или `verify` получил `clean=True` без `output_dir` либо для CSV со структурной ошибкой (см. [verify](commands/verify.md#из-python)). | Текст сообщения. |
+| `DatasetInputError` | `Cveta2Error`, `ValueError` | CSV нельзя прочитать как таблицу, профиль проверки неизвестен, каталог отчёта нельзя создать, или `verify` получил `clean=True` без `output_dir` либо для CSV со структурной ошибкой (см. `docs/commands/verify.md`). | Текст сообщения. |
 | `MissingDecisions` | `Cveta2Error` (через внутренний класс `UploadError`) | Подготовке датасета не хватает решений. | `decisions`: кортеж с полями `kind` (`project`, `dataset_name`, `api_url`, `local_roots`), `message`, `choices`. |
 | `DatasetWarning` | `UserWarning` | Не исключение, а предупреждение модуля `warnings`: проверка датасета нашла проблему, которую можно исправить, или отклонила строки. Выдаётся при `ValidationOptions(emit_warnings=True)` (по умолчанию). | Текст предупреждения. |
 
@@ -301,14 +293,14 @@ except cveta2.CvatApiError as error:
 
 ### Записи аннотаций
 
-`fetch` и `fetch_task` возвращают таблицы pandas. Их столбцы — `cveta2.CSV_COLUMNS`, в том же порядке. Каждая строка — одна запись одного из типов ниже. Значение каждого столбца описано на странице [Формат датасета](dataset-format.md).
+`fetch` и `fetch_task` возвращают таблицы pandas. Их столбцы — `cveta2.CSV_COLUMNS`, в том же порядке. Каждая строка — одна запись одного из типов ниже. Значение каждого столбца описано на странице `docs/dataset-format.md`.
 
 | Имя | Что это |
 |---|---|
 | `CSV_COLUMNS` | Кортеж имён столбцов CSV, по порядку. |
 | `BBoxAnnotation` | Один bbox; `instance_shape="box"`. Содержит все столбцы `CSV_COLUMNS`. |
-| `ImageWithoutAnnotations` | Изображение без аннотаций ([negative image](../GLOSSARY.md)); `instance_shape="none"`. Поля bbox отсутствуют. |
-| `DeletedImage` | Удалённое изображение ([deleted image](../GLOSSARY.md)); `instance_shape="deleted"`. Попадает в `deleted.csv`. |
+| `ImageWithoutAnnotations` | Изображение без аннотаций; `instance_shape="none"`. Поля bbox отсутствуют. |
+| `DeletedImage` | Удалённое изображение; `instance_shape="deleted"`. Попадает в `deleted.csv`. |
 | `AnnotationRecord` | Тип-объединение `BBoxAnnotation \| ImageWithoutAnnotations`, вариант выбирается по `instance_shape`. |
 | `ProjectAnnotations` | `annotations` (список `AnnotationRecord`) и `deleted_images` (список `DeletedImage`). Метод `to_csv_rows()` даёт словари с ключами `CSV_COLUMNS` для записей `annotations`. |
 | `TaskAnnotations` | `ProjectAnnotations` одной задачи плюс `task_id`, `task_name`, `issues_complete`. `TaskAnnotations.merge(list)` объединяет результаты задач в один `ProjectAnnotations`. |
@@ -333,29 +325,29 @@ except cveta2.CvatApiError as error:
 | `JOB_STAGES` | Кортеж `("annotation", "validation", "acceptance")`. |
 | `JobState` | Тип: `"new"`, `"in progress"`, `"completed"`, `"rejected"`. |
 | `JOB_STATES` | Кортеж `("new", "in progress", "completed", "rejected")`. |
-| `Split` | Тип [split](../GLOSSARY.md): `"train"`, `"val"`, `"test"`. |
+| `Split` | Тип split: `"train"`, `"val"`, `"test"`. |
 
 ### Результаты функций
 
 | Тип | Кто возвращает | Поля |
 |---|---|---|
 | `PartitionResult` | `fetch`, `partition_annotations_df` | См. [ниже](#partition_annotations_df). |
-| `UploadResult` | `upload` | `task_id`, `task_name`, `url`, `images`, `deleted`, `annotations`, `issues`. См. [upload](commands/upload.md#из-python). |
-| `WhatsNewResult` | `whats_new` | `tasks` (список `TaskInfo`), `cutoff` (наибольший ID завершённой задачи ([completed task](../GLOSSARY.md)) в `dataset.csv`; если завершённых нет, наибольший ID вообще). См. [whats-new](commands/whats-new.md#из-python). |
+| `UploadResult` | `upload` | `task_id`, `task_name`, `url`, `images`, `deleted`, `annotations`, `issues`. См. `docs/commands/upload.md`. |
+| `WhatsNewResult` | `whats_new` | `tasks` (список `TaskInfo`), `cutoff` (наибольший ID завершённой задачи в `dataset.csv`; если завершённых нет, наибольший ID вообще). См. `docs/commands/whats-new.md`. |
 | `ValidationResult` | `verify`, `verify_dataframe` | См. [ниже](#validationresult). |
-| `PreparedDataset` | `prepare_dataset` | `directory`, `ready`, `validation`, `metadata`, `tasks`, `blockers`, `pending`, `changes`, `mark_changes`, `dropped_local_roots`, `split_prefilled`, `parent`. См. [verify](commands/verify.md#из-python). |
-| `PreparationSummary` | `prepare_managed_dataset` | `directory`, `ready`, `report`. См. [dataset prepare](commands/dataset.md#prepare). |
-| `FeedbackOutcome` | `report_dataset_errors` | `created`, `existing`, `unmapped`, `failed`, `skipped`. См. [dataset report-errors](commands/dataset.md#report-errors). |
-| `Publication` | `upload_dataset`, `publish_dataset` | `dataset_id`, `version`. См. [upload-dataset](commands/upload-dataset.md#из-python). |
+| `PreparedDataset` | `prepare_dataset` | `directory`, `ready`, `validation`, `metadata`, `tasks`, `blockers`, `pending`, `changes`, `mark_changes`, `dropped_local_roots`, `split_prefilled`, `parent`. См. `docs/commands/verify.md`. |
+| `PreparationSummary` | `prepare_managed_dataset` | `directory`, `ready`, `report`. См. `docs/commands/dataset.md`. |
+| `FeedbackOutcome` | `report_dataset_errors` | `created`, `existing`, `unmapped`, `failed`, `skipped`. См. `docs/commands/dataset.md`. |
+| `Publication` | `upload_dataset`, `publish_dataset` | `dataset_id`, `version`. |
 
 ### Параметры проверки
 
 | Тип | Значение |
 |---|---|
 | `Profile` | Профиль проверки: `"cveta2"` или `"clearml-yolo"`. |
-| `ValidationOptions` | Параметры проверки: `iou_threshold=0.99`, `check_images=False`, `image_root=None`, `base_dir=None`, `emit_warnings=True`. Неизвестное поле — ошибка. Подробнее: [verify](commands/verify.md#из-python). |
+| `ValidationOptions` | Параметры проверки: `iou_threshold=0.99`, `check_images=False`, `image_root=None`, `base_dir=None`, `emit_warnings=True`. Неизвестное поле — ошибка. Подробнее: `docs/commands/verify.md`. |
 | `Issue` | Одна находка проверки: `code`, `message`, `severity` (`"error"` или `"warning"`), `row_position` (номер строки входа с нуля), `columns`, `related_rows`, `iou`. |
-| `PrepareOptions` | Параметры подготовки датасета. Подробнее: [verify](commands/verify.md#из-python). |
+| `PrepareOptions` | Параметры подготовки датасета. Подробнее: `docs/commands/verify.md`. |
 
 #### ValidationResult
 
@@ -363,7 +355,7 @@ except cveta2.CvatApiError as error:
 |---|---|
 | `profile` | Профиль, по которому шла проверка. |
 | `clean` | Предлагаемые строки после удаления отклонённых и исправлений (DataFrame). |
-| `broken` | Отклонённые строки ([broken rows](../GLOSSARY.md)) без изменений (DataFrame). |
+| `broken` | Отклонённые строки без изменений (DataFrame). |
 | `clean_row_positions`, `broken_row_positions` | Номера исходных строк с нуля. |
 | `issues` | Все находки, кортеж `Issue`. |
 | `input_row_count` | Число строк на входе. |
@@ -380,7 +372,7 @@ except cveta2.CvatApiError as error:
 
 ### verify_dataframe
 
-Проверяет таблицу в памяти, ничего не пишет на диск. Сигнатура и параметры — на странице [verify](commands/verify.md#из-python).
+Проверяет таблицу в памяти, ничего не пишет на диск. Сигнатура и параметры — на странице `docs/commands/verify.md`.
 
 ```python
 import pandas as pd
@@ -419,16 +411,16 @@ required = [name for name, column in schema.columns.items() if column.required]
 cveta2.partition_annotations_df(df: pd.DataFrame, deleted_images: list[DeletedImage]) -> PartitionResult
 ```
 
-Делит таблицу аннотаций на части так же, как полная выгрузка ([full fetch](../GLOSSARY.md)). В `df` обязательны столбцы `image_name`, `task_id`, `job_stage`, `job_state`. Правила разбиения описаны на странице [Формат датасета](dataset-format.md). Функция ничего не пишет на диск и не обращается к CVAT.
+Делит таблицу аннотаций на части так же, как полная выгрузка. В `df` обязательны столбцы `image_name`, `task_id`, `job_stage`, `job_state`. Правила разбиения описаны на странице `docs/dataset-format.md`. Функция ничего не пишет на диск и не обращается к CVAT.
 
 | Поле `PartitionResult` | Значение |
 |---|---|
-| `dataset` | Строки датасета ([dataset](../GLOSSARY.md), `dataset.csv`), DataFrame. |
-| `obsolete` | Устаревшие аннотации ([obsolete](../GLOSSARY.md)), DataFrame. |
-| `in_progress` | Строки в работе ([in progress](../GLOSSARY.md)), DataFrame. |
+| `dataset` | Строки датасета (dataset, `dataset.csv`), DataFrame. |
+| `obsolete` | Устаревшие аннотации, DataFrame. |
+| `in_progress` | Строки в работе, DataFrame. |
 | `deleted_images` | Удалённые изображения, список `DeletedImage`. |
-| `pending_deletions` | Отложенные удаления ([pending deletion](../GLOSSARY.md)), список `DeletedImage`. |
-| `reopened_deletions` | Переоткрытые удаления ([reopened deletion](../GLOSSARY.md)), список `DeletedImage`. |
+| `pending_deletions` | Отложенные удаления, список `DeletedImage`. |
+| `reopened_deletions` | Переоткрытые удаления, список `DeletedImage`. |
 
 При записи `in_progress.csv` команда `fetch` добавляет к `in_progress` строки из `pending_deletions` и `reopened_deletions`.
 
@@ -442,85 +434,4 @@ parts = cveta2.partition_annotations_df(rows, [])
 print(len(parts.dataset), len(parts.obsolete), len(parts.in_progress))
 ```
 
-Здесь список удалённых изображений пустой: `fetch_task` возвращает только строки аннотаций, а удалённые изображения пишет в `deleted.csv`. Такое разбиение не учитывает удаления, поэтому результат может отличаться от полной выгрузки: удалённое изображение остаётся в `dataset`. Если удаления важны, используйте [`cveta2.fetch`](commands/fetch.md#из-python): он учитывает их сам и возвращает готовый `PartitionResult`.
-
-## Все публичные имена
-
-| Имя | Где описано |
-|---|---|
-| `CSV_COLUMNS` | [Записи аннотаций](#записи-аннотаций) |
-| `JOB_STAGES` | [Значения job и split](#значения-job-и-split) |
-| `JOB_STATES` | [Значения job и split](#значения-job-и-split) |
-| `AnnotationRecord` | [Записи аннотаций](#записи-аннотаций) |
-| `BBoxAnnotation` | [Записи аннотаций](#записи-аннотаций) |
-| `Connection` | [Connection](#connection) |
-| `CvatApiError` | [Подробности CvatApiError](#подробности-cvatapierror) |
-| `CvatApiPort` | [CvatApiPort](#cvatapiport) |
-| `CvatClient` | [CvatClient](#cvatclient) |
-| `CvatConfig` | [CvatConfig](#cvatconfig) |
-| `Cveta2Error` | [Исключения и предупреждения](#исключения-и-предупреждения) |
-| `DatasetInputError` | [Исключения и предупреждения](#исключения-и-предупреждения) |
-| `DatasetWarning` | [Исключения и предупреждения](#исключения-и-предупреждения) |
-| `DeletedImage` | [Записи аннотаций](#записи-аннотаций) |
-| `FeedbackOutcome` | [Результаты функций](#результаты-функций), [dataset report-errors](commands/dataset.md#report-errors) |
-| `FetchContext` | [Выгрузка через клиент](#выгрузка-через-клиент) |
-| `IgnoredTask` | [Проекты, задачи, метки](#проекты-задачи-метки) |
-| `ImageWithoutAnnotations` | [Записи аннотаций](#записи-аннотаций) |
-| `InteractiveModeRequiredError` | [Исключения и предупреждения](#исключения-и-предупреждения) |
-| `Issue` | [Параметры проверки](#параметры-проверки) |
-| `JobStage` | [Значения job и split](#значения-job-и-split) |
-| `JobState` | [Значения job и split](#значения-job-и-split) |
-| `LabelAttributeInfo` | [Проекты, задачи, метки](#проекты-задачи-метки) |
-| `LabelInfo` | [Проекты, задачи, метки](#проекты-задачи-метки) |
-| `LabelsMismatchError` | [Исключения и предупреждения](#исключения-и-предупреждения) |
-| `MissingCredentialsError` | [Исключения и предупреждения](#исключения-и-предупреждения) |
-| `MissingDecisions` | [Исключения и предупреждения](#исключения-и-предупреждения), [verify](commands/verify.md#из-python) |
-| `MissingHostError` | [Исключения и предупреждения](#исключения-и-предупреждения) |
-| `PartitionResult` | [partition_annotations_df](#partition_annotations_df) |
-| `PreparationSummary` | [Результаты функций](#результаты-функций), [dataset prepare](commands/dataset.md#prepare) |
-| `PrepareOptions` | [verify](commands/verify.md#из-python) |
-| `PreparedDataset` | [verify](commands/verify.md#из-python) |
-| `Profile` | [Параметры проверки](#параметры-проверки) |
-| `ProjectAnnotations` | [Записи аннотаций](#записи-аннотаций) |
-| `ProjectInfo` | [Проекты, задачи, метки](#проекты-задачи-метки) |
-| `ProjectNotFoundError` | [Исключения и предупреждения](#исключения-и-предупреждения) |
-| `Publication` | [upload-dataset](commands/upload-dataset.md#из-python), [dataset](commands/dataset.md) |
-| `Split` | [Значения job и split](#значения-job-и-split) |
-| `TaskAnnotations` | [Записи аннотаций](#записи-аннотаций) |
-| `TaskDataNotUploadedError` | [Исключения и предупреждения](#исключения-и-предупреждения) |
-| `TaskInfo` | [Проекты, задачи, метки](#проекты-задачи-метки) |
-| `TaskNotFoundError` | [Исключения и предупреждения](#исключения-и-предупреждения) |
-| `UploadResult` | [upload](commands/upload.md#из-python) |
-| `ValidationOptions` | [verify](commands/verify.md#из-python) |
-| `ValidationResult` | [ValidationResult](#validationresult) |
-| `WhatsNewResult` | [whats-new](commands/whats-new.md#из-python) |
-| `compare_datasets` | [dataset diff](commands/dataset.md#diff) |
-| `convert_from_yolo` | [convert](commands/convert.md#из-python) |
-| `convert_to_coco` | [convert](commands/convert.md#из-python) |
-| `convert_to_yolo` | [convert](commands/convert.md#из-python) |
-| `dataset_versions` | [dataset versions](commands/dataset.md#versions) |
-| `fetch` | [fetch](commands/fetch.md#из-python) |
-| `fetch_dataset` | [dataset fetch](commands/dataset.md#fetch) |
-| `fetch_task` | [fetch-task](commands/fetch-task.md#из-python) |
-| `get_labels` | [labels](commands/labels.md#из-python) |
-| `ignore` | [ignore](commands/ignore.md#из-python) |
-| `list_datasets` | [dataset list](commands/dataset.md#list) |
-| `merge` | [merge](commands/merge.md#из-python) |
-| `partition_annotations_df` | [partition_annotations_df](#partition_annotations_df) |
-| `prepare_dataset` | [verify](commands/verify.md#из-python) |
-| `prepare_managed_dataset` | [dataset prepare](commands/dataset.md#prepare) |
-| `publish_dataset` | [dataset publish](commands/dataset.md#publish) |
-| `report_dataset_errors` | [dataset report-errors](commands/dataset.md#report-errors) |
-| `s3_sync` | [s3-sync](commands/s3-sync.md#из-python) |
-| `schema_for` | [schema_for](#schema_for) |
-| `show_dataset` | [dataset show](commands/dataset.md#show) |
-| `task_delete` | [task](commands/task.md#из-python-2) |
-| `task_drop_label` | [task](commands/task.md#из-python-1) |
-| `task_mark_deleted` | [task](commands/task.md#из-python) |
-| `task_set_status` | [task](commands/task.md#из-python-3) |
-| `update_labels` | [labels](commands/labels.md#из-python) |
-| `upload` | [upload](commands/upload.md#из-python) |
-| `upload_dataset` | [upload-dataset](commands/upload-dataset.md#из-python) |
-| `verify` | [verify](commands/verify.md#из-python) |
-| `verify_dataframe` | [verify_dataframe](#verify_dataframe) |
-| `whats_new` | [whats-new](commands/whats-new.md#из-python) |
+Здесь список удалённых изображений пустой: `fetch_task` возвращает только строки аннотаций, а удалённые изображения пишет в `deleted.csv`. Такое разбиение не учитывает удаления, поэтому результат может отличаться от полной выгрузки: удалённое изображение остаётся в `dataset`. Если удаления важны, используйте `cveta2.fetch`: он учитывает их сам и возвращает готовый `PartitionResult`.

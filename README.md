@@ -1,77 +1,53 @@
 # cveta2
 
-Командная утилита и Python-библиотека для работы с разметкой в CVAT. cveta2 выгружает
-bbox-аннотации проекта в CSV, скачивает изображения из S3, создаёт задачи (task) в CVAT из
-готового CSV, конвертирует разметку в YOLO и COCO, проверяет датасет и публикует его в ClearML.
-
-Документация: [docs/README.md](docs/README.md). Термины: [GLOSSARY.md](GLOSSARY.md).
+cveta2 выгружает разметку CVAT в CSV, собирает изображения из S3 и преобразует датасет в YOLO или COCO. Из CSV можно создать задачу CVAT для повторной разметки, а из каталога выгрузки — подготовить версию датасета для публикации в ClearML.
 
 ## Установка
 
-Если вам нужна только команда `cveta2`, установите её в отдельное окружение uv.
-Понадобится доступ по SSH на чтение репозиториев cveta2 и detection-dataset-contract. Команду можно запускать из любого каталога.
+Нужны Python 3.12 или 3.13 и доступ по SSH на чтение репозиториев cveta2 и detection-dataset-contract. Подставьте адрес репозитория и тег версии. Для команды в отдельном окружении выполните:
 
 ```bash
 uv tool install --python 3.12 'git+ssh://git@<host>/<org>/cveta2@vX.Y.Z'
-cveta2 --help
 ```
 
-Вместо `vX.Y.Z` подставьте последний тег версии из списка тегов (releases) репозитория.
+Если оболочка не находит команду после установки, выполните `uv tool update-shell` и откройте новый терминал.
 
-Если оболочка не находит `cveta2`, выполните `uv tool update-shell` и откройте новый терминал.
-
-Нужен Python 3.12 или 3.13. Пакет использует cvat-sdk 2.82.0 или новее. Версию сервера CVAT cveta2 сам не проверяет: при подключении её сравнивает cvat-sdk и, если сервер не совместим с установленной версией SDK, пишет предупреждение в stderr; команда при этом продолжает работу. Пакет ставится из git-репозитория по тегу версии:
+Для использования из Python добавьте тот же пакет в проект:
 
 ```bash
-uv add git+ssh://git@<host>/<org>/cveta2@vX.Y.Z
-pip install git+ssh://git@<host>/<org>/cveta2@vX.Y.Z
+uv add 'git+ssh://git@<host>/<org>/cveta2@vX.Y.Z'
 ```
 
-Вместо тега можно указать хеш коммита:
+## Первая выгрузка
+
+Укажите путь к общей конфигурации команды. Мастер запросит учётные данные CVAT и, если команда хранит кэш на личных дисках, путь для изображений.
 
 ```bash
-uv add git+ssh://git@<host>/<org>/cveta2@<хеш-коммита>
+cveta2 setup --global-config /team/global-config.yaml
+cveta2 setup
+cveta2 doctor
+cveta2 fetch -p "Retail shelves" -o output/
 ```
 
-ClearML SDK ставится вместе с пакетом, а его подключение к серверу ClearML настраивается отдельно. Оно нужно для `verify <каталог>`, `upload-dataset` и команд `cveta2 dataset`, которые читают или публикуют версии в ClearML. Настройте его файлом `~/clearml.conf` (или файлом из `CLEARML_CONFIG_FILE`) либо переменными `CLEARML_API_HOST`, `CLEARML_API_ACCESS_KEY` и `CLEARML_API_SECRET_KEY`; если адрес сервера API не вида `api.<домен>` и без порта 8008, задайте ещё `CLEARML_WEB_HOST` и `CLEARML_FILES_HOST`. Проверить настройку можно командой [`cveta2 doctor`](docs/commands/doctor.md).
+В `output/dataset.csv` попадёт актуальная разметка. Остальные три таблицы сохраняют историю, работу в процессе и удаления. Для обучения назначьте каждому изображению split. Готовый скрипт и пример конвертации находятся в `docs/workflows.md`.
 
-## Быстрый старт
-
-Общую конфигурацию команды один раз создаёт тот, кто настраивает cveta2 для команды: `cveta2 setup --global --global-config /team/global-config.yaml --from-cvat --cache-folder /mnt/disk01/cveta2-cache` ([подробнее](docs/commands/setup.md#создание-общего-файла-из-cvat---from-cvat)). Остальные подключают готовый файл:
+Если общего файла ещё нет, его создаёт ответственный за проект. Укажите адрес своего сервера CVAT и организацию. Для личного пространства опустите `--organization`. Понадобятся учётные данные CVAT и каталог кэша, доступный участникам команды:
 
 ```bash
-cveta2 setup --global-config /team/global-config.yaml     # подключить общую конфигурацию команды
-cveta2 setup                                               # логин, пароль CVAT и пути кэша (в терминале)
-cveta2 doctor                                              # проверить настройки
-cveta2 fetch -p "Retail shelves" -o output/                # выгрузить разметку в CSV, изображения — в кэш
+cveta2 setup --global --global-config /team/global-config.yaml --from-cvat \
+  --host https://cvat.example.com --organization my-team --cache-folder /mnt/disk01/cveta2-cache
 ```
 
-Если общая конфигурация задаёт общие каталоги кэша ([shared cache folder](GLOSSARY.md)), пути кэша у себя
-задавать не нужно: `cveta2 setup` их не спрашивает, а изображения и кэш аннотаций хранятся в каталогах команды
-(см. [Общие каталоги кэша](docs/images-and-cache.md#общие-каталоги-кэша)).
+## Где искать подробности
 
-`fetch` пишет в `output/` четыре CSV-файла; их состав описан в
-[формате данных](docs/dataset-format.md). Перед конвертацией в YOLO или COCO назначьте [split](GLOSSARY.md):
-`fetch` оставляет его пустым. Как это сделать и что дальше — в [сценариях работы](docs/workflows.md).
-
-## Команды
-
-| Команда | Что делает |
+| Задача | Файл |
 | --- | --- |
-| [`setup`](docs/commands/setup.md) | Настроить подключение к CVAT, кэш и общую конфигурацию ([global configuration](GLOSSARY.md)) |
-| [`doctor`](docs/commands/doctor.md) | Проверить конфигурацию и кэш |
-| [`fetch`](docs/commands/fetch.md) | Выгрузить все аннотации проекта |
-| [`fetch-task`](docs/commands/fetch-task.md) | Выгрузить аннотации выбранных задач |
-| [`whats-new`](docs/commands/whats-new.md) | Показать завершённые задачи ([completed task](GLOSSARY.md)), которых нет в прошлой выгрузке |
-| [`s3-sync`](docs/commands/s3-sync.md) | Скачать изображения из S3 в кэш изображений ([image cache](GLOSSARY.md)) |
-| [`upload`](docs/commands/upload.md) | Создать задачу в CVAT из `dataset.csv` |
-| [`merge`](docs/commands/merge.md) | Объединить два CSV-файла датасета |
-| [`convert`](docs/commands/convert.md) | Конвертировать CSV в YOLO и COCO, YOLO в CSV |
-| [`labels`](docs/commands/labels.md) | Посмотреть и изменить метки проекта ([project label](GLOSSARY.md)) |
-| [`ignore`](docs/commands/ignore.md) | Вести список игнорируемых задач ([ignore list](GLOSSARY.md)): их `fetch` пропускает |
-| [`task`](docs/commands/task.md) | Изменить задачу: пометить кадры ([frame](GLOSSARY.md)) удалёнными, удалить аннотации метки или задачу, сменить stage и state |
-| [`verify`](docs/commands/verify.md) | Проверить CSV или подготовить каталог выгрузки к публикации ([publication](GLOSSARY.md)) |
-| [`upload-dataset`](docs/commands/upload-dataset.md) | Опубликовать подготовленный датасет ([prepared bundle](GLOSSARY.md)) в ClearML |
-| [`dataset`](docs/commands/dataset.md) | Работать с управляемыми датасетами ([managed dataset](GLOSSARY.md)): выгрузка, подготовка, публикация |
+| Обновить выборку с сохранением split, вернуть предразметку в CVAT, подготовить выгрузку к публикации | `docs/workflows.md` |
+| Настроить CVAT, ClearML, переменные окружения и работу без терминала | `docs/configuration.md` |
+| Выбрать каталог изображений, проверить общий диск, разобраться с кэшем аннотаций | `docs/images-and-cache.md` |
+| Прочитать CSV, черновик или файлы подготовленного датасета | `docs/dataset-format.md` |
+| Подготовить и опубликовать управляемый датасет, затем выпустить следующую версию | `docs/managed-dataset-flow.md` |
+| Вызвать операции из Python, переиспользовать клиент или обработать исключение | `docs/python-api.md` |
+| Уточнить термин CVAT или cveta2 | `GLOSSARY.md` |
 
-Флаги любой команды показывает `cveta2 <команда> --help`.
+Для каждой команды есть страница `docs/commands/<команда>.md` с примерами, результатами и разбором ошибок. Например, продолжение прерванной загрузки в CVAT описано в `docs/commands/upload.md`, а публикация подготовленного каталога в ClearML — в `docs/commands/upload-dataset.md`. Список команд показывает `cveta2 --help`.
