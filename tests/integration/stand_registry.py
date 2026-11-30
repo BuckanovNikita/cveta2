@@ -208,29 +208,30 @@ def availability(root: Path, runs: Runs, limit: int, deadline: float, run_id: st
     return lc.node_admission(root, deadline, claims=active)
 
 
-def admit(root: Path, run_id: str, notify: Callable[[str], None]) -> None:
-    def update(runs: Runs, limit: int) -> tuple[str, str | None]:
-        namespaces = inventory(time.monotonic() + 10)
-        reconcile(runs, namespaces)
-        run = runs[run_id]
-        owned(run, root)
-        if run["state"] != "queued":
-            return str(run["state"]), None
-        reason = availability(root, runs, limit, time.monotonic() + 15, run_id)
-        if run["deadline"] is not None and time.time() >= run["deadline"]:
-            run["state"] = "expired"
-        elif reason is None:
-            quota = lc.quota_requests(root, time.monotonic() + 10)
-            run.update(state="reserved", expires=time.time() + TTL, quota=quota)
-        elif run.get("queue_expires", 0) - time.time() < QUEUE_TTL - INTERVAL:
-            run["queue_expires"] = time.time() + QUEUE_TTL
-        return str(run["state"]), reason
+def try_admit(root: Path, run_id: str, runs: Runs, limit: int) -> tuple[str, str | None]:
+    namespaces = inventory(time.monotonic() + 10)
+    reconcile(runs, namespaces)
+    run = runs[run_id]
+    owned(run, root)
+    if run["state"] != "queued":
+        return str(run["state"]), None
+    reason = availability(root, runs, limit, time.monotonic() + 15, run_id)
+    if run["deadline"] is not None and time.time() >= run["deadline"]:
+        run["state"] = "expired"
+    elif reason is None:
+        quota = lc.quota_requests(root, time.monotonic() + 10)
+        run.update(state="reserved", expires=time.time() + TTL, quota=quota)
+    elif run.get("queue_expires", 0) - time.time() < QUEUE_TTL - INTERVAL:
+        run["queue_expires"] = time.time() + QUEUE_TTL
+    return str(run["state"]), reason
 
+
+def admit(root: Path, run_id: str, notify: Callable[[str], None]) -> None:
     previous = None
     while True:
         with admission_lease() as fence:
             if fence is not None:
-                state, reason = change(update, before_write=fence)
+                state, reason = change(lambda runs, limit: try_admit(root, run_id, runs, limit), before_write=fence)
             else:
                 state, reason = "queued", "admission Lease is held"
         if state == "reserved":
