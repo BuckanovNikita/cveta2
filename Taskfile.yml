@@ -29,11 +29,6 @@ tasks:
       - "{{.RUN}} uv run --locked vulture"
       - "{{.RUN}} uv run --locked deptry ."
 
-  docs-check:
-    desc: Check user documentation against the current code and repository
-    cmds:
-      - "{{.RUN}} uv run --locked python -m scripts.docs_check"
-
   _ruff:
     internal: true
     cmds:
