@@ -44,3 +44,4 @@ if [ -x .venv/bin/python ] && command -v jq >/dev/null && command -v timeout >/d
     fi
 fi
 echo "  stand inventory: uv run --locked python -m tests.integration.lifecycle inventory"
+exit 0

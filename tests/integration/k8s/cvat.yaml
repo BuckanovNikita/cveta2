@@ -133,6 +133,18 @@ spec:
     targetPort: 6379
     protocol: TCP
 ---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  # Keep the initializer's Redis migration records across pod restarts.
+  name: cvat-redis-data
+spec:
+  storageClassName: hostpath
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -164,7 +176,12 @@ spec:
         - --save
         - ''
         - --appendonly
-        - 'no'
+        - 'yes'
+        - --appendfsync
+        - everysec
+        volumeMounts:
+        - name: data
+          mountPath: /data
         env:
         - name: REDIS_PASSWORD
           valueFrom:
@@ -188,6 +205,10 @@ spec:
           limits:
             cpu: 500m
             memory: 256Mi
+      volumes:
+      - name: data
+        persistentVolumeClaim:
+          claimName: cvat-redis-data
 ---
 apiVersion: v1
 kind: Service

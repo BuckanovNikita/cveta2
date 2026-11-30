@@ -108,10 +108,12 @@ default directory. Another `up` from the same checkout joins its pending
 default start. A timed-out observer exits 3 and preserves the queued request.
 Set `CVETA2_STAND_WAIT_TIMEOUT` to limit the admission request itself.
 Cancellation is restricted to the requesting checkout and to queued runs.
+The worker renews its queue entry while building and waiting. A request whose
+worker stops renewing expires without blocking the next waiter indefinitely.
 
-Run admission at the live stage of a supervised acceptance checkout before
-invoking a Task that checks infrastructure. The fixture and preflight recognize
-`CVETA2_ACCEPTANCE_RUN_ID` or `CVETA2_STAND_RUN_ID` and reuse that reservation.
+Supervised acceptance queues at the live stage before its read-only preflight.
+The preflight and fixture use the same acceptance run ID. A foreground run
+can also reserve capacity before invoking acceptance.
 
 ```bash
 export CVETA2_STAND_RUN_ID="$RUN_ID"
@@ -151,3 +153,37 @@ checkout and `CVETA2_JANITOR_UV` to the full path to `uv`. Then run
 with the cluster's existing janitor policy and arrange a single collector for
 the selector before setting `CVETA2_JANITOR_APPLY=1`. Remove that variable from
 the environment file to return the next invocation to report-only.
+
+## Attach from the host and recover a failed startup
+
+Run host replay commands in a shell that stops if the attach fails.
+
+```bash
+exports=$(session env) || exit $?
+eval "$exports"
+unset exports
+```
+
+The attach checks CVAT login and the seeded project, the class registry, MinIO
+image access and both ClearML services. If the namespace has a runner, the
+attach also checks those services from the runner. An attach reuses its
+recorded listeners when it can identify them and otherwise binds new loopback
+ports. Keep those exports in the shell that will use them. For manual fetch
+replays, allocate a separate configuration file and output directory for each
+case. Check each configuration-generation command before running its fetch.
+
+A failed `session up` leaves a created namespace available for inspection.
+Review `.cache/session-evidence/<namespace>/<run-id>/` and run
+`kubectl --context docker-desktop -n NAME get deployments,pods,pvc` for the
+namespace named on stderr. The evidence records scheduling and container
+status and selected startup messages. Once the failing service is restored,
+retry `session env NAME` and use the checked assignment above. If seeding
+never completed, retrieve any files you need, then use `session stop NAME`
+and start a new session.
+
+The CVAT Redis claim preserves migration records across pod restarts. On
+sessions created before that claim was added, a completed initializer and a
+backend waiting for Redis migrations after a Redis restart indicate that the
+transient migration records may have been lost. Inspect the logs and retain
+the workspace before making changes. Creating a new session uses the updated
+Redis configuration.

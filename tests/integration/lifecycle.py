@@ -126,6 +126,15 @@ class LifecycleError(Exception):
         self.lines = lines
 
 
+class ChildCommandError(LifecycleError):
+    """A lifecycle child failed with a known exit status."""
+
+    def __init__(self, status: int, command: str) -> None:
+        """Retain the status, using the shell convention for signals."""
+        super().__init__(f"{command} failed with exit status {status} (see above).")
+        self.status = status if status > 0 else 128 - status
+
+
 class InfrastructureUnavailableError(LifecycleError):
     """Temporary infrastructure unavailability; live verification is deferred."""
 
@@ -752,6 +761,30 @@ class Forward:
 _FORWARDING = re.compile(r"Forwarding from 127\.0\.0\.1:(\d+) ->")
 
 
+def owned_forward_port(namespace: str, name: str, port: int) -> bool:
+    """Recognize a recorded listener started by this lifecycle for the named service."""
+    service, target = FORWARDS[name]
+    for pid in session_forward_pids(namespace):
+        proc = Path(f"/proc/{pid}")
+        try:
+            if proc.stat().st_uid != os.getuid():
+                continue
+            argv = (proc / "cmdline").read_bytes().rstrip(b"\0").split(b"\0")
+            if argv[-2] != f"svc/{service}".encode() or argv[-1].split(b":")[-1] != str(target).encode():
+                continue
+            log_path = (proc / "fd/1").readlink()
+            if log_path.parent != forward_log_dir() or not log_path.name.startswith(f"{namespace}-{name}-"):
+                continue
+            with log_path.open(encoding="utf-8", errors="replace") as output:
+                match = _FORWARDING.search(output.read(4096))
+            if match and int(match.group(1)) == port:
+                with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+                    return True
+        except OSError:
+            continue
+    return False
+
+
 def start_forward(namespace: str, name: str, local_port: int | None) -> Forward:
     """Forward a loopback port to one session Service and wait until it listens.
 
@@ -759,7 +792,7 @@ def start_forward(namespace: str, name: str, local_port: int | None) -> Forward:
     than a pipe nobody drains; the first line names the port it bound.
     """
     service, target = FORWARDS[name]
-    log_path = forward_log_dir() / f"{namespace}-{name}.log"
+    log_path = forward_log_dir() / f"{namespace}-{name}-{secrets.token_hex(8)}.log"
     with log_path.open("wb") as output:
         process = subprocess.Popen(  # noqa: S603 - fixed tool command
             [
@@ -775,19 +808,20 @@ def start_forward(namespace: str, name: str, local_port: int | None) -> Forward:
             env=child_env(),
             start_new_session=True,
         )
-    forward_deadline = time.monotonic() + FORWARD_START_SECONDS
-    while time.monotonic() < forward_deadline:
-        text = log_path.read_text(encoding="utf-8", errors="replace")
-        match = _FORWARDING.search(text)
-        if match:
-            return Forward(name, int(match.group(1)), process, log_path)
-        if process.poll() is not None:
-            break
-        time.sleep(0.2)
     forward = Forward(name, 0, process, log_path)
-    detail = log_path.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-2:]
-    forward.stop()
-    fail(f"the port-forward to {service} in {namespace} did not start.", *detail)
+    try:
+        forward_deadline = time.monotonic() + FORWARD_START_SECONDS
+        while time.monotonic() < forward_deadline and forward.alive():
+            with log_path.open(encoding="utf-8", errors="replace") as output:
+                match = _FORWARDING.search(output.read(4096))
+            if match:
+                forward.port = int(match.group(1))
+                return forward
+            time.sleep(0.2)
+    finally:
+        if not forward.port:
+            forward.stop()
+    fail(f"the port-forward to {service} in {namespace} did not start.")
 
 
 def stop_session_forwards(namespace: str) -> None:
@@ -988,9 +1022,16 @@ def write_session_record(root: Path, namespace: str, ports: dict[str, int]) -> N
         fail(f"{namespace} disappeared before recording the session")
     reg.verify(root, meta)
     record = {"namespace": namespace, "ports": ports, "namespace_uid": meta["uid"], "run_id": meta["labels"][reg.LABEL]}
-    with tempfile.NamedTemporaryFile(mode="w", dir=session_file(root).parent, delete=False) as output:
-        json.dump(record, output)
-    Path(output.name).replace(session_file(root))
+    path = session_file(root)
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as output:
+        temporary = Path(output.name)
+        try:
+            json.dump(record, output)
+            output.write("\n")
+            output.close()
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
 
 
 def forget_session_record(root: Path, namespace: str) -> None:
@@ -1017,6 +1058,66 @@ class Session:
     run_id: str | None = None
     heartbeat_stop: threading.Event = field(default_factory=threading.Event)
 
+    started_at: float = field(default_factory=time.monotonic)
+    evidence_id: str = field(default_factory=lambda: secrets.token_hex(8))
+    namespace_uid: str | None = None
+    borrowed_ports: dict[str, int] = field(default_factory=dict)
+
+    def capture_evidence(self, stage: str) -> None:
+        from tests.integration.session_evidence import capture
+
+        try:
+            capture(self, stage)
+        except Exception:  # noqa: BLE001 - preserve the original failure.
+            warn(f"Could not collect {stage} diagnostics for {self.namespace}.")
+
+    def report_recovery(self) -> None:
+        self.capture_evidence("failure")
+        warn(f"Inspect pod conditions: kubectl --context {CONTEXT} -n {self.namespace} get pods")
+        warn(f"After restoring the service, retry: {MODULE} env {self.namespace}")
+
+    def validate_services(self, *, runner: bool = False) -> None:
+        script = self.root / "tests/integration/session_health.py"
+        registry = seeded_registry(self.root)["data"]["classes.json"]
+        if runner:
+            pod = _runner_pod(self.namespace)
+            annotations = pod.get("annotations", {})
+            if not all(
+                annotations.get(f"cveta2-integration/{key}") for key in ("artifact", "wheel-sha256", "git-revision")
+            ):
+                fail(f"runner in {self.namespace} has incomplete artifact identity.")
+            installed = kubectl("-n", self.namespace, "exec", str(pod["name"]), "--", "cveta2", "--version")
+            if installed.returncode or not installed.stdout.strip():
+                fail(f"runner in {self.namespace} could not execute its installed cveta2 artifact.")
+            result = kubectl(
+                "-n",
+                self.namespace,
+                "exec",
+                "-i",
+                str(pod["name"]),
+                "--",
+                "python",
+                "-",
+                registry,
+                "--runner",
+                stdin=script.read_text(encoding="utf-8"),
+            )
+        else:
+            try:
+                result = subprocess.run(  # noqa: S603 - fixed health probe
+                    [sys.executable, str(script), registry],
+                    env={**child_env(), **self.exported},
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=90,
+                )
+            except subprocess.TimeoutExpired:
+                fail(f"host service checks for {self.namespace} timed out.")
+        if result.returncode:
+            service = next((line for line in result.stderr.splitlines() if line in FORWARDS), "service probe")
+            fail(f"{service} validation failed in {self.namespace} ({'runner' if runner else 'host'}).")
+
     # -- environment ------------------------------------------------------
 
     def _export(self, **values: str) -> None:
@@ -1024,7 +1125,7 @@ class Session:
         self.exported.update(values)
 
     def ports(self) -> dict[str, int]:
-        return {name: forward.port for name, forward in self.forwards.items()}
+        return {**self.borrowed_ports, **{name: forward.port for name, forward in self.forwards.items()}}
 
     def start_forwards(self, wanted: dict[str, int] | None = None) -> None:
         """Start the four port-forwards, on the wanted ports when they are free."""
@@ -1033,9 +1134,18 @@ class Session:
         for name in FORWARDS:
             port = wanted.get(name)
             if port is not None and not port_is_free(port):
+                if owned_forward_port(self.namespace, name, port):
+                    self.borrowed_ports[name] = port
+                    continue
                 moved.append(f"{name} (was {port})")
                 port = None
-            self.forwards[name] = start_forward(self.namespace, name, port)
+            try:
+                self.forwards[name] = start_forward(self.namespace, name, port)
+            except LifecycleError:
+                if port is None or port_is_free(port):
+                    raise
+                moved.append(f"{name} (was {port})")
+                self.forwards[name] = start_forward(self.namespace, name, None)
         if moved and wanted:
             warn(
                 f"WARNING: recorded local ports are taken, new ones were chosen for {', '.join(moved)}; "
@@ -1048,6 +1158,7 @@ class Session:
         for forward in self.forwards.values():
             forward.stop()
         self.forwards.clear()
+        self.borrowed_ports.clear()
         return dead
 
     def export_environment(self) -> None:
@@ -1055,7 +1166,7 @@ class Session:
         user = read_secret(self.namespace, "cvat-user")
         minio = read_secret(self.namespace, "minio-credentials")
         clearml = read_secret(self.namespace, "clearml-credentials")
-        url = {name: f"http://127.0.0.1:{forward.port}" for name, forward in self.forwards.items()}
+        url = {name: f"http://127.0.0.1:{port}" for name, port in self.ports().items()}
         self._export(
             INTEGRATION_RUN_TAG=self.namespace,
             CVAT_INTEGRATION_HOST=url["cvat"],
@@ -1116,6 +1227,7 @@ class Session:
             if meta is None:
                 fail(f"{self.namespace} disappeared before its ownership could be recorded")
             reg.verify(self.root, meta, self.token)
+            self.namespace_uid = meta["uid"]
             reg.transition(
                 self.root, self.run_id, {"provisioning"}, namespace=self.namespace, namespace_uid=meta["uid"]
             )
@@ -1277,11 +1389,12 @@ class Session:
 
     def _require(self, status: int, command: str) -> None:
         if status != 0:
-            fail(f"{command} failed with exit status {status} (see above).")
+            raise ChildCommandError(status, command)
 
     def up(self) -> None:
         """Create, deploy, wait, reach, bootstrap, verify and seed this session."""
         self.create()
+        self.capture_evidence("created")
         self.deploy()
         if self.runner:
             template = (manifest_dir(self.root) / "runner.yaml").read_text(encoding="utf-8")
@@ -1322,6 +1435,11 @@ class Session:
                 stdin=script,
                 what="initializing the seeded runner configuration",
             )
+            self.validate_services(runner=True)
+            result = kubectl("-n", self.namespace, "exec", "deployment/runner", "--", "cveta2", "dataset", "list")
+            if result.returncode or "managed" not in result.stdout:
+                fail(f"installed CLI could not load the generated configuration in {self.namespace}.")
+        self.validate_services()
         log(f"Session {self.namespace} is ready:")
         log(f"CVAT:     {host}  (organization {user['organization']})")
         log(f"MinIO:    {os.environ['MINIO_ENDPOINT']}  (for CVAT: {os.environ['MINIO_ENDPOINT_FOR_CVAT']})")
@@ -1386,6 +1504,8 @@ except (TimeoutError, urllib.error.URLError) as error:
         force-exited before the rest of teardown finishes.
         """
         dead = [name for name, forward in self.forwards.items() if not forward.alive()]
+        if self.created:
+            self.capture_evidence("teardown")
         self.heartbeat_stop.set()
         requested = request_deletion(self.namespace, self.root, self.token) if self.created else True
         self.stop_forwards()
@@ -1440,6 +1560,7 @@ def await_deletion(root: Path, namespace: str) -> int:
 
 def delete_session(root: Path, namespace: str) -> int:
     """Delete one session namespace by exact name, stop its port-forwards, wait until it is gone."""
+    Session(root, namespace).capture_evidence("teardown")
     requested = request_deletion(namespace, root)
     if not requested:
         return 1
@@ -1471,8 +1592,8 @@ def _teardown_after(session: Session, *, delete: bool) -> None:
             session.stop()
         elif session.created:
             keep(session, ready=False)
-    except LifecycleError as error:
-        report(error)
+    except (LifecycleError, OSError) as error:
+        warn(f"Cleanup failed for {session.namespace} ({type(error).__name__}).")
         warn(f"       Retry: {MODULE} stop {session.namespace}")
 
 
@@ -1494,7 +1615,9 @@ def refuse_kept_session(root: Path) -> None:
     session_file(root).unlink(missing_ok=True)
 
 
-def prepare(root: Path, *, notify: Callable[[str], None], runner: Artifact | None = None) -> Session:
+def prepare(  # noqa: C901 - owns admission, setup and rollback for one session.
+    root: Path, *, notify: Callable[[str], None], runner: Artifact | None = None, retain_failed: bool = False
+) -> Session:
     """Check or wait for the cluster, then create, deploy and seed a new session.
 
     Teardown is armed from the first created object: a failed or interrupted
@@ -1531,11 +1654,20 @@ def prepare(root: Path, *, notify: Callable[[str], None], runner: Artifact | Non
         if not session.created:
             with suppress(LifecycleError):
                 reg.transition(root, run_id, {"provisioning"}, state="failed", health="failed")
-        if task_driven and not isinstance(setup_error, SetupBlockedError) and isinstance(setup_error, LifecycleError):
+        if (
+            task_driven
+            and not isinstance(setup_error, SetupBlockedError)
+            and isinstance(setup_error, LifecycleError)
+            and not isinstance(setup_error, ChildCommandError)
+        ):
             unavailable = _outage_after(root)
-        _teardown_after(
-            session, delete=unavailable is not None or isinstance(setup_error, SetupBlockedError) or not keep_data()
-        )
+        if session.created and retain_failed:
+            session.report_recovery()
+            _teardown_after(session, delete=False)
+        else:
+            _teardown_after(
+                session, delete=unavailable is not None or isinstance(setup_error, SetupBlockedError) or not keep_data()
+            )
         if isinstance(setup_error, SetupBlockedError):
             first, *rest = setup_error.lines
             raise SetupBlockedError(f"UNAVAILABLE: live setup blocked: {first}", *rest) from setup_error
@@ -1563,7 +1695,7 @@ def keep(session: Session, *, ready: bool = True) -> None:
         state, health = ("ready", "ready") if ready else ("failed_retained", "failed")
         registry().transition(session.root, session.run_id, {"provisioning", "ready"}, state=state, health=health)
     log(f"Keeping session {session.namespace} for inspection; its credentials stay in its Secrets.")
-    log(f'    variables and port-forwards: eval "$({MODULE} env)"')
+    log(f'    variables and port-forwards: exports=$({MODULE} env) && eval "$exports"')
     log(f"    remove it:                   {MODULE} stop {session.namespace}")
 
 
@@ -1690,7 +1822,8 @@ def command_up(root: Path, artifact: str | None) -> int:
     reg = registry()
     refuse_kept_session(root)
     run_id = reg.submit(root, secrets.token_hex(12), wait_timeout(), default=True)
-    print(run_id, flush=True)
+    sys.stdout.write(run_id + "\n")
+    sys.stdout.flush()
     state_root = stand_state_dir()
     command = [sys.executable, "-m", "tests.integration.lifecycle", "--repo-root", str(root), "_start", run_id]
     if artifact:
@@ -1722,7 +1855,7 @@ def start_worker(root: Path, run_id: str, artifact: str | None) -> int:
             refuse_kept_session(root)
             with reg.queue_heartbeat(root, run_id):
                 runner = runner_artifact(root, artifact, env=child_env())
-            session = prepare(root, notify=warn, runner=runner)
+            session = prepare(root, notify=warn, runner=runner, retain_failed=True)
             keep(session)
         except BaseException as error:
             status = UNAVAILABLE_EXIT if isinstance(error, InfrastructureUnavailableError) else 1
@@ -1744,18 +1877,29 @@ def command_env(root: Path, given: str | None) -> int:
     if sys.stdout.isatty():
         fail(
             "env prints the session's credentials; evaluate it instead of reading it:",
-            f'eval "$({MODULE} env)"',
+            f'exports=$({MODULE} env) && eval "$exports"',
         )
     namespace, ports = _recorded_or_given(root, given)
     if not namespace_exists(namespace):
         fail(f"session namespace {namespace} no longer exists; start a new session with {MODULE} up.")
-    stop_session_forwards(namespace)
     session = Session(root, namespace)
-    session.start_forwards(ports)
-    session.export_environment()
-    record = read_session_record(root)
-    if record is not None and record[0] == namespace:
-        write_session_record(root, namespace, session.ports())
+    try:
+        session.start_forwards(ports)
+        session.export_environment()
+        session.validate_services()
+        runner = kubectl("-n", namespace, "get", "deployment", "runner", "--ignore-not-found", "-o", "name")
+        if runner.returncode:
+            fail(f"could not inspect runner in {namespace}.")
+        if runner.stdout.strip():
+            session.validate_services(runner=True)
+        record = read_session_record(root)
+        if record is not None and record[0] == namespace:
+            write_session_record(root, namespace, session.ports())
+    except BaseException:
+        with suppress(OSError, LifecycleError):
+            session.stop_forwards()
+        session.report_recovery()
+        raise
     for key, value in session.exported.items():
         sys.stdout.write(f"export {key}={shlex.quote(value)}\n")
     # The forwards outlive this process on purpose: the shell uses them until stop.
@@ -2091,7 +2235,7 @@ def main(argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0915
         return UNAVAILABLE_EXIT
     except LifecycleError as error:
         report(error)
-        return 1
+        return error.status if isinstance(error, ChildCommandError) else 1
     except ArtifactError as error:
         warn(f"ERROR: {error}")
         return 1
