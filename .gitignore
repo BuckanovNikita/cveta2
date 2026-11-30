@@ -53,6 +53,7 @@ local/
 # Integration test artifacts
 tests/fixtures/data/coco8/images/
 tests/integration/.session
+tests/integration/.session-lock
 
 # Claude Code agent worktrees
 .claude/worktrees/

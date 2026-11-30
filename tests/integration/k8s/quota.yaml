@@ -17,8 +17,8 @@ spec:
     requests.cpu: "3100m"
     requests.memory: 6400Mi
     limits.memory: 17Gi
-    persistentvolumeclaims: "2"
-    requests.storage: 6Gi
+    persistentvolumeclaims: "3"
+    requests.storage: 7Gi
     requests.nvidia.com/gpu: "0"
 ---
 apiVersion: v1

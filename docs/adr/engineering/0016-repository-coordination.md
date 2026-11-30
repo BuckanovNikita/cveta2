@@ -15,3 +15,13 @@ The session-start script reports the current branch against local main, pending 
 ## Domain decisions
 
 Use the project vocabulary and flag a proposed change that conflicts with a recorded decision. The original rationale for the tracker status mapping is unknown. Snapshot domain guide (`docs/agents/domain.md`)
+
+A supervised acceptance attempt owns a detached checkout in its run directory.
+The checkout has its own Git metadata and is outside the registered developer
+worktrees. The user-systemd service owns checkout removal while active. Status
+can reconcile a stranded checkout once the service has stopped. Logs and
+receipts remain addressable by run ID across checkouts and retries.
+Live-session ownership binds the namespace UID and worktree identity. The
+default kept record is published by atomic rename. Handoff changes the
+namespace owner with a resource-version precondition. Agents can inspect
+inventory and queue state from another checkout.

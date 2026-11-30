@@ -35,4 +35,13 @@ fi
 if [ -s tests/integration/.session ]; then
     echo "  kept live session: $(sed -n 's/.*"namespace": *"\([^"]*\)".*/\1/p' tests/integration/.session) (lifecycle stop when it is yours and done)"
 fi
+python3 scripts/acceptance.py active 2>/dev/null || true
+if [ -x .venv/bin/python ] && command -v jq >/dev/null && command -v timeout >/dev/null; then
+    run=$(timeout 2 .venv/bin/python -m tests.integration.lifecycle status --json 2>/dev/null |
+        jq -r 'select(.state != "idle" and .state != "unknown") | "\(.run_id) (\(.state))"')
+    if [ -n "$run" ]; then
+        echo "  stand run: $run"
+    fi
+fi
+echo "  stand inventory: uv run --locked python -m tests.integration.lifecycle inventory"
 exit 0

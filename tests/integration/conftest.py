@@ -86,7 +86,7 @@ def _live_session(request: pytest.FixtureRequest, saved: dict[str, str]) -> Iter
     if refusal:
         pytest.fail(refusal, pytrace=False)
     os.environ[LIVE_EXPORTED_VARIABLE] = json.dumps(sorted(set(os.environ) - set(saved) | set(run.exported)))
-    _notify(request, f"live session {run.namespace} is ready")
+    _notify(request, f"live session {run.namespace} is ready (run {run.run_id})")
     try:
         yield run
     finally:

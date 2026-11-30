@@ -319,3 +319,156 @@ def test_live_mixed_sources_publish_exact_payload_and_reuse_completed_tasks(  # 
         # This exact object belongs to this case in the already owned run bucket.
         s3.delete_object(Bucket=bucket, Key=object_key)
         s3.close()
+
+
+@pytest.fixture(scope="module")
+def packaged_cveta2(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
+    """Install the built wheel separately and reuse the locked test dependencies."""
+    root = Path(__file__).resolve().parents[2]
+    scratch = tmp_path_factory.mktemp("packaged-cveta2")
+    subprocess.run(  # noqa: S603 - build the checkout under test
+        ["uv", "build", "--wheel", "--out-dir", str(scratch)],  # noqa: S607
+        cwd=root,
+        check=True,
+        timeout=120,
+    )
+    (wheel,) = scratch.glob("cveta2-*.whl")
+    installed = scratch / "installed"
+    subprocess.run(  # noqa: S603 - install the wheel under test
+        ["uv", "pip", "install", "--python", sys.executable, "--target", str(installed), "--no-deps", str(wheel)],  # noqa: S607
+        cwd=scratch,
+        check=True,
+        timeout=60,
+    )
+    return installed / "bin" / "cveta2", installed
+
+
+def _run_packaged_fetch(packaged: tuple[Path, Path], personal: Path, output: Path) -> subprocess.CompletedProcess[str]:
+    executable, installed = packaged
+    env = dict(os.environ, PYTHONPATH=str(installed))
+    env.pop("CVETA2_GLOBAL_CONFIG", None)
+    env.pop("CVETA2_CONFIG", None)
+    for target, source in (
+        ("AWS_ENDPOINT_URL_S3", "MINIO_ENDPOINT"),
+        ("AWS_ACCESS_KEY_ID", "MINIO_ACCESS_KEY"),
+        ("AWS_SECRET_ACCESS_KEY", "MINIO_SECRET_KEY"),
+        ("AWS_DEFAULT_REGION", "MINIO_REGION"),
+    ):
+        env[target] = os.environ[source]
+    return subprocess.run(  # noqa: S603 - installed entry point and run-owned files
+        [
+            str(executable),
+            "dataset",
+            "fetch",
+            "managed",
+            "--config",
+            str(personal),
+            "--output-dir",
+            str(output),
+            "--json",
+        ],
+        cwd=personal.parent,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=180,
+    )
+
+
+@pytest.mark.parametrize("scenario", ["normal", "ignored-tasks", "invalid-source"])
+def test_live_packaged_dataset_fetch(  # noqa: PLR0913, PLR0915, PLR0917 - one shared live CLI setup and its outcome assertions.
+    scenario: str,
+    tmp_path: Path,
+    packaged_cveta2: tuple[Path, Path],
+    clearml_run: RunSettings,
+    class_api: str,
+    reviewed_seed_project: ProjectInfo,
+) -> None:
+    project = reviewed_seed_project
+    with _make_sdk_client() as sdk:
+        tasks = {task.name: task.id for task in SdkCvatApiAdapter(sdk).get_project_tasks(project.id)}
+    expected_ids = set(tasks.values())
+    ignore = []
+    visible, silent = tasks["normal"], tasks["all-empty"]
+    if scenario == "ignored-tasks":
+        ignore = [{"id": visible}, {"id": silent, "silent": True}]
+        expected_ids -= {visible, silent}
+
+    sources = [{"name": "seed", "type": "cvat", "project": "seeded"}]
+    missing_uri = f"s3://{os.environ['MINIO_BUCKET']}/missing/{uuid4().hex}.csv"
+    if scenario == "invalid-source":
+        sources.append({"name": "missing", "type": "s3-csv", "uri": missing_uri})
+    cfg = make_integration_config()
+    shared = tmp_path / "project-config.yaml"
+    shared.write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": 1,
+                "cvat": {"host": cfg.host, "organization": cfg.organization},
+                "projects": {"seeded": {"id": project.id, "name": project.name, "ignore": ignore}},
+                "datasets": {
+                    "managed": {
+                        "sources": sources,
+                        "clearml": {
+                            "project": project_name(clearml_run.tag, "packaged-fetch"),
+                            "dataset": f"{clearml_run.tag}-{uuid4().hex[:8]}",
+                        },
+                        "api_url": class_api,
+                    }
+                },
+            }
+        )
+    )
+    personal = tmp_path / "personal.yaml"
+    personal.write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": 1,
+                "global_config": str(shared),
+                "cvat": {"username": cfg.username, "password": cfg.password},
+                "cache": {"images_root": str(tmp_path / "images")},
+            }
+        )
+    )
+    output = tmp_path / "fetched"
+    result = _run_packaged_fetch(packaged_cveta2, personal, output)
+    assert "Источник 'seed': CVAT" in result.stderr, (result.returncode, result.stdout, result.stderr)
+    assert "Отбор задач:" in result.stderr
+    assert "Обработка задач:" in result.stderr
+    if scenario == "invalid-source":
+        assert result.returncode != 0
+        assert not result.stdout.strip()
+        assert "Источник 'missing': S3 CSV" in result.stderr
+        assert f"Cannot read required S3 CSV source: {missing_uri}" in result.stderr
+        assert "saved to" not in result.stderr
+        assert "Выгрузка завершена" not in result.stderr
+        assert not (output / "dataset.csv").exists()
+        assert not (output / "source-snapshot.yaml").exists()
+        return
+
+    assert result.returncode == 0, result.stderr
+    payload = json.loads(result.stdout)
+    assert payload["parent_id"] is None
+    assert payload["directory"] == str(output)
+    (source,) = payload["sources"]
+    assert source["name"] == "seed"
+    assert set(source["fetched"]) == expected_ids
+    assert source["reused"] == source["skipped"] == []
+    snapshot = LocalSourceFiles().read_snapshot(output)
+    (seed,) = snapshot.sources
+    assert seed.project_id == project.id
+    assert {task.id for task in seed.tasks.values()} == expected_ids
+    rows = pd.read_csv(output / "dataset.csv", keep_default_na=False)
+    assert payload["rows"] == len(rows) > 0
+    assert set(rows["source_id"]) == {"seed"}
+    assert set(rows["source_task_id"]) <= expected_ids
+    assert f"Dataset CSV saved to {output / 'dataset.csv'}" in result.stderr
+    assert f"Source snapshot saved to {output / 'source-snapshot.yaml'}" in result.stderr
+    assert "Выгрузка завершена" in result.stderr
+    if scenario == "ignored-tasks":
+        assert "Пропускаем 1 задач(а) из ignore-списка:" in result.stderr
+        assert f"#{visible} 'normal'" in result.stderr
+        assert f"#{silent} 'all-empty'" not in result.stderr
+    else:
+        assert "из ignore-списка:" not in result.stderr

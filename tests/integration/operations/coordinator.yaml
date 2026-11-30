@@ -1,0 +1,35 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cveta2-coordination
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  namespace: cveta2-coordination
+  name: stand-registry
+data:
+  limit: "2"
+  runs: "{}"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  namespace: cveta2-coordination
+  name: stand-registry
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["stand-registry"]
+    verbs: ["get", "update"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    resourceNames: ["stand-admission"]
+    verbs: ["get", "update"]
+---
+apiVersion: coordination.k8s.io/v1
+kind: Lease
+metadata:
+  namespace: cveta2-coordination
+  name: stand-admission
+spec: {}

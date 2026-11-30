@@ -110,9 +110,38 @@ tasks:
     desc: Clean-tip checks, build, properties, preflight and full live coverage
     cmds:
       - task: _clean-tip
+      - python3 scripts/acceptance.py stage check
       - task: check
+      - python3 scripts/acceptance.py stage build
       - task: build
+      - python3 scripts/acceptance.py stage properties
       - task: properties
-      - task: infra-check
-      - "CVETA2_TASK_VERIFICATION=1 {{.RUN}} uv run --locked pytest --cov -n {{.TEST_WORKERS}} --dist loadgroup"
+      - python3 scripts/acceptance.py stage live-tests
+      - |
+        run_id=${CVETA2_ACCEPTANCE_RUN_ID:-${CVETA2_STAND_RUN_ID:-}}
+        if [ -n "$run_id" ]; then
+          {{.RUN}} uv run --locked python -m tests.integration.lifecycle admit "$run_id" --timeout 600 || exit "$?"
+        fi
+        {{.RUN}} uv run --locked python -m tests.integration.lifecycle check
+      - "CVETA2_TASK_VERIFICATION=1 {{.RUN}} bash scripts/acceptance_tests.sh -n {{.TEST_WORKERS}} --dist loadgroup"
       - task: _clean-tip
+
+  acceptance-submit:
+    desc: Submit a committed ref (default HEAD) to user-systemd
+    cmds:
+      - python3 scripts/acceptance.py submit {{.CLI_ARGS}}
+
+  acceptance-status:
+    desc: Read supervised acceptance status by run ID
+    cmds:
+      - python3 scripts/acceptance.py status {{.CLI_ARGS}}
+
+  acceptance-logs:
+    desc: Read supervised acceptance logs by run ID
+    cmds:
+      - python3 scripts/acceptance.py logs {{.CLI_ARGS}}
+
+  acceptance-cancel:
+    desc: Cancel supervised acceptance by run ID
+    cmds:
+      - python3 scripts/acceptance.py cancel {{.CLI_ARGS}}

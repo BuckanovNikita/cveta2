@@ -3,7 +3,7 @@
 - Before exploring product behavior, read the relevant terms in `GLOSSARY.md` and the decision for the operation in `docs/adr/`. For architecture, tests, packaging, releases or repository coordination, use `docs/adr/engineering/glossary.md` and `docs/adr/engineering/`.
 - Use the glossary's English terms in issues, code and tests, and its Russian equivalents in user guides. Check existing usage for unlisted terms. Snapshot examples describe the revision cited. Check current behavior in code and identify the affected ADR and rationale when proposing a different decision.
 - When filing a GitHub feature issue, including a child implementation ticket, fill in the Markdown body from `.github/ISSUE_TEMPLATE/feature.md`.
-- For GitHub issue triage, blockers, wayfinding or PR issue references, use `docs/agents/issue-tracker.md`. For a seeded integration session, wheel refresh or replay, use `docs/agents/kept-session.md`.
+- For GitHub issue triage, blockers, wayfinding or PR issue references, use `docs/agents/issue-tracker.md`. For stand discovery, admission waits, reconnects, wheel refresh or replay, use `docs/agents/kept-session.md`.
 
 ## Documentation
 
