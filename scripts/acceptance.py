@@ -13,6 +13,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 import uuid
 from contextlib import suppress
 from datetime import UTC, datetime
@@ -21,6 +22,11 @@ from time import sleep
 
 RUN_DIR = "CVETA2_ACCEPTANCE_RUN_DIR"
 RUN_ID = "CVETA2_ACCEPTANCE_RUN_ID"
+
+
+def new_run_id() -> str:
+    """Generate a timestamped run ID that can be fenced after pruning."""
+    return f"{time.time_ns() // 1_000_000:012x}{uuid.uuid4().hex[:20]}"
 
 
 def now() -> str:
@@ -68,10 +74,10 @@ def clean(checkout: Path, sha: object) -> None:
         raise RuntimeError("Acceptance checkout is dirty")
 
 
-def cleanup(run: Path) -> str:
+def cleanup(run: Path, *, namespace_pending: bool) -> str:
     checkout = run / "checkout"
     try:
-        for name in (".cache/session-results", ".coverage"):
+        for name in (".cache/session-results", ".cache/session-evidence", ".coverage"):
             source = checkout / name
             destination = run / source.name
             if source.is_dir():
@@ -88,6 +94,8 @@ def cleanup(run: Path) -> str:
             ):
                 print(f"Runner artifact {artifact} has not been published. Retaining checkout.", file=sys.stderr)
                 return "incomplete"
+        if namespace_pending:
+            return "incomplete"
         if checkout.exists():
             shutil.rmtree(checkout)
     except (OSError, ValueError) as error:
@@ -98,12 +106,17 @@ def cleanup(run: Path) -> str:
 
 def read_evidence(run: Path) -> dict[str, object]:
     evidence: dict[str, object] = {}
-    for name in ("namespace", "cases", "test-exit", "teardown"):
+    for name in ("namespace", "cases", "test-exit", "setup-exit", "teardown"):
         path = run / f"{name}.json"
         if path.exists():
             evidence.update(read_json(path))
     logfile = run / "run.log"
-    if "teardown" not in evidence and logfile.exists() and evidence.get("namespace"):
+    if (
+        "teardown" not in evidence
+        and "namespace_uid" not in evidence
+        and logfile.exists()
+        and evidence.get("namespace")
+    ):
         marker = f"==> live session {evidence['namespace']}: "
         with logfile.open(encoding="utf-8", errors="replace") as stream:
             for line in stream:
@@ -120,8 +133,9 @@ def finish(run: Path, outcome: str, exit_status: int | None) -> dict[str, object
     receipt.update(read_evidence(run))
     if "test_exit_status" not in receipt:
         receipt["test_exit_status"] = None
-    receipt.setdefault("teardown", "unverified")
-    checkout_cleanup = cleanup(run)
+    namespace_pending = bool(receipt.get("namespace")) and receipt.get("teardown") != "complete"
+    receipt.setdefault("teardown", "incomplete" if namespace_pending else "unverified")
+    checkout_cleanup = cleanup(run, namespace_pending=namespace_pending)
     if checkout_cleanup != "complete" and outcome != "interrupted":
         outcome = "incomplete"
     receipt.update(outcome=outcome, exit_status=exit_status, finished_at=now(), checkout_cleanup=checkout_cleanup)
@@ -193,7 +207,7 @@ def submit(ref: str) -> str:
     for previous in root.glob("*/run.json"):
         if not (previous.parent / "result.json").exists() and read_json(previous).get("sha") == sha:
             status(previous.parent)
-    run = root / uuid.uuid4().hex
+    run = root / new_run_id()
     run.mkdir(mode=0o700, parents=True)
     with (run / "submit.lock").open("a") as lock, (run / "run.log").open("ab") as log:
         fcntl.flock(lock, fcntl.LOCK_EX)

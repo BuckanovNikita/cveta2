@@ -64,7 +64,9 @@ running. The log, live pytest outcomes, coverage data when available and
 terminal receipt are stored under `acceptance/RUN_ID/` in the state directory.
 Read status again after a host restart to reconcile a stranded run. Inspect
 the live stand inventory for abandoned resources before retrying. Submit the
-same full SHA to retry with a new run ID. The foreground
+same full SHA to retry with a new run ID. A receipt with incomplete namespace
+teardown retains the checkout and collected diagnostics. Use its namespace
+and UID to reconcile the session before retiring that checkout. The foreground
 `uv run --locked task acceptance` remains available.
 
 ## Verify managed dataset fetch
@@ -112,14 +114,19 @@ The worker renews its queue entry while building and waiting. A request whose
 worker stops renewing expires without blocking the next waiter indefinitely.
 
 Supervised acceptance queues at the live stage before its read-only preflight.
-The preflight and fixture use the same acceptance run ID. A foreground run
-can also reserve capacity before invoking acceptance.
+The preflight and fixture use the same acceptance run ID. To have foreground
+acceptance wait for admission at the live stage, give it a fresh run ID.
 
 ```bash
-export CVETA2_STAND_RUN_ID="$RUN_ID"
-session admit "$RUN_ID" --timeout 600
-uv run --locked task acceptance
+run_id=$(session new-run-id) &&
+  CVETA2_STAND_RUN_ID="$run_id" uv run --locked task acceptance
 ```
+
+The test launcher renews the reservation until the live fixture claims it,
+including while workers run earlier tests. Terminal stand status is kept for
+up to 24 hours and at most 256 entries. The coordinator rejects replay of
+pruned IDs. Use a fresh ID for a new attempt and use `acceptance-status` for
+the durable receipts of supervised attempts.
 
 After handoff, use the explicit namespace from the destination checkout. Use
 the runner's `--namespace` option before `--`. Legacy records remain available

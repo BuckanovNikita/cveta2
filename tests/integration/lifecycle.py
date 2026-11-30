@@ -77,6 +77,7 @@ from pathlib import Path
 from types import FrameType, ModuleType
 from typing import Any, NoReturn, cast
 
+from scripts.acceptance import RUN_DIR, new_run_id, write_json
 from tests.integration.session_artifact import Artifact, ArtifactError, runner_artifact
 
 CONTEXT = "docker-desktop"
@@ -1062,6 +1063,7 @@ class Session:
     started_at: float = field(default_factory=time.monotonic)
     evidence_id: str = field(default_factory=lambda: secrets.token_hex(8))
     namespace_uid: str | None = None
+    create_attempted: bool = False
     borrowed_ports: dict[str, int] = field(default_factory=dict)
 
     def capture_evidence(self, stage: str) -> None:
@@ -1215,20 +1217,29 @@ class Session:
                 reg.RETAIN: "automatic",
                 "cveta2-integration/git-sha": run["git_sha"],
             }
+        self.record_namespace()
+        self.create_attempted = True
         try:
-            kubectl_ok("create", "-f", "-", stdin=json.dumps(namespace), what=f"creating namespace {self.namespace}")
+            created = kubectl_ok(
+                "create",
+                "-f",
+                "-",
+                "-o",
+                "json",
+                stdin=json.dumps(namespace),
+                what=f"creating namespace {self.namespace}",
+            )
         except BaseException:
             # The server may have accepted a create that failed, timed out or
             # was interrupted on this side: own it only if it carries our token.
             self.created = self._carries_token()
             raise
         self.created = True
+        meta = json.loads(created)["metadata"]
+        self.namespace_uid = meta["uid"]
+        self.record_namespace()
         if self.run_id:
-            meta = reg.metadata(self.namespace)
-            if meta is None:
-                fail(f"{self.namespace} disappeared before its ownership could be recorded")
             reg.verify(self.root, meta, self.token)
-            self.namespace_uid = meta["uid"]
             reg.transition(
                 self.root, self.run_id, {"provisioning"}, namespace=self.namespace, namespace_uid=meta["uid"]
             )
@@ -1282,6 +1293,19 @@ class Session:
             except LifecycleError as error:
                 warn(str(error))
 
+    def record_namespace(self) -> None:
+        if run_dir := os.environ.get(RUN_DIR):
+            write_json(
+                Path(run_dir) / "namespace.json", {"namespace": self.namespace, "namespace_uid": self.namespace_uid}
+            )
+
+    def record_setup_failure(self, error: BaseException) -> None:
+        if self.created:
+            self.capture_evidence("failure")
+        if isinstance(error, ChildCommandError) and (run_dir := os.environ.get(RUN_DIR)):
+            with suppress(OSError):
+                write_json(Path(run_dir) / "setup-exit.json", {"setup_exit_status": error.status})
+
     def _carries_token(self) -> bool:
         """Whether the namespace exists and carries this session's token label."""
         try:
@@ -1290,15 +1314,20 @@ class Session:
             result = None
         if result is None or (result.returncode != 0 and "notfound" not in result.stderr.lower().replace(" ", "")):
             warn(f"WARNING: could not check whether namespace {self.namespace} was created; it is not deleted.")
-            warn(f"         If it exists with label {SESSION_TOKEN_LABEL}={self.token}: {MODULE} stop {self.namespace}")
+            warn(f"         Inspect ownership before retrying: {MODULE} stop {self.namespace}")
             return False
         if result.returncode != 0:
             return False
         try:
-            labels = json.loads(result.stdout).get("metadata", {}).get("labels") or {}
-        except (json.JSONDecodeError, AttributeError):
+            meta = json.loads(result.stdout)["metadata"]
+            if meta.get("labels", {}).get(SESSION_TOKEN_LABEL) != self.token:
+                return False
+            self.namespace_uid = meta["uid"]
+        except (json.JSONDecodeError, KeyError, AttributeError):
             return False
-        return bool(labels.get(SESSION_TOKEN_LABEL) == self.token)
+        with suppress(OSError):
+            self.record_namespace()
+        return True
 
     def deploy(self) -> None:
         kubectl_ok(
@@ -1499,6 +1528,22 @@ except (TimeoutError, urllib.error.URLError) as error:
     # -- teardown ---------------------------------------------------------
 
     def stop(self) -> int:
+        """Record complete teardown after observing that the namespace is absent."""
+        run_dir = os.environ.get(RUN_DIR)
+        status = 1
+        try:
+            status = self._stop()
+            if run_dir and not self.created and self.create_attempted and namespace_exists(self.namespace):
+                status = 1
+            return status
+        finally:
+            if run_dir and self.create_attempted:
+                try:
+                    write_json(Path(run_dir) / "teardown.json", {"teardown": "incomplete" if status else "complete"})
+                except OSError:
+                    warn(f"Could not persist teardown evidence for {self.namespace}.")
+
+    def _stop(self) -> int:
         """Delete exactly this namespace and stop its port-forwards.
 
         The delete request goes out first: an interrupted pytest worker may be
@@ -1630,7 +1675,7 @@ def prepare(  # noqa: C901 - owns admission, setup and rollback for one session.
     if keep_data() and runner is None:
         refuse_kept_session(root)
         runner = runner_artifact(root, None, env=child_env())
-    run_id = os.environ.get("CVETA2_ACCEPTANCE_RUN_ID") or os.environ.get(reg.RUN_VARIABLE) or secrets.token_hex(12)
+    run_id = os.environ.get("CVETA2_ACCEPTANCE_RUN_ID") or os.environ.get(reg.RUN_VARIABLE) or new_run_id()
     timeout = check_timeout() if task_driven else wait_timeout()
     accepted_id = reg.submit(root, run_id, timeout, default=keep_data())
     if accepted_id != run_id:
@@ -1651,6 +1696,7 @@ def prepare(  # noqa: C901 - owns admission, setup and rollback for one session.
     try:
         session.up()
     except BaseException as setup_error:
+        session.record_setup_failure(setup_error)
         unavailable: InfrastructureUnavailableError | None = None
         if not session.created:
             with suppress(LifecycleError):
@@ -1762,7 +1808,8 @@ def run_status(root: Path, run_id: str | None = None, *, deadline: float = math.
         ]
         if local:
             run_id = max(local, key=lambda r: r["arrival"])["run_id"]
-    result = runs.get(run_id, {"state": "idle"}).copy()
+    missing = {"state": "idle"} if run_id is None else {"state": "unknown", "run_id": run_id}
+    result = runs.get(run_id, missing).copy()
     result["capacity"] = {"limit": limit, "in_use": sum(r["state"] in reg.ACTIVE for r in runs.values())}
     for position, run in enumerate(reg.queue(runs), 1):
         if run["run_id"] == run_id:
@@ -1794,8 +1841,8 @@ def observe(root: Path, run_id: str, timeout: float | None) -> int:
             return 0
         if state in {"failed", "failed_retained"}:
             return int(result.get("exit_status", 1))
-        if state == "idle":
-            fail(f"unknown run {run_id}")
+        if state in {"idle", "unknown"}:
+            fail(f"unknown or pruned run {run_id}")
         if state in registry().TERMINAL or time.monotonic() >= deadline:
             return UNAVAILABLE_EXIT
         time.sleep(min(POLL_SECONDS, max(0, deadline - time.monotonic())))
@@ -1823,7 +1870,7 @@ def namespace_operation(root: Path, given: str | None) -> Iterator[None]:
 def command_up(root: Path, artifact: str | None) -> int:
     reg = registry()
     refuse_kept_session(root)
-    run_id = reg.submit(root, secrets.token_hex(12), wait_timeout(), default=True)
+    run_id = reg.submit(root, new_run_id(), wait_timeout(), default=True)
     sys.stdout.write(run_id + "\n")
     sys.stdout.flush()
     state_root = stand_state_dir()
@@ -2159,6 +2206,16 @@ def _dispatch_registry(args: argparse.Namespace, root: Path) -> int:  # noqa: C9
 
 
 def _dispatch(args: argparse.Namespace, root: Path) -> int:  # noqa: PLR0911
+    if args.command == "new-run-id":
+        sys.stdout.write(new_run_id() + "\n")
+        return 0
+    if args.command == "exec-reserved":
+        argv = args.argv[1:] if args.argv[:1] == ["--"] else args.argv
+        if not argv:
+            fail("exec-reserved requires a command")
+        with registry().reservation_heartbeat(root, args.run_id):
+            status = call(argv, cwd=root)
+            return status if status >= 0 else 128 - status
     if args.command == "check":
         check_infrastructure(root)
         log("AVAILABLE: infrastructure preflight passed; no resources created")
@@ -2191,6 +2248,10 @@ def main(argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0915
     status.add_argument("--json", action="store_true")
     status.add_argument("run_id", nargs="?")
     commands.add_parser("inventory")
+    commands.add_parser("new-run-id", help="mint an ID for foreground acceptance")
+    reserved = commands.add_parser("exec-reserved")
+    reserved.add_argument("run_id")
+    reserved.add_argument("argv", nargs=argparse.REMAINDER)
     handoff = commands.add_parser("handoff")
     handoff.add_argument("namespace")
     handoff.add_argument("checkout", type=Path)

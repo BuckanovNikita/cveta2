@@ -19,6 +19,7 @@ from tests.integration import lifecycle as lc
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
+    from contextlib import AbstractContextManager
 
 Document = dict[str, Any]
 Runs = dict[str, Document]
@@ -41,6 +42,8 @@ TERMINAL = {"cancelled", "expired", "failed", "released"}
 INTERVAL = 20
 TTL = 180
 QUEUE_TTL = 600
+TERMINAL_LIMIT = 256
+HISTORY_SECONDS = 24 * 60 * 60
 
 
 def owner(root: Path) -> str:
@@ -55,17 +58,51 @@ def snapshot(deadline: float | None = None) -> tuple[Document, Runs, int]:
     return doc, json.loads(data["runs"]), int(data["limit"])
 
 
-def change[T](update: Callable[[Runs, int], T], *, before_write: Callable[[], None] | None = None) -> T:
+def issued_ms(run_id: str) -> int:
+    if len(run_id) != 32 or any(char not in "0123456789abcdef" for char in run_id):
+        return 0
+    return int(run_id[:12], 16)
+
+
+def prune(runs: Runs, retired_through: int, now: float) -> int:
+    terminal = [run for run in runs.values() if run["state"] in TERMINAL]
+    for run in terminal:
+        run.setdefault("finished_at", now)
+    terminal.sort(key=lambda run: (run["finished_at"], run["arrival"], run["run_id"]), reverse=True)
+    for position, run in enumerate(terminal):
+        if position >= TERMINAL_LIMIT or now - run["finished_at"] >= HISTORY_SECONDS:
+            run_id = run["run_id"]
+            issued = issued_ms(run_id)
+            if issued <= int((now + 60) * 1000):
+                retired_through = max(retired_through, issued)
+            del runs[run_id]
+    return retired_through
+
+
+def change[T](
+    update: Callable[[Runs, int], T],
+    *,
+    before_write: Callable[[], None] | None = None,
+    submitted_id: str | None = None,
+) -> T:
     for _ in range(12):
         doc, runs, limit = snapshot(time.monotonic() + 10)
+        data = doc["data"]
         before = json.dumps(runs, sort_keys=True)
+        retired = int(data.get("retired-through-ms", "0"))
+        now = time.time()
+        if submitted_id is not None and submitted_id not in runs:
+            issued = issued_ms(submitted_id)
+            if not max(retired, int((now - HISTORY_SECONDS) * 1000)) < issued <= int((now + 60) * 1000):
+                lc.fail("run ID is expired, retired or invalid; mint a fresh ID with lifecycle new-run-id")
         value = update(runs, limit)
+        cutoff = prune(runs, retired, now)
         after = json.dumps(runs, sort_keys=True)
-        if before == after:
+        if before == after and cutoff == retired:
             return value
         if before_write is not None:
             before_write()
-        doc["data"]["runs"] = after
+        data.update(runs=after, **{"retired-through-ms": str(cutoff)})
         result = lc.kubectl("-n", COORDINATOR, "--request-timeout=5s", "replace", "-f", "-", stdin=json.dumps(doc))
         if result.returncode == 0:
             return value
@@ -134,7 +171,7 @@ def queue(runs: Runs) -> list[Document]:
 
 
 def owned(run: Document | None, root: Path) -> None:
-    if not run or run["owner"] != owner(root):
+    if not run or run.get("owner") != owner(root):
         lc.fail("the run is owned by a different checkout, or its identity is unknown")
 
 
@@ -168,7 +205,7 @@ def submit(root: Path, run_id: str, timeout: float | None, *, default: bool = Fa
         }
         return run_id
 
-    return change(update)
+    return change(update, submitted_id=run_id)
 
 
 def reconcile(runs: Runs, namespaces: list[Document]) -> None:
@@ -238,20 +275,31 @@ def try_admit(root: Path, run_id: str, runs: Runs, limit: int) -> tuple[str, str
     return str(run["state"]), reason
 
 
+def queue_heartbeat(root: Path, run_id: str) -> AbstractContextManager[None]:
+    return _heartbeat(root, run_id, state="queued")
+
+
+def reservation_heartbeat(root: Path, run_id: str) -> AbstractContextManager[None]:
+    return _heartbeat(root, run_id, state="reserved")
+
+
 @contextmanager
-def queue_heartbeat(root: Path, run_id: str) -> Iterator[None]:
+def _heartbeat(root: Path, run_id: str, *, state: str) -> Iterator[None]:
     stopped = threading.Event()
 
     def renew(runs: Runs, _limit: int) -> bool:
         run = runs.get(run_id)
         owned(run, root)
         assert run is not None
-        if run["state"] != "queued":
+        if run["state"] != state:
             return False
         reconcile({run_id: run}, [])
-        if run["state"] != "queued":
+        if run["state"] != state:
             return False
-        run["queue_expires"] = time.time() + QUEUE_TTL
+        if state == "reserved":
+            run["expires"] = time.time() + TTL
+        else:
+            run["queue_expires"] = time.time() + QUEUE_TTL
         return True
 
     def heartbeat() -> None:
@@ -260,8 +308,10 @@ def queue_heartbeat(root: Path, run_id: str) -> Iterator[None]:
                 if not change(renew):
                     return
             except lc.LifecycleError as error:
-                lc.warn(f"{run_id}: queue renewal failed: {error}")
+                lc.warn(f"{run_id}: {state} renewal failed: {error}")
 
+    if state == "reserved" and not change(renew):
+        lc.fail(f"{run_id}: reservation unavailable before starting tests")
     threading.Thread(target=heartbeat, daemon=True).start()
     try:
         yield
@@ -303,8 +353,9 @@ def admit(root: Path, run_id: str, notify: Callable[[str], None]) -> None:
 
 def transition(root: Path, run_id: str, expected: set[str], **fields: Any) -> Document:
     def update(runs: Runs, _limit: int) -> Document:
-        run = runs[run_id]
+        run = runs.get(run_id)
         owned(run, root)
+        assert run is not None
         if run["state"] not in expected:
             lc.fail(f"{run_id}: expected {', '.join(expected)}, found {run['state']}")
         if run["state"] in ACTIVE and run["namespace"]:
