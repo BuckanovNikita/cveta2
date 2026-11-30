@@ -12,8 +12,8 @@ from cveta2.adapters.config.project import _shared_policy_lock, read_config
 from cveta2.adapters.config.projects_cache import load_projects_cache
 from cveta2.adapters.config.settings import CvatConfig, get_projects_cache_path
 from cveta2.adapters.files.cache_folders import CacheFolderRootError
+from cveta2.domain.configuration.models import ConfigurationError
 from cveta2.domain.errors import CvatApiError, Cveta2Error
-from cveta2.domain.managed.models import ManagedError
 from cveta2.domain.models import ProjectInfo
 from cveta2.interfaces.cli import CliApp
 from cveta2.interfaces.commands.setup import run_setup, validate_setup_request
@@ -269,7 +269,7 @@ def test_from_cvat_removes_the_new_global_file_when_attach_fails(tmp_path: Path)
     before = cfg.read_bytes()
     target = tmp_path / "team.yaml"
     _, patch = connected()
-    with patch, pytest.raises(ManagedError, match="cannot be attached"):
+    with patch, pytest.raises(ConfigurationError, match="cannot be attached"):
         from_cvat(cfg, target, "--host", _HOST)
     assert not target.exists()
     assert cfg.read_bytes() == before
@@ -286,7 +286,7 @@ def test_from_cvat_does_not_warn_about_the_address_when_attach_fails(
     if target_state == "existing":
         team(target)
     _, patch = connected()
-    with patch, pytest.raises(ManagedError, match="cannot be attached"):
+    with patch, pytest.raises(ConfigurationError, match="cannot be attached"):
         from_cvat(cfg, target, "--host", _HOST)
     assert cfg.read_bytes() == before  # the personal address is still there
     assert not any("отличался" in message for message in capture_logs)
@@ -456,7 +456,7 @@ def test_from_cvat_flag_that_differs_from_the_existing_target_is_refused_before_
 
 def test_from_cvat_invalid_existing_target_stops_before_login(tmp_path: Path) -> None:
     target = write_config_yaml(tmp_path / "team.yaml", schema_version=1, cvat={"host": "ftp://x"})
-    message = refused(tmp_path, standalone(tmp_path), *_t(tmp_path))  # a ManagedError, caught as Cveta2Error
+    message = refused(tmp_path, standalone(tmp_path), *_t(tmp_path))  # a ConfigurationError, caught as Cveta2Error
     assert str(target.resolve()) in message
     assert "cvat.host" in message
 
@@ -637,7 +637,7 @@ def test_from_cvat_overrides_warning_names_a_command_that_removes_them(tmp_path:
     with patch:
         from_cvat(cfg, target, "--host", _HOST, "--organization", _ORG)
     assert len([message for message in capture_logs if _STRAY_OVERRIDES in message]) == 1
-    with pytest.raises(ManagedError, match="которых нет в общей конфигурации"):
+    with pytest.raises(ConfigurationError, match="которых нет в общей конфигурации"):
         run(cfg, "--list")
     run(cfg, "--project", "ghost", "--unset", "publication")
     assert "overrides" not in read_config(cfg)
@@ -648,7 +648,7 @@ def test_from_cvat_attach_failure_keeps_an_existing_file(tmp_path: Path) -> None
     target = _existing(tmp_path)
     cfg = write_config_yaml(tmp_path / "config.yaml", cvat=_CREDENTIALS, extra=1)
     _, patch = connected()
-    with patch, pytest.raises(ManagedError, match="cannot be attached"):
+    with patch, pytest.raises(ConfigurationError, match="cannot be attached"):
         from_cvat(cfg, target)
     assert target.is_file()
     assert "project-7" in project_ids(target)
@@ -662,7 +662,7 @@ def test_from_cvat_stops_while_another_writer_holds_the_lock(tmp_path: Path) -> 
     with (
         patch,
         _shared_policy_lock(target.resolve()),
-        pytest.raises(ManagedError, match="another writer may be active"),
+        pytest.raises(ConfigurationError, match="another writer may be active"),
     ):
         from_cvat(cfg, target)
     assert target.read_bytes() == before
@@ -703,7 +703,7 @@ def test_from_cvat_lost_race_never_removes_the_other_writers_file(
     cfg = write_config_yaml(tmp_path / "config.yaml", cvat=_CREDENTIALS, extra=1)
     target = tmp_path / "team.yaml"
     _, patch = connected()
-    with patch, pytest.raises(ManagedError, match="cannot be attached"):
+    with patch, pytest.raises(ConfigurationError, match="cannot be attached"):
         from_cvat(cfg, target, "--host", _HOST, "--organization", _ORG)
     assert target.is_file()
     assert set(project_ids(target)) == {"retail", "project-7", "project-9"}
@@ -715,7 +715,7 @@ def test_from_cvat_lost_race_to_another_server_is_refused(tmp_path: Path, monkey
     cfg = standalone(tmp_path)
     personal = cfg.read_bytes()
     _, patch = connected()
-    with patch, pytest.raises(ManagedError, match="differs from the address this command listed"):
+    with patch, pytest.raises(ConfigurationError, match="differs from the address this command listed"):
         from_cvat(cfg, target, "--host", _HOST, "--organization", _ORG)
     assert [target.read_bytes()] == racer_bytes
     assert cfg.read_bytes() == personal

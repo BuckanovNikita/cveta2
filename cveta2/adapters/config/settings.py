@@ -27,12 +27,18 @@ from cveta2.application.settings import (
     _none_if_falsy,
 )
 from cveta2.domain.cache_folders import encode_cache_component
+from cveta2.domain.configuration.models import (
+    ConfigurationError,
+    CvatIdentity,
+    MigrationRequired,
+    ProjectConfig,
+    ProjectDefinition,
+)
 from cveta2.domain.errors import (
     Cveta2Error,
     InteractiveModeRequiredError,
     MissingCredentialsError,
 )
-from cveta2.domain.managed.models import CvatIdentity, ManagedError, MigrationRequired, ProjectConfig, ProjectDefinition
 
 CONFIG_DIR = Path.home() / ".config" / "cveta2"
 CONFIG_PATH = CONFIG_DIR / "config.yaml"
@@ -226,7 +232,7 @@ def _split_cache_policy(
             if policy:
                 selected_project = shared.projects.get(name)
                 if selected_project is None:
-                    raise ManagedError(f"Unknown shared project: {name}")
+                    raise ConfigurationError(f"Unknown shared project: {name}")
                 if loaded is None:
                     changed = {key: value for key, value in policy.items() if value != getattr(selected_project, key)}
                 else:
@@ -288,7 +294,7 @@ def _save_shared_section(
         default: object = None if field == "sync_root" else []
         unknown = set(values) - set(shared.projects)
         if unknown:
-            raise ManagedError(f"Unknown shared projects: {sorted(unknown)}")
+            raise ConfigurationError(f"Unknown shared projects: {sorted(unknown)}")
         if snapshot is None:
             for key, project in shared.projects.items():
                 value = values.get(key, default)
@@ -370,7 +376,9 @@ class SectionConfig(BaseModel):
         """Return the key for an explicit write, refusing another project's binding."""
         keys = self.project_keys(name, project_id)
         if not keys:
-            raise ManagedError(f"Configure a separate project key for CVAT ID {project_id} before saving its settings.")
+            raise ConfigurationError(
+                f"Configure a separate project key for CVAT ID {project_id} before saving its settings."
+            )
         return keys[0]
 
     def _remember_shared(self, raw: ProjectConfig) -> None:
@@ -529,7 +537,9 @@ class CvatConfig(BaseModel):
             if (env_cfg.host and env_cfg.host != identity.host) or (
                 env_cfg.organization is not None and env_cfg.organization != identity.organization
             ):
-                raise ManagedError("CVAT identity environment overrides conflict with shared project configuration")
+                raise ConfigurationError(
+                    "CVAT identity environment overrides conflict with shared project configuration"
+                )
             if (file_cfg.host or file_cfg.organization) and path not in _ADDRESS_WARNED:
                 _ADDRESS_WARNED.add(path)
                 logger.warning(
@@ -560,7 +570,7 @@ class CvatConfig(BaseModel):
 
         shared = optional_project_config(path)
         if shared is not None and (self.host != shared.cvat.host or self.organization != shared.cvat.organization):
-            raise ManagedError("CVAT identity must be changed in shared project configuration")
+            raise ConfigurationError("CVAT identity must be changed in shared project configuration")
         # An empty host is never written: readers treat it as absent, so the key would only add noise.
         cvat_data: dict[str, str | float] = {"host": self.host} if shared is None and self.host else {}
         if self.organization and shared is None:

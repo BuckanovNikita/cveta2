@@ -125,29 +125,7 @@
 
 ## v0.23.0 (2026-11-30)
 
-### Documentation
-
-- **dataset**: Describe dataset fetch progress output
-  ([#203](https://github.com/BuckanovNikita/cveta2/pull/203),
-  [`be50cd4`](https://github.com/BuckanovNikita/cveta2/commit/be50cd48188b147c3072ee770eb1d74b345b4cdf))
-
-### Features
-
-- **dataset**: Log saved files and total time of dataset fetch
-  ([#203](https://github.com/BuckanovNikita/cveta2/pull/203),
-  [`be50cd4`](https://github.com/BuckanovNikita/cveta2/commit/be50cd48188b147c3072ee770eb1d74b345b4cdf))
-
-- **dataset**: Report dataset fetch progress like fetch
-  ([#203](https://github.com/BuckanovNikita/cveta2/pull/203),
-  [`be50cd4`](https://github.com/BuckanovNikita/cveta2/commit/be50cd48188b147c3072ee770eb1d74b345b4cdf))
-
-- **dataset**: Report per-source progress and timings in dataset fetch
-  ([#203](https://github.com/BuckanovNikita/cveta2/pull/203),
-  [`be50cd4`](https://github.com/BuckanovNikita/cveta2/commit/be50cd48188b147c3072ee770eb1d74b345b4cdf))
-
-- **dataset**: Warn about ignore-list tasks in dataset fetch like fetch
-  ([#203](https://github.com/BuckanovNikita/cveta2/pull/203),
-  [`be50cd4`](https://github.com/BuckanovNikita/cveta2/commit/be50cd48188b147c3072ee770eb1d74b345b4cdf))
+[Git tag v0.23.0](https://github.com/BuckanovNikita/cveta2/tree/v0.23.0)
 
 
 ## v0.22.0 (2026-11-30)
@@ -164,20 +142,6 @@
 - Record documentation conventions for agents
   ([#200](https://github.com/BuckanovNikita/cveta2/pull/200),
   [`9eb41cf`](https://github.com/BuckanovNikita/cveta2/commit/9eb41cffe4a3c67386e38f46b22a1451b32b01e1))
-
-### Features
-
-- **dataset**: Resolve source overlaps by task ID, then by source order
-  ([#201](https://github.com/BuckanovNikita/cveta2/pull/201),
-  [`4b9c119`](https://github.com/BuckanovNikita/cveta2/commit/4b9c119c8770cdcea1749300691de500055f9c92))
-
-### Breaking Changes
-
-- **dataset**: Datasets.<name>.overlaps is removed from the global configuration. A shared file that
-  still has it fails with "Invalid shared project configuration <path>; fields:
-  datasets.<name>.overlaps"; delete the key. The order of datasets.<name>.sources now decides
-  overlaps without task IDs.
-
 
 ## v0.21.0 (2026-11-29)
 
@@ -228,29 +192,14 @@
 - **config**: Leave a personal file the strict reader refuses out of the cache-path cleanup
   (`1a0152290e9e032ef18c64fed1f58de61f5556b4`)
 
-- **config**: Make the migration backup durable and require a regular global file
+- **config**: Require a regular global file
   (`ba6f7ebf3dd312783f93fa175cce6dc7b8c07bf2`)
-
-- **config**: Name a file a global configuration by its shape only
-  (`c7f0fdd75be67849b574d8c12364040857c7ee14`)
-
-- **config**: Name the migration backup without a content hash
-  (`cdd9709de0f0c6c721aba3e928c506632587111c`)
-
-- **config**: Never migrate a file shaped like a global configuration
-  (`76076e92e22ee6caab924507b14767c35acb1b4b`)
-
-- **config**: Refuse old personal layouts on every Python API route
-  (`caa86c3706f3c85f0d4500f2385d808f3cff7eb5`)
 
 - **config**: Remove a new global file after a failed attach only while it is still the one created
   (`512e998bac4f195899bc1a1684bb6dd01921704e`)
 
 - **config**: Say what to do with a lock only when the lock exists
   (`8acf1070a8dd0d905725897518857e53170af049`)
-
-- **config**: Treat a file as old only by its layout, not by odd keys
-  (`c288b0b92f469ee05c86995f05eabb903af14a46`)
 
 - **convert**: Apply the folder rules to a search directory written with .. or as a relative path
   (`1e4264891bc40af7bc79885f10b85508f92a05ad`)
@@ -336,15 +285,6 @@
 - **cache**: State exactly what the folder guards cover after the final review
   (`c1577fd7b7cbc87b5af4f313bd09a22b813fe199`)
 
-- **config**: Align the migration docs with the code
-  (`4b533090b7de4948907e097c248bd717091c90b1`)
-
-- **config**: Document the one-step migration of the personal configuration
-  (`97bf00fcef78f9ca7a432aa3c185985371b26f5e`)
-
-- **config**: Quote the migration diagnostics completely
-  (`1e6f6b3bce0d72fa1be18c02321c0054d814bdb3`)
-
 - **config**: Scope the suppressed leftover-paths warning to commands other than doctor
   (`c803c406eed05eee30956b7b8142fb436900a224`)
 
@@ -353,9 +293,6 @@
 
 - **convert**: Say which directories the unreadable directory warning names
   (`10150a70d6b0aec3c6c3e20f935b568c39a3d567`)
-
-- **dataset**: Name the shared cache folder in the unusable local root error
-  (`44830b8e2ecdf5754abddac33be6ecb4c314d17a`)
 
 - **doctor**: Say the depth warning comes for every directory at the limit
   (`b48702995eb4814bd59e8d07874ed88a3c496ba6`)
@@ -395,23 +332,11 @@
 - **config**: Add missing project definitions to a global file under its lock
   (`166207f9cf7d2a3e68c45ac2c4339b5218520aca`)
 
-- **config**: Build a current personal file from the migration keep-list
-  (`63fc8c2df6a2d0f1376226046c7a8179c73b2e07`)
-
 - **config**: Create a global file with definitions and shared cache folders
   (`13e6ebb68d93021634184a1eb0c09373c0204586`)
 
 - **config**: Key new project definitions by one rule
   (`6119443e8e208143b11a1b7cbfed66173fbfff72`)
-
-- **config**: Migrate an old personal configuration before every command
-  (`e8957175d6883c1325a1ecd008cdca66011dbc97`)
-
-- **config**: Migrate an old personal file in place with a private backup
-  (`8637a22c32f446fc23731754b2abbbcaca33563b`)
-
-- **config**: Refuse older personal layouts in the Python API with MigrationRequired
-  (`9cf42f042bf983bc91a3bf746a2a6d4b47c09282`)
 
 - **config**: Remove personal cache paths once the global file lists cache folders
   (`ad38c325fbdce88b64c0df95b413422bb2dc2ecd`)
@@ -422,9 +347,6 @@
 - **config**: Resolve shared cache folders from the selected global file
   (`fcb8beab8ec02bde7eb93c62c3c26a52c658827c`)
 
-- **config**: Run setup --migrate-config without a preview or a new global file
-  (`08d6719992cde07344f4a7ecffb097296ade4ffd`)
-
 - **config**: Use the global CVAT address when a personal file still holds one
   (`bb35263409c145770a47423d0c243c91db52e2de`)
 
@@ -433,9 +355,6 @@
 
 - **convert**: Search the shared cache folders for images
   (`5069e19c58c9e40e79a7185b5f5ef5515525ffac`)
-
-- **dataset**: List the shared cache folders as managed image roots
-  (`4b578edd4045f51844b129fb89ab1f13fd7e6a35`)
 
 - **doctor**: Check shared cache folders
   (`2cd5c0ba09d35b2666dc9ed7d5ac9cf8391e7d88`)
@@ -481,14 +400,6 @@
 
 - **upload**: Search the shared cache folders for images to upload
   (`6dcd37b03fe94df3558f6d7393c077ae5901baee`)
-
-### Refactoring
-
-- **config**: Remove the two-file migration with its preview, journal and recovery
-  (`9545e069ca01420b0ea026c239b582f61b4a05cd`)
-
-- **dataset**: Drop the unused root checks of managed publication
-  (`1bc163f0349b23797679b13061bf5e8de617d0c8`)
 
 ### Testing
 
@@ -592,7 +503,7 @@
 - **review**: Define three enforceable coding standards (SIP-461)
   (`d889443e1a80dc5ea036634f08719091241fd46e`)
 
-- **workflows**: Verify live publication across builds and fix small splits (SIP-470, SIP-471)
+- **workflows**: Fix split assignment for small bundles (SIP-470)
   (`657f69b6af03b46a699d48b1d3ea1cddb1f4ad52`)
 
 ### Features
@@ -636,7 +547,7 @@
 - **cli**: End an operating-system error with a message, not a traceback (SIP-366)
   (`03cae2f478295b29eaad06d6b16111f2b4789e33`)
 
-- **cli**: Keep JSON parseable and unattended diagnostics safe
+- **cli**: Keep unattended diagnostics safe
   (`98854d5ef6f0e0f78dad63658fa8d74f319990f3`)
 
 - **cli**: Refuse every prompt when standard input is not a terminal (SIP-370)
@@ -656,12 +567,6 @@
 
 - **cvat**: Keep request IDs readable when CVAT sends a cookie flag (SIP-366)
   (`c04dd0f048cbe94a1bb674457e7d0ffddfce3671`)
-
-- **dataset**: Hide refused values and keep JSON on stdout across calls (SIP-371)
-  (`a408b9e8c81545ddb95bb272cfe80573b9eb0fee`)
-
-- **dataset**: Keep stdout for the JSON document until the process ends (SIP-371)
-  (`4ce1c0e2eb97a973db28421938e08e76290b0e29`)
 
 - **fetch**: Treat a missing terminal like CVETA2_NO_INTERACTIVE (SIP-370)
   (`885918131f4ea42fb6c5f585bd06030dbcbef518`)
@@ -685,9 +590,6 @@
 
 ### Documentation
 
-- Add the managed dataset full-flow page (SIP-366)
-  (`d100ade30b43196ccbe80bae89db4c8eeb337058`)
-
 - Align the scenarios, the index and the README with the audited pages (SIP-366)
   (`d9c6c4886a4b06207348a906057cb863406dfcdc`)
 
@@ -703,9 +605,6 @@
 - Correct two sentences found in the final review (SIP-366)
   (`44efd2bc8450e47f98e983aa39f46d4320e8f525`)
 
-- Correct two statements on the managed dataset flow page (SIP-366)
-  (`62ad5d98598732e52ae418aa53a53952f9fa1f02`)
-
 - Drop a blocker row the base branch already has (SIP-366)
   (`402d61b4f59cfe9ddc1c5889da061691c332b981`)
 
@@ -714,9 +613,6 @@
 
 - Prove the configuration, dataset format and cache pages line by line (SIP-366)
   (`5e6a2b60b45f270850cf87930276a08ccf8d108e`)
-
-- Prove the managed dataset flow page line by line (SIP-366)
-  (`c2ac116102d7bdd711aea8ee9ccc3b7040eea22a`)
 
 - Replace engineering index with ADR links
   (`9a2ad3448b9c9e99542063b78857ad6a43a37aa5`)
@@ -745,14 +641,11 @@
 - **commands**: Correct the command pages against the code (SIP-366)
   (`0cdb27f19fd36ee2eebbb9e5d222fe97781c117d`)
 
-- **commands**: List the class API failure of dataset fetch and verify (SIP-366)
+- **commands**: List the class API failure of verify (SIP-366)
   (`d8952b0c2793f39747b33e7742a89f6105ac9e15`)
 
 - **commands**: Prove the command pages and bring three to the template (SIP-366)
   (`a2fc680c979ded3a4ddb46faf15cc45a291f8bce`)
-
-- **dataset**: Trace managed publication and verify public contracts
-  (`a0f3045f7b278159874283143ce2c07cd45e0596`)
 
 - **evidence**: Record the verification pass and its live session (SIP-366)
   (`8a0121a86ad6640a7602d56d22c1686fbcccff84`)
@@ -853,15 +746,7 @@
   (`PR #37`,
   `571a35a9cfc53d43a378f7de33cfbd85da3c8e77`)
 
-- Export the managed result types from the public package
-  (`PR #37`,
-  `571a35a9cfc53d43a378f7de33cfbd85da3c8e77`)
-
 - Hide URL credentials in verify option errors
-  (`PR #37`,
-  `571a35a9cfc53d43a378f7de33cfbd85da3c8e77`)
-
-- Keep split mistakes out of CVAT feedback and harden split tests
   (`PR #37`,
   `571a35a9cfc53d43a378f7de33cfbd85da3c8e77`)
 
@@ -933,50 +818,6 @@
   (`PR #37`,
   `571a35a9cfc53d43a378f7de33cfbd85da3c8e77`)
 
-- **managed**: Compare the CVAT server only for datasets with CVAT sources
-  (`PR #37`,
-  `571a35a9cfc53d43a378f7de33cfbd85da3c8e77`)
-
-- **managed**: Keep a pending receipt of a deleted task instead of stopping
-  (`PR #37`,
-  `571a35a9cfc53d43a378f7de33cfbd85da3c8e77`)
-
-- **managed**: Keep every class-coverage error in fetch a warning
-  (`PR #37`,
-  `571a35a9cfc53d43a378f7de33cfbd85da3c8e77`)
-
-- **managed**: Keep quarantines caused only by split mistakes out of CVAT feedback
-  (`PR #37`,
-  `571a35a9cfc53d43a378f7de33cfbd85da3c8e77`)
-
-- **managed**: Let --first start a lineage over an unreadable latest version
-  (`PR #37`,
-  `571a35a9cfc53d43a378f7de33cfbd85da3c8e77`)
-
-- **managed**: Name only split rows in split collisions
-  (`PR #37`,
-  `571a35a9cfc53d43a378f7de33cfbd85da3c8e77`)
-
-- **managed**: Name rejected rows at publish and check roots before hashing
-  (`PR #37`,
-  `571a35a9cfc53d43a378f7de33cfbd85da3c8e77`)
-
-- **managed**: Name the published and current split of each changed image
-  (`PR #37`,
-  `571a35a9cfc53d43a378f7de33cfbd85da3c8e77`)
-
-- **managed**: Never echo a source URI from a validation error
-  (`PR #37`,
-  `571a35a9cfc53d43a378f7de33cfbd85da3c8e77`)
-
-- **managed**: Read nothing from a non-managed latest version
-  (`PR #37`,
-  `571a35a9cfc53d43a378f7de33cfbd85da3c8e77`)
-
-- **managed**: Stop when the CVAT server differs from the one fetched
-  (`PR #37`,
-  `571a35a9cfc53d43a378f7de33cfbd85da3c8e77`)
-
 - **setup**: Check every remaining override before removing one value
   (`PR #37`,
   `571a35a9cfc53d43a378f7de33cfbd85da3c8e77`)
@@ -1003,7 +844,7 @@
   (`PR #37`,
   `571a35a9cfc53d43a378f7de33cfbd85da3c8e77`)
 
-- Bundle workflow — fetch, verify, upload and managed datasets without the hash lock (SIP-278)
+- Bundle workflow — fetch, verify and upload without the hash lock (SIP-278)
   (`PR #37`,
   `571a35a9cfc53d43a378f7de33cfbd85da3c8e77`)
 
@@ -1022,11 +863,7 @@
 - Make ClearML a required dependency (`PR #37`,
   `571a35a9cfc53d43a378f7de33cfbd85da3c8e77`)
 
-- Make ClearML required and remove the split policy (SIP-306)
-  (`PR #37`,
-  `571a35a9cfc53d43a378f7de33cfbd85da3c8e77`)
-
-- Managed dataset commands without the hash lock (SIP-280)
+- Make ClearML required (SIP-306)
   (`PR #37`,
   `571a35a9cfc53d43a378f7de33cfbd85da3c8e77`)
 
@@ -1035,10 +872,6 @@
   `571a35a9cfc53d43a378f7de33cfbd85da3c8e77`)
 
 - Publish the current bundle files without a hash lock
-  (`PR #37`,
-  `571a35a9cfc53d43a378f7de33cfbd85da3c8e77`)
-
-- Remove the split policy; dataset prepare propagates published splits
   (`PR #37`,
   `571a35a9cfc53d43a378f7de33cfbd85da3c8e77`)
 
@@ -1070,34 +903,6 @@
   (`PR #37`,
   `571a35a9cfc53d43a378f7de33cfbd85da3c8e77`)
 
-- **managed**: Add split-rule, registry and source comparison helpers
-  (`PR #37`,
-  `571a35a9cfc53d43a378f7de33cfbd85da3c8e77`)
-
-- **managed**: Dataset prepare cleans by default and reports pending items like verify
-  (`PR #37`,
-  `571a35a9cfc53d43a378f7de33cfbd85da3c8e77`)
-
-- **managed**: Only a newly completed CVAT task stops a managed command
-  (`PR #37`,
-  `571a35a9cfc53d43a378f7de33cfbd85da3c8e77`)
-
-- **managed**: Publish validates current files, keeps published splits and rebuilds bookkeeping
-  (`PR #37`,
-  `571a35a9cfc53d43a378f7de33cfbd85da3c8e77`)
-
-- **managed**: Stop refusing on configuration and registry fingerprints
-  (`PR #37`,
-  `571a35a9cfc53d43a378f7de33cfbd85da3c8e77`)
-
-- **managed**: Warn about class coverage in dataset fetch
-  (`PR #37`,
-  `571a35a9cfc53d43a378f7de33cfbd85da3c8e77`)
-
-- **managed**: Write format-3 preparations without checksums
-  (`PR #37`,
-  `571a35a9cfc53d43a378f7de33cfbd85da3c8e77`)
-
 - **setup**: List the effective configuration with value origins
   (`PR #37`,
   `571a35a9cfc53d43a378f7de33cfbd85da3c8e77`)
@@ -1112,9 +917,6 @@
 
 ### Refactoring
 
-- Drop the legacy split-policy handling (`PR #37`,
-  `571a35a9cfc53d43a378f7de33cfbd85da3c8e77`)
-
 - Drop the old global-configuration spellings and the setup-cache rejection
   (`PR #37`,
   `571a35a9cfc53d43a378f7de33cfbd85da3c8e77`)
@@ -1123,19 +925,11 @@
   (`PR #37`,
   `571a35a9cfc53d43a378f7de33cfbd85da3c8e77`)
 
-- Start managed lineages explicitly with --first instead of adopting non-managed parents
-  (`PR #37`,
-  `571a35a9cfc53d43a378f7de33cfbd85da3c8e77`)
-
 - **doctor**: Send the ClearML login check through requests
   (`PR #37`,
   `571a35a9cfc53d43a378f7de33cfbd85da3c8e77`)
 
 ### Testing
-
-- Cover --first over a version without dataset.yaml and in an empty dataset
-  (`PR #37`,
-  `571a35a9cfc53d43a378f7de33cfbd85da3c8e77`)
 
 - Drop the tests that only assert the old spellings are gone
   (`PR #37`,
@@ -1150,26 +944,12 @@
 - The clearml extra is removed; ClearML is always installed. Install lines that still name
   cveta2[clearml] get an unknown-extra warning.
 
-- datasets.<name>.splits is removed; dataset prepare no longer assigns splits to new images, it only
-  carries published splits by image content.
-
-- A shared configuration that still has datasets.<name>.splits is rejected as an unknown key, and a
-  parent published by cveta2 0.15 with managed.definition.splits is no longer read as a managed
-  parent.
-
-- dataset prepare and dataset publish refuse a parent version without managed metadata instead of
-  adopting it; start a managed lineage over such versions with dataset prepare --first
-  (prepare_managed_dataset(first=True)), which publishes a first version with no parent.
-
 - `cveta2 setup-cache` is removed; `cveta2 setup` asks its questions, `cveta2 setup --list` replaces
   `setup-cache --list`, and per-project ignored prefix and annotation cache in S3 move to
   `cveta2 setup --global`.
 
 - The --project-config flag, the CVETA2_PROJECT_CONFIG environment variable and the personal key
   project_config are removed; use --global-config, CVETA2_GLOBAL_CONFIG and global_config.
-
-- Prepared bundles hold sources.tar.gz and no preparation.json; upload-dataset publishes four files
-  and refuses a changed split of a published image unless --force-resplit.
 
 - PrepareOptions.clean defaults to True and project is optional; MissingDecisions no longer has
   class kinds; an empty split no longer blocks preparation, a class without a bbox does, and a
@@ -1178,22 +958,6 @@
 - PrepareOptions no longer accepts accept_default_classes or accept_class_changes.
 
 - verify <directory> prepares a bundle without --bundle and accepts cleanup unless --no-clean.
-
-- Edited, reopened or removed tasks, label changes and replaced S3 CSV objects now warn instead of
-  refusing; their findings are not delivered.
-
-- A changed source definition only warns; the class registry is compared by class names and
-  numbers.
-
-- preparation.json is format_version 3 without hashes and preparation.sha256 is gone; a preparation
-  of another format must be prepared again.
-
-- dataset prepare accepts cleanup by default (--no-clean opts out); a class without a bbox or one
-  image in two splits blocks the preparation.
-
-- dataset publish rewrites the derived assignments, task lists and definition copy in dataset.yaml
-  and tasks.yaml, and refuses a published image whose split changed unless --force-resplit is given.
-
 
 ## v0.15.1 (2026-11-21)
 
@@ -1246,10 +1010,6 @@
   `027616d5dea7130f459fe97298c525d79760696e`)
 
 - Add Russian user documentation for the CLI, Python API and dataset format (SIP-160)
-  (`PR #22`,
-  `027616d5dea7130f459fe97298c525d79760696e`)
-
-- Add the dataset command page for managed datasets (SIP-169)
   (`PR #22`,
   `027616d5dea7130f459fe97298c525d79760696e`)
 
@@ -1337,13 +1097,6 @@
   (`PR #16`,
   `bf0ba545109d0eb46289f377d3439a49efc34df3`)
 
-### Performance Improvements
-
-- **managed**: Keep fetch reuse for sources whose definition did not change (SIP-147)
-  (`PR #18`,
-  `9a0684285414903406df19004efd984703b77fa6`)
-
-
 ## v0.14.0 (2026-11-18)
 
 ### Bug Fixes
@@ -1395,15 +1148,7 @@
   (`PR #4`,
   `dda2fb2dde7afd093175c6df62cd0f1bcc9b3623`)
 
-- **config**: Create the migrated shared team file with the umask mode
-  (`PR #4`,
-  `dda2fb2dde7afd093175c6df62cd0f1bcc9b3623`)
-
 - **config**: Keep concurrent shared-policy edits instead of reverting them
-  (`PR #4`,
-  `dda2fb2dde7afd093175c6df62cd0f1bcc9b3623`)
-
-- **config**: Keep legacy migration working with the stricter s3 roots
   (`PR #4`,
   `dda2fb2dde7afd093175c6df62cd0f1bcc9b3623`)
 
@@ -1412,10 +1157,6 @@
   `dda2fb2dde7afd093175c6df62cd0f1bcc9b3623`)
 
 - **config**: Reject malformed s3 roots when configuration loads
-  (`PR #4`,
-  `dda2fb2dde7afd093175c6df62cd0f1bcc9b3623`)
-
-- **config**: Report a damaged migration journal with its recovery steps
   (`PR #4`,
   `dda2fb2dde7afd093175c6df62cd0f1bcc9b3623`)
 
@@ -1483,14 +1224,6 @@
   (`PR #4`,
   `dda2fb2dde7afd093175c6df62cd0f1bcc9b3623`)
 
-- **dataset**: Exit 2 on managed dataset operational errors
-  (`PR #4`,
-  `dda2fb2dde7afd093175c6df62cd0f1bcc9b3623`)
-
-- **dataset**: Report an uncreatable managed fetch output parent
-  (`PR #4`,
-  `dda2fb2dde7afd093175c6df62cd0f1bcc9b3623`)
-
 - **doctor**: Leave the per-user prompt history out of cache permission checks
   (`PR #4`,
   `dda2fb2dde7afd093175c6df62cd0f1bcc9b3623`)
@@ -1538,46 +1271,6 @@
   (`4bd3e32d4c15352069798150ba6351a4c646e098`)
 
 - **labels**: Require retyped names when the usage count is incomplete
-  (`PR #4`,
-  `dda2fb2dde7afd093175c6df62cd0f1bcc9b3623`)
-
-- **managed**: Bind fetch reuse and preparation to relevant fields only
-  (`PR #13`,
-  `14e3058d5a3c20b07800f71570eb424e1cb0acb7`)
-
-- **managed**: Bind fetch reuse and preparation to relevant fields only (SIP-88)
-  (`PR #13`,
-  `14e3058d5a3c20b07800f71570eb424e1cb0acb7`)
-
-- **managed**: Check s3 roots and source nesting at preparation
-  (`PR #4`,
-  `dda2fb2dde7afd093175c6df62cd0f1bcc9b3623`)
-
-- **managed**: Keep a legacy parent's published splits on adoption
-  (`PR #4`,
-  `dda2fb2dde7afd093175c6df62cd0f1bcc9b3623`)
-
-- **managed**: Preserve full label and registry evidence
-  (`PR #3`,
-  `edeee69bd20e5655653c4263fb864aef00dd7d54`)
-
-- **managed**: Preserve full label and registry evidence (SIP-99)
-  (`PR #3`,
-  `edeee69bd20e5655653c4263fb864aef00dd7d54`)
-
-- **managed**: Rebase pending feedback only to the end of its chain
-  (`PR #4`,
-  `dda2fb2dde7afd093175c6df62cd0f1bcc9b3623`)
-
-- **managed**: Reject parents without dataset.yaml
-  (`PR #4`,
-  `dda2fb2dde7afd093175c6df62cd0f1bcc9b3623`)
-
-- **managed**: Retry feedback after a sibling issue moved the task
-  (`PR #4`,
-  `dda2fb2dde7afd093175c6df62cd0f1bcc9b3623`)
-
-- **managed**: Share the feedback ledger across preparations of one fetch
   (`PR #4`,
   `dda2fb2dde7afd093175c6df62cd0f1bcc9b3623`)
 
@@ -1731,14 +1424,6 @@
   (`PR #13`,
   `14e3058d5a3c20b07800f71570eb424e1cb0acb7`)
 
-- Describe the 60/20/20 managed split as a default
-  (`PR #13`,
-  `14e3058d5a3c20b07800f71570eb424e1cb0acb7`)
-
-- Keep snapshot guidance focused on user actions
-  (`PR #3`,
-  `edeee69bd20e5655653c4263fb864aef00dd7d54`)
-
 - State that the Linear contracts are active
   (`PR #13`,
   `14e3058d5a3c20b07800f71570eb424e1cb0acb7`)
@@ -1773,18 +1458,6 @@
 - **convert**: Describe export source exclusion and unreadable yolo inputs
   (`PR #4`,
   `dda2fb2dde7afd093175c6df62cd0f1bcc9b3623`)
-
-- **managed**: Describe legacy parent adoption and csv-only parents
-  (`PR #4`,
-  `dda2fb2dde7afd093175c6df62cd0f1bcc9b3623`)
-
-- **managed**: Scope when prepare or publish still need a new run
-  (`PR #13`,
-  `14e3058d5a3c20b07800f71570eb424e1cb0acb7`)
-
-- **managed**: State when a policy edit needs a new fetch or lineage
-  (`PR #13`,
-  `14e3058d5a3c20b07800f71570eb424e1cb0acb7`)
 
 - **plans**: Record the 2026-11-17 code review and its remediation plan
   (`PR #4`,
@@ -1844,10 +1517,6 @@
   (`PR #4`,
   `dda2fb2dde7afd093175c6df62cd0f1bcc9b3623`)
 
-- **managed**: Alias external registry field names
-  (`PR #3`,
-  `edeee69bd20e5655653c4263fb864aef00dd7d54`)
-
 - **upload**: Extract task creation from _ensure_task
   (`PR #4`,
   `dda2fb2dde7afd093175c6df62cd0f1bcc9b3623`)
@@ -1899,14 +1568,6 @@
 
 - **integration**: Report blocked setup once and keep its cause
   (`bbed6e035ae3d9ebef116ec88f607a32dde275f6`)
-
-- **managed**: Pin fingerprint order, metadata binding and dataset lookup
-  (`PR #13`,
-  `14e3058d5a3c20b07800f71570eb424e1cb0acb7`)
-
-- **managed**: Protect persisted evidence compatibility
-  (`PR #3`,
-  `edeee69bd20e5655653c4263fb864aef00dd7d54`)
 
 - **partition**: Pin the accepted edges of completed deletions
   (`PR #15`,
@@ -2005,9 +1666,6 @@
 - Reconcile HTTPS stand delivery and instruction receipts
   (`62526490184e69d853ea45d8c58e3a1dab3795ab`)
 
-- Record managed dataset release acceptance
-  (`3ec0fc798058ab4875acba1c22d00ccd2f0ee414`)
-
 - **agents**: Refactor agent instructions and skills to current best practices
   (`922a0873b5d7bdc0dafdb1b54d9ae40b691c9ace`)
 
@@ -2084,7 +1742,7 @@
 
 ### Features
 
-- Manage datasets with authoritative shared project configuration
+- Add authoritative shared project configuration
   (`57c751f1cceeb6e546c86e30e7c2937835e8c7b1`)
 
 ### Testing
@@ -2094,9 +1752,8 @@
 
 ### Breaking Changes
 
-- Project identities and dataset policy belong exclusively to the shared configuration. Mixed legacy
-  settings require a reviewed migration; personal settings and environment identity overrides cannot
-  shadow selected shared mappings.
+- The shared configuration owns project identities. Personal settings and environment identity
+  overrides cannot shadow selected shared mappings.
 
 
 ## v0.12.1 (2026-11-01)

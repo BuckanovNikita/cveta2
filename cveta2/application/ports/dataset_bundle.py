@@ -24,7 +24,7 @@ from cveta2.domain.bundle.preparation import (
     PreparedDataset,
     SourceSnapshot,
 )
-from cveta2.domain.managed.models import ClearMLDestination
+from cveta2.domain.configuration.models import ClearMLDestination
 
 
 class ClassApi(Protocol):
@@ -38,25 +38,20 @@ class ClassApi(Protocol):
 class DatasetStore(Protocol):
     """Inspect exact finalized datasets and publish a validated child."""
 
-    def names(self, project: str) -> list[str]:
-        """List dataset names within one exact project."""
-        ...
-
     def latest(self, project: str, name: str) -> DatasetParent | None:
         """Return latest finalized nonarchived exact parent; errors are not absence."""
         ...
 
-    def publish(  # noqa: PLR0913
+    def publish(
         self,
         project: str,
         name: str,
         parent_id: str | None,
         directory: Path,
         *,
-        files: tuple[str, ...],
         output_uri: str | None = None,
     ) -> Publication:
-        """Publish only the listed files, reporting known child IDs on failure."""
+        """Publish the four bundle files, reporting known child IDs on failure."""
         ...
 
     def parent_file(self, parent: DatasetParent, filename: str) -> Path | None:

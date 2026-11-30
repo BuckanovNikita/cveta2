@@ -24,14 +24,14 @@ from cveta2.adapters.config.project import (
     write_local_overrides,
     write_shared_project_fields,
 )
-from cveta2.domain.managed.models import (
+from cveta2.domain.configuration.models import (
+    ConfigurationError,
     CvatIdentity,
-    ManagedError,
     MigrationRequired,
     ProjectConfig,
     ProjectDefinition,
 )
-from cveta2.domain.managed.overrides import LocalOverridesDisabledError
+from cveta2.domain.configuration.overrides import LocalOverridesDisabledError
 from cveta2.domain.models import ProjectInfo
 from tests.legacy_layouts import OLD_LAYOUTS, write_layout
 
@@ -63,17 +63,19 @@ def team(
     *,
     local_overrides: bool | None = True,
     publication: dict[str, object] | None = None,
-    datasets: dict[str, object] | None = None,
+    other_project: dict[str, object] | None = None,
 ) -> Path:
     """Write a global file with one ``retail`` project, published only when *publication* is given."""
     retail: dict[str, object] = {"id": 123, "name": "Retail shelves", "sync_root": "s3://my-bucket/images"}
     if publication is not None:
         retail["publication"] = publication
+    projects = {"retail": retail}
+    if other_project is not None:
+        projects["other"] = other_project
     data: dict[str, object] = {
         "schema_version": 1,
         "cvat": {"host": _HOST, "organization": _ORGANIZATION},
-        "projects": {"retail": retail},
-        "datasets": datasets or {},
+        "projects": projects,
     }
     if local_overrides is not None:
         data["local_overrides"] = local_overrides
@@ -95,10 +97,10 @@ def _setup(
     *,
     local_overrides: bool | None = True,
     publication: dict[str, object] | None = None,
-    datasets: dict[str, object] | None = None,
+    other_project: dict[str, object] | None = None,
 ) -> tuple[Path, Path]:
     global_file = team(
-        tmp_path / "team.yaml", local_overrides=local_overrides, publication=publication, datasets=datasets
+        tmp_path / "team.yaml", local_overrides=local_overrides, publication=publication, other_project=other_project
     )
     return personal(tmp_path / "config.yaml", global_file), global_file
 
@@ -146,13 +148,13 @@ def test_writer_creates_a_publication_block_from_three_leaves(tmp_path: Path) ->
 def test_writer_refuses_an_incomplete_publication_block(tmp_path: Path) -> None:
     cfg, global_file = _setup(tmp_path)
     before = global_file.read_bytes()
-    with pytest.raises(ManagedError, match="publication"):
+    with pytest.raises(ConfigurationError, match="publication"):
         write_shared_project_fields(cfg, {"retail": {"publication.clearml.project": "Retail/Datasets"}})
     assert global_file.read_bytes() == before
 
     team(global_file, publication=_PUBLICATION)
     before = global_file.read_bytes()
-    with pytest.raises(ManagedError, match="publication"):
+    with pytest.raises(ConfigurationError, match="publication"):
         write_shared_project_fields(cfg, {"retail": {"publication.api_url": None}})
     assert global_file.read_bytes() == before
 
@@ -189,7 +191,7 @@ def test_writer_refuses_an_unknown_setting(tmp_path: Path) -> None:
     cfg, global_file = _setup(tmp_path)
     before = global_file.read_bytes()
 
-    with pytest.raises(ManagedError, match=r"cvat\.username"):
+    with pytest.raises(ConfigurationError, match=r"cvat\.username"):
         write_shared_project_fields(cfg, {}, settings={"cvat.username": "bob"})
 
     assert global_file.read_bytes() == before
@@ -198,7 +200,7 @@ def test_writer_refuses_an_unknown_setting(tmp_path: Path) -> None:
 def test_writer_adds_a_new_project_definition(tmp_path: Path) -> None:
     global_file = write(
         tmp_path / "team.yaml",
-        {"schema_version": 1, "cvat": {"host": _HOST, "organization": _ORGANIZATION}, "projects": {}, "datasets": {}},
+        {"schema_version": 1, "cvat": {"host": _HOST, "organization": _ORGANIZATION}, "projects": {}},
     )
     cfg = personal(tmp_path / "config.yaml", global_file)
 
@@ -206,9 +208,9 @@ def test_writer_adds_a_new_project_definition(tmp_path: Path) -> None:
     assert load_global_config(cfg).projects["retail"] == ProjectDefinition(id=123)
 
     before = global_file.read_bytes()
-    with pytest.raises(ManagedError, match="123"):
+    with pytest.raises(ConfigurationError, match="123"):
         write_shared_project_fields(cfg, {}, new_projects={"other": ProjectDefinition(id=123)})
-    with pytest.raises(ManagedError, match="retail"):
+    with pytest.raises(ConfigurationError, match="retail"):
         write_shared_project_fields(cfg, {}, new_projects={"retail": ProjectDefinition(id=124)})
     assert global_file.read_bytes() == before
 
@@ -276,14 +278,13 @@ def test_create_global_config_writes_switch_on_and_attaches(tmp_path: Path) -> N
         "local_overrides": True,
         "cvat": {"host": _HOST, "organization": _ORGANIZATION},
         "projects": {},
-        "datasets": {},
     }
     assert global_file.stat().st_mode & 0o777 == 0o644
     assert read_config(cfg)["global_config"] == str(global_file.resolve())
     assert [p.name for p in global_file.parent.iterdir()] == ["team.yaml"]
 
     before = global_file.read_bytes()
-    with pytest.raises(ManagedError, match="--global-config"):
+    with pytest.raises(ConfigurationError, match="--global-config"):
         create_global_config(cfg, global_file, identity)
     assert global_file.read_bytes() == before
 
@@ -371,10 +372,10 @@ def test_create_global_config_keeps_a_file_another_run_extended_before_the_attac
     def extended_then_refused(_personal_path: Path, project_path: Path, **_options: object) -> Path:
         listed = [ProjectInfo(id=7, name="a"), ProjectInfo(id=42, name="b")]
         assert add_discovered_projects(project_path, listed, identity=identity).written is True
-        raise ManagedError("attach refused")
+        raise ConfigurationError("attach refused")
 
     monkeypatch.setattr("cveta2.adapters.config.project.attach_existing_project_config", extended_then_refused)
-    with pytest.raises(ManagedError):
+    with pytest.raises(ConfigurationError):
         create_global_config(cfg, global_file, identity, projects={"a": ProjectDefinition(id=7)})
     assert global_file.is_file()
     assert sorted(project.id for project in read_global_file(global_file).projects.values()) == [7, 42]
@@ -391,7 +392,7 @@ def test_read_global_file_never_reads_the_personal_file(tmp_path: Path, monkeypa
 
 def test_read_global_file_names_the_invalid_field(tmp_path: Path) -> None:
     global_file = write(tmp_path / "team.yaml", {"schema_version": 1, "cvat": {"host": "ftp://x"}})
-    with pytest.raises(ManagedError) as caught:
+    with pytest.raises(ConfigurationError) as caught:
         read_global_file(global_file)
     assert str(global_file) in str(caught.value)
     assert "fields: cvat.host" in str(caught.value)
@@ -474,15 +475,15 @@ def test_add_discovered_projects_never_reads_the_personal_file(tmp_path: Path, m
 
 
 def test_add_discovered_projects_on_a_missing_file_creates_no_lock(tmp_path: Path) -> None:
-    with pytest.raises(ManagedError) as caught:
+    with pytest.raises(ConfigurationError) as caught:
         add_discovered_projects(tmp_path / "team.yaml", _listed((5, "new")), identity=_IDENTITY)
-    assert type(caught.value) is ManagedError
+    assert type(caught.value) is ConfigurationError
     assert "FileNotFoundError" in str(caught.value)
     assert sorted(path.name for path in tmp_path.iterdir()) == []
 
 
 def test_lock_follows_the_mode_of_a_file_created_after_a_run_on_its_missing_path(tmp_path: Path) -> None:
-    with pytest.raises(ManagedError):
+    with pytest.raises(ConfigurationError):
         add_discovered_projects(tmp_path / "team.yaml", _listed((5, "new")), identity=_IDENTITY)
     global_file = team(tmp_path / "team.yaml")
     global_file.chmod(0o664)
@@ -510,22 +511,24 @@ def test_add_discovered_projects_gives_a_new_lock_the_mode_and_group_of_the_file
     assert stat.S_IMODE(global_file.stat().st_mode) == 0o664
 
 
-def test_add_discovered_projects_keeps_local_overrides_and_datasets(tmp_path: Path) -> None:
-    dataset: dict[str, object] = {
-        "sources": [{"name": "src", "type": "cvat", "project": "retail"}],
-        "clearml": {"project": "P", "dataset": "D"},
-        "api_url": _API,
-    }
-    global_file = team(tmp_path / "team.yaml", datasets={"ds": dataset})
+def test_editing_a_global_file_preserves_its_retired_datasets_section(tmp_path: Path) -> None:
+    archived = {"archived-entry": {"original-value": [1, 2]}}
+    global_file = team(tmp_path / "team.yaml", publication=_PUBLICATION)
+    write(global_file, {**read_config(global_file), "datasets": archived})
+    cfg = personal(tmp_path / "config.yaml", global_file)
+
     before = read_global_file(global_file)
-    assert list(before.datasets) == ["ds"]
     result = add_discovered_projects(global_file, _listed((5, "new")), identity=_IDENTITY)
     assert result.written is True
     after = read_global_file(global_file)
     assert after.local_overrides is True
-    assert after.datasets == before.datasets
     assert after.projects["retail"] == before.projects["retail"]
     assert sorted(after.projects) == ["new", "retail"]
+    assert read_config(global_file)["datasets"] == archived
+
+    write_shared_project_fields(cfg, {"new": {"ignored_prefix": "old/"}})
+    assert read_global_file(global_file).projects["new"].ignored_prefix == "old/"
+    assert read_config(global_file)["datasets"] == archived
 
 
 def test_add_discovered_projects_with_nothing_to_add_accepts_a_read_only_file(tmp_path: Path) -> None:
@@ -565,7 +568,7 @@ def test_a_lock_that_cannot_be_opened_is_named_with_what_to_do(tmp_path: Path) -
     lock.write_bytes(b"0")
     lock.chmod(0o444)
     before = global_file.read_bytes()
-    with pytest.raises(ManagedError) as caught:
+    with pytest.raises(ConfigurationError) as caught:
         add_discovered_projects(global_file, _listed((124, "new")), identity=_IDENTITY)
     assert str(lock) in str(caught.value)
     assert "PermissionError" in str(caught.value)
@@ -581,7 +584,7 @@ def test_a_lock_that_cannot_be_created_is_not_called_a_lock_to_remove(tmp_path: 
     lock = global_file.with_name(f".{global_file.name}.lock")
     directory.chmod(0o555)
     try:
-        with pytest.raises(ManagedError) as caught:
+        with pytest.raises(ConfigurationError) as caught:
             add_discovered_projects(global_file, _listed((124, "new")), identity=_IDENTITY)
     finally:
         directory.chmod(0o755)
@@ -597,23 +600,14 @@ def test_read_global_file_names_a_rule_of_the_whole_file_without_its_value(tmp_p
         "clearml": {"project": "SENTINEL-PROJECT", "dataset": "SENTINEL-DATASET"},
         "api_url": _API,
     }
-    duplicate = {"sources": [{"name": "src", "type": "cvat", "project": "retail"}], **publication}
-    unknown = {
-        "sources": [{"name": "src", "type": "cvat", "project": "SENTINEL-KEY"}],
-        "clearml": {"project": "P", "dataset": "D"},
-        "api_url": _API,
-    }
-    cases = {
-        "ClearML destination pairs must be unique": duplicate,
-        "Unknown shared project in a dataset source": unknown,
-    }
-    for rule, dataset in cases.items():
-        global_file = team(tmp_path / "team.yaml", publication=publication, datasets={"ds": dataset})
-        with pytest.raises(ManagedError) as caught:
-            read_global_file(global_file)
-        assert str(global_file) in str(caught.value)
-        assert str(caught.value).endswith(rule)
-        assert "SENTINEL" not in str(caught.value)
+    global_file = team(
+        tmp_path / "team.yaml", publication=publication, other_project={"id": 124, "publication": publication}
+    )
+    with pytest.raises(ConfigurationError) as caught:
+        read_global_file(global_file)
+    assert str(global_file) in str(caught.value)
+    assert str(caught.value).endswith("ClearML destination pairs must be unique")
+    assert "SENTINEL" not in str(caught.value)
 
 
 def test_write_local_overrides_writes_only_the_personal_file(tmp_path: Path) -> None:
@@ -663,7 +657,7 @@ def test_write_local_overrides_refuses_a_team_only_field(tmp_path: Path, changes
     cfg, _ = _setup(tmp_path, publication=_PUBLICATION)
     before = cfg.read_bytes()
 
-    with pytest.raises(ManagedError, match="Локально переопределяются только настройки публикации"):
+    with pytest.raises(ConfigurationError, match="Локально переопределяются только настройки публикации"):
         write_local_overrides(cfg, "retail", changes)
 
     assert cfg.read_bytes() == before
@@ -673,7 +667,7 @@ def test_write_local_overrides_refuses_an_unknown_project(tmp_path: Path) -> Non
     cfg, _ = _setup(tmp_path, publication=_PUBLICATION)
     before = cfg.read_bytes()
 
-    with pytest.raises(ManagedError, match="Нет описания проекта other"):
+    with pytest.raises(ConfigurationError, match="Нет описания проекта other"):
         write_local_overrides(cfg, "other", {"publication.clearml.dataset": "mine"})
 
     assert cfg.read_bytes() == before
@@ -683,7 +677,7 @@ def test_removing_an_override_of_a_project_no_longer_in_the_global_file(tmp_path
     global_file = team(tmp_path / "team.yaml", publication=_PUBLICATION)
     overrides: dict[str, object] = {"projects": {"gone": {"publication": {"clearml": {"dataset": "mine"}}}}}
     cfg = personal(tmp_path / "config.yaml", global_file, overrides)
-    with pytest.raises(ManagedError, match="gone"):
+    with pytest.raises(ConfigurationError, match="gone"):
         load_project_config(cfg)
 
     write_local_overrides(cfg, "gone", {"publication.clearml.dataset": None})
@@ -693,8 +687,7 @@ def test_removing_an_override_of_a_project_no_longer_in_the_global_file(tmp_path
 
 
 def test_override_write_that_collides_is_refused_before_writing(tmp_path: Path) -> None:
-    shelves = {
-        "sources": [{"name": "retail", "type": "cvat", "project": "retail"}],
+    other_publication = {
         "api_url": _API,
         "clearml": {"project": "Retail/Datasets", "dataset": "retail-shelves-alice"},
     }
@@ -702,10 +695,10 @@ def test_override_write_that_collides_is_refused_before_writing(tmp_path: Path) 
         "clearml": {"project": "Retail/Datasets", "dataset": "retail-shelves"},
         "api_url": _API,
     }
-    cfg, _ = _setup(tmp_path, publication=publication, datasets={"shelves": shelves})
+    cfg, _ = _setup(tmp_path, publication=publication, other_project={"id": 124, "publication": other_publication})
     before = cfg.read_bytes()
 
-    with pytest.raises(ManagedError, match="ClearML destination pairs must be unique") as caught:
+    with pytest.raises(ConfigurationError, match="ClearML destination pairs must be unique") as caught:
         write_local_overrides(cfg, "retail", {"publication.clearml.dataset": "retail-shelves-alice"})
 
     # The refusal names the rule, never the ClearML names (ADR 0004).

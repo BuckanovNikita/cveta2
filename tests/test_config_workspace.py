@@ -7,7 +7,7 @@ import yaml
 
 from cveta2.adapters.config.project import load_project_config
 from cveta2.adapters.config.settings import CvatConfig
-from cveta2.domain.managed.models import CvatIdentity, ManagedError
+from cveta2.domain.configuration.models import ConfigurationError, CvatIdentity
 
 
 def test_blank_shared_organization_allows_credential_save(tmp_path: Path) -> None:
@@ -42,7 +42,7 @@ def test_blank_shared_organization_allows_credential_save(tmp_path: Path) -> Non
 
 
 def test_blank_organization_is_the_same_neutral_workspace() -> None:
-    """Canonical identity and hashes must not depend on null versus empty YAML."""
+    """Null and empty YAML values both select the personal workspace."""
     assert CvatIdentity(host="https://cvat.example", organization="") == CvatIdentity(host="https://cvat.example")
     assert CvatConfig(organization="").organization is None
 
@@ -65,5 +65,5 @@ def test_empty_environment_organization_does_not_override_shared_policy(
     monkeypatch.setenv("CVAT_ORGANIZATION", "")
     assert CvatConfig.load(personal).organization == "team"
     monkeypatch.setenv("CVAT_ORGANIZATION", "other")
-    with pytest.raises(ManagedError, match="conflict"):
+    with pytest.raises(ConfigurationError, match="conflict"):
         CvatConfig.load(personal)

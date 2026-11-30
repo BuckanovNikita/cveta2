@@ -22,15 +22,15 @@ from typing import Final, Literal, cast
 import yaml
 from pydantic import ValidationError
 
-from cveta2.domain.managed.models import (
+from cveta2.domain.configuration.models import (
+    ConfigurationError,
     CvatIdentity,
-    ManagedError,
     MigrationRequired,
     ProjectConfig,
     ProjectDefinition,
 )
-from cveta2.domain.managed.overrides import OVERRIDABLE_PROJECT_FIELDS, LocalOverrides, apply_local_overrides
-from cveta2.domain.managed.project_keys import assign_project_keys
+from cveta2.domain.configuration.overrides import OVERRIDABLE_PROJECT_FIELDS, LocalOverrides, apply_local_overrides
+from cveta2.domain.configuration.project_keys import assign_project_keys
 from cveta2.domain.models import ProjectInfo
 
 _PERSONAL_KEYS = {
@@ -57,19 +57,19 @@ _PERSONAL_ONLY_CVAT_KEYS: Final = frozenset({"username", "password"})
 _UNPARSABLE: Final = (yaml.YAMLError, UnicodeError, ValueError, RecursionError)
 
 
-class GlobalConfigAsPersonalError(ManagedError):
+class GlobalConfigAsPersonalError(ConfigurationError):
     """A global configuration was given where the personal configuration belongs."""
 
 
-class SharedIdentityMismatchError(ManagedError):
+class SharedIdentityMismatchError(ConfigurationError):
     """The personal CVAT host/organization differ from an existing shared file."""
 
 
-class SharedConfigConflictError(ManagedError):
+class SharedConfigConflictError(ConfigurationError):
     """Another writer changed the shared policy this save would overwrite."""
 
 
-class GlobalConfigExistsError(ManagedError):
+class GlobalConfigExistsError(ConfigurationError):
     """The new global file's path is taken; it was not replaced."""
 
 
@@ -114,8 +114,8 @@ def _check_nodes(node: yaml.Node, active: set[int], path: Path) -> None:
     """
     for problem, mark in _node_problems(node, active):
         if problem == "recursive":
-            raise ManagedError(f"Recursive YAML configuration is unsupported: {path}{_yaml_location(mark)}")
-        raise ManagedError(f"Configuration mapping keys must be unique strings: {path}{_yaml_location(mark)}")
+            raise ConfigurationError(f"Recursive YAML configuration is unsupported: {path}{_yaml_location(mark)}")
+        raise ConfigurationError(f"Configuration mapping keys must be unique strings: {path}{_yaml_location(mark)}")
 
 
 def personal_config_path(path: Path | None = None) -> Path:
@@ -138,15 +138,15 @@ def read_config(path: Path, *, missing_ok: bool = False) -> dict[str, object]:
             _check_nodes(node, set(), path)
         raw: object = yaml.safe_load(content)
     except (OSError, UnicodeError) as error:
-        raise ManagedError(f"Cannot read configuration {path}: {type(error).__name__}") from error
+        raise ConfigurationError(f"Cannot read configuration {path}: {type(error).__name__}") from error
     except yaml.YAMLError as error:
-        raise ManagedError(
+        raise ConfigurationError(
             f"Cannot read configuration {path}: {type(error).__name__}{_yaml_error_location(error)}"
         ) from error
     if raw is None:
         return {}
     if not isinstance(raw, dict):
-        raise ManagedError(f"Configuration must be a mapping: {path}")
+        raise ConfigurationError(f"Configuration must be a mapping: {path}")
     return cast("dict[str, object]", raw)
 
 
@@ -240,16 +240,16 @@ def read_local_overrides(raw: dict[str, object]) -> LocalOverrides:
         return LocalOverrides.model_validate(raw["overrides"])
     except ValidationError as error:
         fields = ", ".join(".".join(str(part) for part in issue["loc"]) for issue in error.errors())
-        raise ManagedError(f"Некорректный раздел overrides личной конфигурации; поля: {fields}") from error
+        raise ConfigurationError(f"Некорректный раздел overrides личной конфигурации; поля: {fields}") from error
 
 
 def validate_personal(raw: dict[str, object]) -> None:
     """Reject shared-owned fields; only the ``overrides`` section may layer over them."""
     if raw.get("schema_version") not in (None, 1):
-        raise ManagedError("Unsupported personal configuration schema_version")
+        raise ConfigurationError("Unsupported personal configuration schema_version")
     if "overrides" in raw:
         if raw.get("schema_version") != 1:
-            raise ManagedError(
+            raise ConfigurationError(
                 "Локальные переопределения требуют личного файла со schema_version: 1 "
                 "и подключённой общей конфигурацией"
             )
@@ -259,15 +259,15 @@ def validate_personal(raw: dict[str, object]) -> None:
         if "project_config" in raw:
             raise MigrationRequired(LEGACY_LAYOUT_MESSAGE)
         if unknown := set(raw) - _PERSONAL_KEYS:
-            raise ManagedError(
+            raise ConfigurationError(
                 "Personal configuration contains unsupported/shared sections: " + ", ".join(sorted(unknown))
             )
         cache_projects = _dict(_dict(raw.get("cache")).get("projects"))
         misplaced_cache = any(set(_dict(value)) & _POLICY_KEYS for value in cache_projects.values())
         if _mixed_policy(raw) or misplaced_cache or "host" in cvat or "organization" in cvat:
-            raise ManagedError("Shared project policy/identity cannot be stored in personal configuration")
+            raise ConfigurationError("Shared project policy/identity cannot be stored in personal configuration")
         if set(cvat) - {"username", "password", "request_timeout"}:
-            raise ManagedError("Unknown personal CVAT setting")
+            raise ConfigurationError("Unknown personal CVAT setting")
     elif _mixed_policy(raw):
         raise MigrationRequired(LEGACY_LAYOUT_MESSAGE)
 
@@ -286,7 +286,7 @@ def _saved_reference(raw: dict[str, object], personal: Path) -> Path | None:
     if saved is None:
         return None
     if not isinstance(saved, str) or not saved.strip():
-        raise ManagedError("global_config must be a nonempty file path")
+        raise ConfigurationError("global_config must be a nonempty file path")
     selected = Path(saved)
     return selected if selected.is_absolute() else personal.parent / selected
 
@@ -305,7 +305,7 @@ def project_config_path(personal_path: Path | None = None, project_path: Path | 
     selected = project_path or global_config_from_env() or saved
     validate_personal(raw)
     if raw.get("schema_version") == 1 and selected is None:
-        raise ManagedError(
+        raise ConfigurationError(
             "В личном файле schema_version: 1, но общая конфигурация не выбрана (ключ global_config); "
             "подключите её: cveta2 setup --global-config PATH или задайте CVETA2_GLOBAL_CONFIG"
         )
@@ -316,7 +316,7 @@ def load_global_config(personal_path: Path | None = None, project_path: Path | N
     """Load the one selected shared file as written, without local overrides."""
     path = project_config_path(personal_path, project_path)
     if path is None:
-        raise ManagedError(
+        raise ConfigurationError(
             "Shared project configuration is not attached; use setup --global-config PATH or CVETA2_GLOBAL_CONFIG"
         )
     return read_global_file(path)
@@ -493,10 +493,18 @@ def attach_existing_project_config(
 
 def read_global_file(path: Path) -> ProjectConfig:
     """Read and validate one global file as written; a personal file is never read."""
+    config, _ = _read_global_document(path)
+    return config
+
+
+def _read_global_document(path: Path) -> tuple[ProjectConfig, dict[str, object]]:
+    """Keep the retired datasets mapping opaque and round-trip it on team-file edits."""
+    document = read_config(path)
+    retired = {"datasets": document["datasets"]} if "datasets" in document else {}
     try:
-        return ProjectConfig.model_validate(read_config(path))
+        return ProjectConfig.model_validate(document), retired
     except ValidationError as error:
-        raise ManagedError(_invalid_shared(f"Invalid shared project configuration {path}", error)) from error
+        raise ConfigurationError(_invalid_shared(f"Invalid shared project configuration {path}", error)) from error
 
 
 def _invalid_shared(prefix: str, error: ValidationError, fields_label: str = "fields") -> str:
@@ -516,10 +524,10 @@ def _save_attachment(personal_path: Path, raw: dict[str, object], selected: Path
         validate_personal(raw)
     except MigrationRequired:
         raise
-    except ManagedError as error:
+    except ConfigurationError as error:
         if not (obstacles := _attachment_obstacles(raw)):
             raise
-        raise ManagedError(
+        raise ConfigurationError(
             f"Personal configuration {personal_path} cannot be attached; remove {', '.join(obstacles)}"
         ) from error
     _private_write(personal_path, config_yaml_bytes(raw))
@@ -530,7 +538,7 @@ def _read_shared_bytes(path: Path) -> bytes:
     try:
         return path.read_bytes()
     except OSError as error:
-        raise ManagedError(f"Cannot read configuration {path}: {type(error).__name__}") from error
+        raise ConfigurationError(f"Cannot read configuration {path}: {type(error).__name__}") from error
 
 
 _LOCK_MODE_HINT = (
@@ -548,7 +556,7 @@ def _check_shared_policy_lock(descriptor: int, lock_path: Path) -> None:
         or not stat.S_ISREG(opened.st_mode)
         or (named.st_dev, named.st_ino) != (opened.st_dev, opened.st_ino)
     ):
-        raise ManagedError(f"Shared configuration lock must be a regular nonsymlink file: {lock_path}")
+        raise ConfigurationError(f"Shared configuration lock must be a regular nonsymlink file: {lock_path}")
 
 
 def _open_shared_policy_lock(path: Path, lock_path: Path) -> int:
@@ -576,7 +584,7 @@ def _open_shared_policy_lock(path: Path, lock_path: Path) -> int:
             if os.name == "posix":
                 os.fchown(descriptor, -1, shared.st_gid)
                 os.fchmod(descriptor, stat.S_IMODE(shared.st_mode) | stat.S_IRUSR | stat.S_IWUSR)
-    except (OSError, ManagedError):
+    except (OSError, ConfigurationError):
         os.close(descriptor)
         raise
     else:
@@ -596,7 +604,7 @@ def _shared_policy_lock(path: Path) -> Iterator[None]:
     except OSError as error:
         # An older version gave the lock of a read-only shared file a read-only mode: say what to do with it.
         closed = isinstance(error, PermissionError) and os.path.lexists(lock_path)
-        raise ManagedError(
+        raise ConfigurationError(
             f"Cannot open shared configuration lock {lock_path}: {type(error).__name__}"
             + (_LOCK_MODE_HINT if closed else "")
         ) from error
@@ -686,10 +694,10 @@ def write_shared_project_fields(  # noqa: PLR0913 - every write to the global fi
     """
     unknown = sorted(set(settings or {}) - _GLOBAL_SETTINGS)
     if unknown:
-        raise ManagedError(f"Неизвестные настройки общей конфигурации: {', '.join(unknown)}")
+        raise ConfigurationError(f"Неизвестные настройки общей конфигурации: {', '.join(unknown)}")
     path = global_path.expanduser().resolve() if global_path is not None else project_config_path(personal_path)
     if path is None:
-        raise ManagedError("No shared project configuration is selected")
+        raise ConfigurationError("No shared project configuration is selected")
     with _shared_policy_lock(path):
         return _write_shared_project_fields_locked(
             personal_path,
@@ -729,14 +737,14 @@ def add_discovered_projects(
 
     The file is re-read under its write lock and the new keys are assigned
     there, so they never collide with a key another writer added. Existing
-    definitions, ``local_overrides``, ``datasets`` and the address are kept;
+    definitions, ``local_overrides`` and the address are kept;
     ``cache_folders`` is replaced only when given and different. Nothing is
     written when nothing changes. A file whose address is not *identity* is
     refused with :class:`SharedConfigConflictError`. No personal file is read.
     """
     path = global_path.expanduser().resolve()
     with _shared_policy_lock(path):
-        config = read_global_file(path)
+        config, retired = _read_global_document(path)
         if config.cvat != identity:
             raise SharedConfigConflictError(
                 f"CVAT address of global configuration {path} differs from the address this command listed; "
@@ -763,7 +771,7 @@ def add_discovered_projects(
             document["cache_folders"] = folders
         updated = _validated_change(path, document)
         _check_writable(path)
-        _private_write(path, config_yaml_bytes(updated.model_dump()), preserve_permissions=True)
+        _private_write(path, config_yaml_bytes(updated.model_dump() | retired), preserve_permissions=True)
         return result
 
 
@@ -792,9 +800,9 @@ def _add_new_projects(
     ids = {project.id for project in config.projects.values()}
     for key, definition in new_projects.items():
         if key in projects:
-            raise ManagedError(f"Проект {key} уже описан в общей конфигурации {path}")
+            raise ConfigurationError(f"Проект {key} уже описан в общей конфигурации {path}")
         if definition.id in ids:
-            raise ManagedError(f"Проект с ID {definition.id} уже описан в общей конфигурации {path}")
+            raise ConfigurationError(f"Проект с ID {definition.id} уже описан в общей конфигурации {path}")
         ids.add(definition.id)
         projects[key] = definition.model_dump(mode="json")
 
@@ -805,7 +813,7 @@ def _validated_change(path: Path, document: dict[str, object]) -> ProjectConfig:
         return ProjectConfig.model_validate(document)
     except ValidationError as error:
         prefix = f"Общая конфигурация {path} после изменения некорректна"
-        raise ManagedError(_invalid_shared(prefix, error, "поля")) from error
+        raise ConfigurationError(_invalid_shared(prefix, error, "поля")) from error
 
 
 def _check_writable(path: Path) -> None:
@@ -815,7 +823,7 @@ def _check_writable(path: Path) -> None:
     replace a read-only file through its writable parent directory.
     """
     if path.stat().st_mode & 0o222 == 0:
-        raise ManagedError(f"Shared project configuration is read-only: {path}")
+        raise ConfigurationError(f"Shared project configuration is read-only: {path}")
 
 
 def _write_shared_project_fields_locked(  # noqa: PLR0913 - the locked half of write_shared_project_fields
@@ -830,7 +838,8 @@ def _write_shared_project_fields_locked(  # noqa: PLR0913 - the locked half of w
     """Read, merge and replace while cooperating policy writers are excluded."""
     original = _read_shared_bytes(path)
     # The raw file is the baseline: a local override must never reach the team file.
-    config = load_global_config(personal_path, path)
+    project_config_path(personal_path, path)
+    config, retired = _read_global_document(path)
     document = config.model_dump(mode="json")
     projects = cast("dict[str, object]", document["projects"])
     _add_new_projects(path, config, projects, new_projects)
@@ -839,7 +848,7 @@ def _write_shared_project_fields_locked(  # noqa: PLR0913 - the locked half of w
         # A definition added by this same write is changed under its new key.
         key = name if name in new_projects else find_project_key(config, name)
         if key is None:
-            raise ManagedError(f"Unknown shared project: {name}")
+            raise ConfigurationError(f"Unknown shared project: {name}")
         keys[name] = key
     if expected is not None:
         _check_expected(path, projects, keys, changes, expected)
@@ -854,7 +863,7 @@ def _write_shared_project_fields_locked(  # noqa: PLR0913 - the locked half of w
         raise SharedConfigConflictError(
             f"Shared configuration {path} changed during this save; reload and repeat the change"
         )
-    _private_write(path, config_yaml_bytes(updated.model_dump()), preserve_permissions=True)
+    _private_write(path, config_yaml_bytes(updated.model_dump() | retired), preserve_permissions=True)
     return path
 
 
@@ -933,14 +942,14 @@ def write_local_overrides(
     for field in changes:
         head = _segments(field)[0]
         if head not in OVERRIDABLE_PROJECT_FIELDS:
-            raise ManagedError(
+            raise ConfigurationError(
                 f"Локально переопределяются только настройки публикации; {head} задаётся в общей конфигурации: "
                 "cveta2 setup --global …"
             )
     sets_value = any(value is not None for value in changes.values())
     # Removing stays possible for a project the team has since deleted, so a stale override can be repaired.
     if sets_value and project_key not in raw_global.projects:
-        raise ManagedError(
+        raise ConfigurationError(
             f"Нет описания проекта {project_key} в общей конфигурации; добавьте его: cveta2 setup --global --project …"
         )
     new_raw = copy.deepcopy(raw)

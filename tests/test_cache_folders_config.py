@@ -18,14 +18,12 @@ from cveta2.adapters.config.project import load_global_config, read_config, writ
 from cveta2.composition.files import open_cache_folders
 from cveta2.domain.cache import CACHE_SCHEMA_VERSION
 from cveta2.domain.cache_folders import project_images_relpath, project_tasks_relpath
-from cveta2.domain.managed.models import (
+from cveta2.domain.configuration.models import (
+    ConfigurationError,
     CvatIdentity,
-    ManagedError,
     ProjectConfig,
-    definition_fingerprint,
-    source_fingerprint,
 )
-from cveta2.domain.managed.overrides import LocalOverrides, apply_local_overrides
+from cveta2.domain.configuration.overrides import LocalOverrides, apply_local_overrides
 from tests.helpers import CFG, write_config_yaml, write_split_config_yaml
 
 if TYPE_CHECKING:
@@ -65,7 +63,7 @@ def test_cache_folders_accepts_absolute_distinct_paths(tmp_path: Path) -> None:
 )
 def test_cache_folders_rejects_invalid_entries(tmp_path: Path, folders: list[str]) -> None:
     team = _team(tmp_path, cache_folders=folders)
-    with pytest.raises(ManagedError) as caught:
+    with pytest.raises(ConfigurationError) as caught:
         load_global_config(tmp_path / "config.yaml", team)
     assert "fields: cache_folders" in str(caught.value)
     # ADR 0004: the diagnostic names the key, never an entry.
@@ -75,7 +73,7 @@ def test_cache_folders_rejects_invalid_entries(tmp_path: Path, folders: list[str
 @pytest.mark.parametrize("folders", [["/"], ["//"], ["/mnt/c", "/"]])
 def test_cache_folders_rejects_the_filesystem_root(tmp_path: Path, folders: list[str]) -> None:
     team = _team(tmp_path, cache_folders=folders)
-    with pytest.raises(ManagedError) as caught:
+    with pytest.raises(ConfigurationError) as caught:
         load_global_config(tmp_path / "config.yaml", team)
     assert "fields: cache_folders" in str(caught.value)
 
@@ -95,26 +93,6 @@ def test_global_file_without_cache_folders_serializes_unchanged(tmp_path: Path) 
     write_shared_project_fields(tmp_path / "config.yaml", {}, settings={"local_overrides": True}, global_path=team)
     assert "cache_folders" not in read_config(team)
     assert "cache_folders" not in ProjectConfig(cvat=CvatIdentity(host="https://cvat.example")).model_dump()
-
-
-def test_fingerprints_ignore_cache_folders() -> None:
-    config = ProjectConfig.model_validate(
-        {
-            "cvat": {"host": "https://cvat.example"},
-            "projects": {"main": {"id": 12}},
-            "datasets": {
-                "d": {
-                    "sources": [{"name": "main", "type": "cvat", "project": "main"}],
-                    "clearml": {"project": "P", "dataset": "D"},
-                    "api_url": "https://classes.example/api",
-                }
-            },
-        }
-    )
-    with_folders = config.model_copy(update={"cache_folders": ["/mnt/disk01/cveta2-cache"]})
-    definition = config.datasets["d"]
-    assert definition_fingerprint(config, definition) == definition_fingerprint(with_folders, definition)
-    assert source_fingerprint(config, definition) == source_fingerprint(with_folders, definition)
 
 
 def test_local_overrides_keep_cache_folders() -> None:

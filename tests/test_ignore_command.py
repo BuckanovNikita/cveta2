@@ -18,8 +18,8 @@ import pytest
 from cveta2.adapters.config.project import SharedConfigConflictError
 from cveta2.adapters.config.settings import IgnoreConfig
 from cveta2.cli import main
+from cveta2.domain.configuration.models import MigrationRequired
 from cveta2.domain.errors import TaskNotFoundError
-from cveta2.domain.managed.models import MigrationRequired
 from cveta2.interfaces.commands.ignore import run_ignore
 from tests.fixtures.fake_cvat_api import FakeCvatApi
 from tests.helpers import (

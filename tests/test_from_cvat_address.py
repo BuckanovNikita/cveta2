@@ -6,8 +6,8 @@ from typing import Any
 
 import pytest
 
+from cveta2.domain.configuration.models import CvatIdentity
 from cveta2.domain.errors import Cveta2Error
-from cveta2.domain.managed.models import CvatIdentity
 from cveta2.interfaces.commands.setup_from_cvat import (
     AddressSources,
     read_address_sources,

@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
-    from cveta2.domain.managed.models import CvatIdentity
+    from cveta2.domain.configuration.models import CvatIdentity
 
 
 @contextmanager

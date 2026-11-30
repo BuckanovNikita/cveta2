@@ -35,9 +35,9 @@ from cveta2.adapters.config.settings import (
     SyncRootsConfig,
     _split_cache_policy,
 )
-from cveta2.domain.managed.models import (
+from cveta2.domain.configuration.models import (
+    ConfigurationError,
     CvatIdentity,
-    ManagedError,
     MigrationRequired,
     ProjectConfig,
     ProjectDefinition,
@@ -73,7 +73,6 @@ def shared(path: Path, host: str = "https://cvat.example") -> Path:
                     "ignore": [{"id": 4, "name": "old"}],
                 }
             },
-            "datasets": {},
         },
     )
 
@@ -135,7 +134,7 @@ def test_selection_precedence_and_relative_saved_path(tmp_path: Path, monkeypatc
     assert load_project_config(cfg).cvat.host == "https://env.example"
     assert load_project_config(cfg, explicit).cvat.host == "https://explicit.example"
     monkeypatch.setenv("CVETA2_GLOBAL_CONFIG", str(tmp_path / "missing.yaml"))
-    with pytest.raises(ManagedError, match="Cannot read"):
+    with pytest.raises(ConfigurationError, match="Cannot read"):
         load_project_config(cfg)
 
 
@@ -166,7 +165,7 @@ def test_personal_cannot_override_shared(tmp_path: Path, fields: dict[str, objec
         tmp_path / "personal.yaml",
         {"schema_version": 1, "global_config": str(target), **fields},
     )
-    with pytest.raises(ManagedError, match=r"Shared|shared"):
+    with pytest.raises(ConfigurationError, match=r"Shared|shared"):
         CvatConfig.load(cfg)
 
 
@@ -189,7 +188,7 @@ def test_shared_identity_and_policy_readers(tmp_path: Path, monkeypatch: pytest.
     assert cache.images_root == Path("/local/images")
     assert cache.task_cache_s3 == "s3://bucket/cache"
     monkeypatch.setenv("CVAT_HOST", "https://wrong.example")
-    with pytest.raises(ManagedError, match="conflict"):
+    with pytest.raises(ConfigurationError, match="conflict"):
         CvatConfig.load(cfg)
 
 
@@ -212,7 +211,7 @@ def test_policy_writes_shared_and_local_cache_saves_stay_personal(
     assert target.read_bytes() == before
     assert "ignored_prefix" not in json.dumps(read_config(cfg))
     roots.projects["main"] = "s3://bucket/blocked"
-    with pytest.raises(ManagedError, match="read-only"):
+    with pytest.raises(ConfigurationError, match="read-only"):
         roots.save(cfg)
 
 
@@ -225,7 +224,7 @@ def test_mixed_legacy_requires_migration_and_duplicate_yaml_rejected(
         CvatConfig.load(cfg)
     shared_file = tmp_path / "duplicate.yaml"
     shared_file.write_text("schema_version: 1\nschema_version: 1\n", encoding="utf-8")
-    with pytest.raises(ManagedError, match="unique"):
+    with pytest.raises(ConfigurationError, match="unique"):
         attach_project_config(write(tmp_path / "fresh.yaml", {}), shared_file)
 
 
@@ -244,7 +243,7 @@ def test_config_rejects_ambiguous_or_recursive_nested_yaml(tmp_path: Path, docum
     config.write_text(document, encoding="utf-8")
     before = config.read_bytes()
 
-    with pytest.raises(ManagedError) as caught:
+    with pytest.raises(ConfigurationError) as caught:
         read_config(config)
 
     assert str(config) in str(caught.value)
@@ -373,7 +372,7 @@ def test_attachment_removes_an_empty_legacy_section(tmp_path: Path, legacy_key: 
 def test_attachment_refuses_an_unknown_section_without_writing(tmp_path: Path) -> None:
     personal, shared = _personal_and_shared(tmp_path, "unknown_section")
     original = personal.read_bytes()
-    with pytest.raises(ManagedError) as caught:
+    with pytest.raises(ConfigurationError) as caught:
         attach_project_config(personal, shared)
     assert not isinstance(caught.value, MigrationRequired)
     assert personal.read_bytes() == original
@@ -398,7 +397,7 @@ def test_shared_policy_writers_reject_unknown_registry_keys(tmp_path: Path, kind
         config.add_task("unknown-project", 42, "ignored")
     else:
         config = CacheConfig(projects={"unknown-project": CacheProjectSettings(ignored_prefix="raw/")})
-    with pytest.raises(ManagedError, match="unknown-project"):
+    with pytest.raises(ConfigurationError, match="unknown-project"):
         config.save(personal)
     assert (personal.read_bytes(), shared.read_bytes()) == before
 
@@ -497,7 +496,6 @@ def test_global_cache_save_ignores_duplicate_legacy_project_names(
             "first": {"id": 7, "name": "Collision"},
             "second": {"id": 8, "name": "Collision"},
         },
-        datasets={},
     )
     personal = write_config_yaml(tmp_path / "personal.yaml", schema_version=1, global_config=str(shared))
     shared_before = shared.read_bytes()
@@ -539,7 +537,7 @@ def test_shared_loader_accepts_only_matching_environment_organization(
     monkeypatch.setenv("CVAT_PASSWORD", "env-password")
     monkeypatch.setenv("CVETA2_DATA_TIMEOUT", "7.5")
     if organization != "team":
-        with pytest.raises(ManagedError) as error:
+        with pytest.raises(ConfigurationError) as error:
             CvatConfig.load(path)
         assert str(error.value)
     else:
@@ -559,7 +557,7 @@ def test_shared_credentials_save_refuses_either_identity_change(tmp_path: Path, 
     """A host-only or organization-only mismatch must refuse before writing."""
     path = shared_personal(tmp_path / "personal.yaml")
     original = path.read_bytes()
-    with pytest.raises(ManagedError) as error:
+    with pytest.raises(ConfigurationError) as error:
         CvatConfig(host=host, organization=organization, username="new").save_to_file(path)
     assert str(error.value)
     assert path.read_bytes() == original
@@ -656,7 +654,7 @@ def test_shared_malformed_s3_root_is_rejected_at_load(tmp_path: Path, field: str
     write(target, data)
     cfg = personal(tmp_path / "personal.yaml", target)
 
-    with pytest.raises(ManagedError) as caught:
+    with pytest.raises(ConfigurationError) as caught:
         load_project_config(cfg)
 
     assert f"projects.main.{field}" in str(caught.value)
@@ -971,7 +969,7 @@ def test_policy_save_refuses_a_symlinked_lock_without_touching_its_target(tmp_pa
     config = SyncRootsConfig.load(alice)
     config.projects["A"] = "s3://bucket/100"
 
-    with pytest.raises(ManagedError, match="lock"):
+    with pytest.raises(ConfigurationError, match="lock"):
         config.save(alice)
 
     assert victim.read_bytes() == b"untouched"
@@ -1004,7 +1002,6 @@ def _overridden(tmp_path: Path) -> tuple[Path, Path]:
                     "publication": _RETAIL_PUBLICATION,
                 }
             },
-            "datasets": {},
         },
     )
     cfg = write(
@@ -1068,55 +1065,24 @@ def test_team_write_adds_no_new_keys_to_an_untouched_file(tmp_path: Path) -> Non
     ignore.save(cfg)
 
     document = yaml.safe_load(target.read_text(encoding="utf-8"))
-    assert {"schema_version", "cvat", "projects", "datasets"} >= set(document)
+    assert {"schema_version", "cvat", "projects"} >= set(document)
     assert all("publication" not in project for project in document["projects"].values())
 
 
 def _duplicate_destination(path: Path) -> Path:
-    """Write a file whose project publication and dataset share one ClearML pair."""
-    pair = {"project": "CV/main", "dataset": "annotations"}
+    """Write a file whose project publications share one ClearML pair."""
+    publication = {
+        "clearml": {"project": "CV/main", "dataset": "annotations"},
+        "api_url": "https://classes.example/api",
+    }
     return write(
         path,
         {
             "schema_version": 1,
             "cvat": {"host": "https://cvat.example", "organization": "team"},
-            "projects": {"main": {"id": 7, "publication": {"clearml": pair, "api_url": "https://classes.example/api"}}},
-            "datasets": {
-                "combined": {
-                    "sources": [{"name": "main", "type": "cvat", "project": "main"}],
-                    "clearml": pair,
-                    "api_url": "https://classes.example/api",
-                }
-            },
+            "projects": {"main": {"id": 7, "publication": publication}, "other": {"id": 8, "publication": publication}},
         },
     )
-
-
-def test_dataset_command_names_the_whole_file_rule_that_failed(tmp_path: Path, capture_logs: list[str]) -> None:
-    team = _duplicate_destination(tmp_path / "team.yaml")
-
-    with pytest.raises(SystemExit) as exited:
-        main(["dataset", "list", "--global-config", str(team)])
-
-    assert exited.value.code == 2
-    message = next(line for line in capture_logs if "Invalid shared project configuration" in line)
-    assert "ClearML destination pairs must be unique" in message
-    assert "fields:" not in message
-
-
-def test_dataset_command_still_lists_the_invalid_fields(tmp_path: Path, capture_logs: list[str]) -> None:
-    team = shared(tmp_path / "team.yaml")
-    document = yaml.safe_load(team.read_text(encoding="utf-8"))
-    document["projects"]["main"]["id"] = "seven"
-    write(team, document)
-
-    with pytest.raises(SystemExit) as exited:
-        main(["dataset", "list", "--global-config", str(team)])
-
-    assert exited.value.code == 2
-    message = next(line for line in capture_logs if "Invalid shared project configuration" in line)
-    assert message.endswith("; fields: projects.main.id")
-    assert "seven" not in message
 
 
 def test_attaching_a_shared_file_names_the_whole_file_rule_that_failed(

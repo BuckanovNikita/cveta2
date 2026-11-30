@@ -1,6 +1,5 @@
 """The CLI pre-flight: an old personal file is migrated before every command."""
 
-import json
 import os
 import stat
 from pathlib import Path
@@ -72,26 +71,6 @@ def test_a_blocked_migration_stops_fetch_with_exit_code_1(tmp_path: Path) -> Non
     assert not (tmp_path / "out").exists()
 
 
-def test_a_blocked_migration_stops_dataset_prepare_with_exit_code_2(tmp_path: Path, capture_logs: list[str]) -> None:
-    path = write_layout(tmp_path, OLD_LAYOUTS["v0.1.0"])
-    path.chmod(0o444)
-    with pytest.raises(SystemExit) as caught:
-        CliApp().run(
-            [
-                "dataset",
-                "prepare",
-                "ds",
-                str(tmp_path / "t.csv"),
-                "--source",
-                str(tmp_path / "src"),
-                "--output-dir",
-                str(tmp_path / "out"),
-            ]
-        )
-    assert caught.value.code == 2
-    assert any(str(path.resolve()) in message for message in capture_logs)
-
-
 def test_a_blocked_migration_only_warns_in_merge(tmp_path: Path, capture_logs: list[str]) -> None:
     path = write_layout(tmp_path, OLD_LAYOUTS["v0.1.0"])
     path.chmod(0o444)
@@ -124,18 +103,6 @@ def test_a_blocked_migration_only_warns_in_verify_and_upload_dataset(
     assert len(warnings) == 1
     assert not any(sentinel in warnings[0] for sentinel in SENTINELS)
     assert path.read_bytes() == before
-
-
-def test_json_stdout_stays_parseable_when_a_migration_runs(
-    tmp_path: Path, capture_logs: list[str], capfd: pytest.CaptureFixture[str]
-) -> None:
-    path = write_layout(tmp_path, OLD_LAYOUTS["v0.1.0"])
-    team = write_team(tmp_path)
-    CliApp().run(["dataset", "list", "--json", "--global-config", str(team)])
-    # `dataset --json` writes to the real descriptor 1, so the descriptor-level capture reads it.
-    assert json.loads(capfd.readouterr().out) == []
-    assert len(_summaries(capture_logs, path)) == 1
-    assert read_config(path)["global_config"] == str(team.resolve())
 
 
 # ADR 0004: a value under every per-project section; `sync_roots`, `ignore`, `cache.projects`,
@@ -311,19 +278,8 @@ def test_m3_write_obstacle_only_warns_for_every_command(tmp_path: Path, capture_
     path.chmod(0o444)
     before = path.read_bytes()
     CliApp().run(["setup", "--list"])
-    with pytest.raises(SystemExit):  # dataset prepare fails in its own handler: the dataset "ds" is unknown
-        CliApp().run(
-            [
-                "dataset",
-                "prepare",
-                "ds",
-                str(tmp_path / "t.csv"),
-                "--source",
-                str(tmp_path / "src"),
-                "--output-dir",
-                str(tmp_path / "out"),
-            ]
-        )
+    with pytest.raises(SystemExit):  # The input directory has no prepared bundle.
+        CliApp().run(["upload-dataset", str(tmp_path / "not-a-bundle")])
     assert len([m for m in capture_logs if "остаются в файле" in m]) == 2
     assert not any("cannot be migrated" in m for m in capture_logs)
     assert not any("(cache_folders):" in m for m in capture_logs)

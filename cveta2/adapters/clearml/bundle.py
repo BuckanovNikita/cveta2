@@ -12,6 +12,7 @@ from cveta2.domain.bundle.models import (
     UploadCancelled,
     UploadError,
 )
+from cveta2.domain.bundle.preparation import PUBLISHED_NAMES
 
 
 class _Dataset(Protocol):
@@ -129,28 +130,6 @@ class ClearMLStore:
             if row.get("project") == project
         ]
 
-    def names(self, project: str) -> list[str]:
-        """List finalized nonarchived names in the exact project."""
-        with _sdk_errors("Cannot list ClearML datasets"):
-            rows = self._listing(_sdk().Dataset, project)
-            return sorted({name for row in rows if isinstance(name := row.get("name"), str)})
-
-    def versions(self, project: str, name: str) -> list[dict[str, str | None]]:
-        """List immutable finalized identities for an exact project and name."""
-        with _sdk_errors("Cannot list ClearML dataset versions"):
-            rows = self._listing(_sdk().Dataset, project)
-            return [
-                {
-                    "id": str(row["id"]),
-                    "project": project,
-                    "name": name,
-                    "version": str(row["version"]) if row.get("version") is not None else None,
-                    "created": str(row["created"]) if row.get("created") is not None else None,
-                }
-                for row in rows
-                if row.get("name") == name and row.get("id")
-            ]
-
     def latest(self, project: str, name: str) -> DatasetParent | None:
         """Retrieve the latest finalized exact parent and its metadata."""
         with _sdk_errors("Cannot retrieve the latest finalized ClearML dataset"):
@@ -193,30 +172,29 @@ class ClearMLStore:
             return path
 
     @staticmethod
-    def _upload_child(child: _Dataset, files: tuple[str, ...]) -> None:
+    def _upload_child(child: _Dataset) -> None:
         # upload is synchronous in ClearML. Disable SDK retries and finalize's
         # implicit upload to avoid replaying mutation after uncertain failures.
         if child.upload(retries=0) is False or child.is_dirty():
             raise UploadError(f"Upload did not complete for created ClearML dataset {child.id}")
-        if set(child.list_files()) != set(files):
+        if set(child.list_files()) != set(PUBLISHED_NAMES):
             raise UploadError(f"Upload lost bundle files for created ClearML dataset {child.id}")
         if child.finalize(raise_on_error=True, auto_upload=False) is not True or not child.is_final():
             raise UploadError(f"Finalization did not complete for created ClearML dataset {child.id}")
-        if set(child.list_files()) != set(files):
+        if set(child.list_files()) != set(PUBLISHED_NAMES):
             raise UploadError(f"Finalized ClearML dataset {child.id} has an unexpected file manifest")
 
-    def publish(  # noqa: PLR0913
+    def publish(
         self,
         project: str,
         name: str,
         parent_id: str | None,
         directory: Path,
         *,
-        files: tuple[str, ...],
         output_uri: str | None = None,
     ) -> Publication:
-        """Publish exactly the listed files in a new finalized child."""
-        for filename in files:
+        """Publish the four bundle files in a new finalized child."""
+        for filename in PUBLISHED_NAMES:
             if not (directory / filename).is_file():
                 raise UploadError(f"Required upload file is missing: {filename}")
         child: _Dataset | None = None
@@ -240,13 +218,11 @@ class ClearMLStore:
                 child.remove_files(dataset_path="*", recursive=True)
             if child.list_files():
                 raise UploadError(f"Created ClearML dataset {child.id} retained inherited entries")
-            for filename in files:
+            for filename in PUBLISHED_NAMES:
                 child.add_files(path=str(directory / filename), local_base_folder=str(directory))
-            if set(child.list_files()) != set(files):
-                raise UploadError(
-                    f"Created ClearML dataset {child.id} does not contain exactly the {len(files)} bundle files"
-                )
-            self._upload_child(child, files)
+            if set(child.list_files()) != set(PUBLISHED_NAMES):
+                raise UploadError(f"Created ClearML dataset {child.id} does not contain exactly the four bundle files")
+            self._upload_child(child)
             return Publication(child.id, child.version)
 
 

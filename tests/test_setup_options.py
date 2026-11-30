@@ -13,8 +13,8 @@ import yaml
 from cveta2.adapters.config.project import load_global_config, load_project_config, read_config
 from cveta2.adapters.config.settings import CacheConfig, CvatConfig, ImageCacheConfig
 from cveta2.adapters.files.cache_folders import CacheFolderRootError
+from cveta2.domain.configuration.models import ConfigurationError, MigrationRequired
 from cveta2.domain.errors import Cveta2Error, InteractiveModeRequiredError, ProjectNotFoundError
-from cveta2.domain.managed.models import ManagedError, MigrationRequired
 from cveta2.domain.models import ProjectInfo
 from cveta2.interfaces.commands.interactive import primitives
 from cveta2.interfaces.commands.setup import run_setup
@@ -1056,5 +1056,5 @@ def test_unloadable_global_file_keeps_todays_setup_error(tmp_path: Path) -> None
     cfg, team_path = attached(tmp_path)
     team_path.write_text("cvat: [\n", encoding="utf-8")
 
-    with pytest.raises(ManagedError, match="Cannot read configuration"):
+    with pytest.raises(ConfigurationError, match="Cannot read configuration"):
         run(cfg, "--images-root", "/data/img")

@@ -114,7 +114,7 @@ _Russian_: локальное переопределение
 _Avoid_: personal override, shadow setting
 
 **Global configuration**:
-The single authoritative YAML file of a team's CVAT server, projects, publication settings and managed datasets, selected by `--global-config`, `CVETA2_GLOBAL_CONFIG` or `global_config`; it holds no credentials; its only local paths are the shared cache folders.
+The single authoritative YAML file of a team's CVAT server, projects and publication settings, selected by `--global-config`, `CVETA2_GLOBAL_CONFIG` or `global_config`; it holds no credentials; its only local paths are the shared cache folders.
 _Russian_: общая конфигурация
 _Avoid_: shared configuration (former name), project config (in prose), team config
 
@@ -223,12 +223,12 @@ _Russian_: очищенный CSV (`clean.csv`)
 _Avoid_: fixed CSV, valid CSV
 
 **Cleanup acceptance**:
-Consent to drop broken rows and apply repairs. Bundle preparation (`verify <directory>`) and managed preparation (`dataset prepare`) accept cleanup by default, and `--no-clean` opts out. The CSV check (`verify <file>`) keeps it opt-in with `--clean`. Without it, a result that needs cleanup is not ready.
+Consent to drop broken rows and apply repairs. Bundle preparation (`verify <directory>`) accepts cleanup by default, and `--no-clean` opts out. The CSV check (`verify <file>`) keeps it opt-in with `--clean`. Without it, a result that needs cleanup is not ready.
 _Russian_: подтверждение очистки
 _Avoid_: auto-fix
 
 **Blocker**:
-A condition that stops a preparation from writing its payload (`ready: false`), listed under `blockers` in `report.json`. In bundle preparation: structural CSV errors, no valid image, needed cleanup with `--no-clean`, a non-excluded class without a bbox, or failure to derive the task manifest; split conditions that publication will enforce later are listed under `pending`. In managed preparation: the same conditions except the task-manifest error, and also one image content in two splits.
+A condition that stops a preparation from writing its payload (`ready: false`), listed under `blockers` in `report.json`. In bundle preparation: structural CSV errors, no valid image, needed cleanup with `--no-clean`, a non-excluded class without a bbox, or failure to derive the task manifest; split conditions that publication will enforce later are listed under `pending`.
 _Russian_: блокирующее условие
 _Avoid_: blocking error, fatal issue
 
@@ -257,7 +257,7 @@ _Avoid_: empty label, negative class, background
 ### Preparation and publication
 
 **Prepared bundle**:
-A preparation directory containing source evidence and diagnostics. When preparation succeeds it also contains the editable publication payload: `dataset.csv`, `dataset.yaml` and `tasks.yaml`. See `docs/dataset-format.md` for the files in each workflow.
+A preparation directory containing source evidence and diagnostics. When preparation succeeds it also contains the editable publication payload: `dataset.csv`, `dataset.yaml` and `tasks.yaml`. See `docs/dataset-format.md` for the bundle contents.
 _Russian_: подготовленный датасет
 _Avoid_: prepared set, release candidate, package
 
@@ -265,34 +265,6 @@ _Avoid_: prepared set, release candidate, package
 Preparation of a prepared bundle from a full fetch directory with `verify <directory>`, taking the destination, class API, excluded classes and image roots from flags, the dataset draft and the parent dataset, with cleanup accepted by default; published with `upload-dataset`.
 _Russian_: подготовка каталога
 _Avoid_: standalone preparation, ad hoc preparation
-
-**Managed dataset**:
-A dataset whose ordered sources, ClearML destination, class API, S3 roots and empty classes are defined by name in the global configuration and handled by the `dataset` commands.
-_Russian_: управляемый датасет
-_Avoid_: configured dataset, named dataset
-
-**Managed fetch**:
-The collection of a named managed dataset's CVAT and S3 CSV sources. Its outputs include the source tables and the source snapshot used by managed preparation.
-_Russian_: выгрузка управляемого датасета
-
-**Transformed CSV**:
-The user's edited or combined annotation table passed to managed preparation together with its managed fetch.
-_Russian_: преобразованный CSV
-
-**Managed preparation**:
-Preparation of a prepared bundle with `dataset prepare` from a user-transformed CSV and a managed fetch, using the managed definition and the source snapshot as they are when each command runs.
-_Russian_: управляемая подготовка
-_Avoid_: managed build
-
-**Source**:
-One input of a managed dataset: a CVAT project (`cvat`) or an exact S3 CSV object (`s3-csv`).
-_Russian_: источник
-_Avoid_: input, origin, feed
-
-**Source snapshot**:
-The source evidence captured by a managed fetch (`source-snapshot.yaml`): the CVAT server and organization it was fetched from, the class registry, the parent version and its split assignments; per source the tasks with their update time and completion, the label fingerprint, the original tables and, for an S3 CSV, the object identity, and which tasks were fetched, reused or skipped as tasks without data. It is stored inside the published `tasks.yaml`.
-_Russian_: снимок источников
-_Avoid_: source evidence (in prose), snapshot alone, state dump
 
 **Task manifest**:
 The `tasks.yaml` of a prepared bundle: the task IDs included in the clean annotations and the completed tasks fully superseded by newer ones.
@@ -304,36 +276,16 @@ An image assignment that still needs a split before publication. Preparation can
 _Russian_: незаполненный split
 
 **Stable split**:
-An image’s published split, carried into later versions unless the user explicitly resplits it. Bundle preparation identifies the image by name, and managed preparation identifies it by content.
+An image’s published split, carried into later versions unless the user explicitly resplits it. Bundle preparation identifies the image by name.
 _Russian_: стабильный split
 _Avoid_: random split, rebalancing, split policy
 
-**Source overlap**:
-Identical image content in the rows of several sources of a managed dataset. Managed preparation keeps the rows of one source: the one with the highest task ID for that content, or, when no source has a task ID, the source listed first.
-_Russian_: пересечение источников
-_Avoid_: overlap decision, dedup rule, conflict resolution
-
 **Parent dataset**:
-The latest finalized ClearML version under the same project and dataset name, which a new preparation builds on and which must not change before publication. For a managed dataset it must be a managed version, unless the preparation starts a managed lineage.
+The latest finalized ClearML version under the same project and dataset name, which a new preparation builds on and which must not change before publication.
 _Russian_: родительский датасет
 _Avoid_: base dataset, previous version (in prose)
 
-**Managed lineage**:
-The chain of managed versions of one managed dataset, each published with the previous one as its parent. It starts in a ClearML dataset with no versions, or with `dataset prepare --first`, whose preparation is published as a first version with no parent over a latest version without managed metadata.
-_Russian_: управляемая история
-_Avoid_: adoption, migration
-
 **Publication**:
-The upload of a prepared bundle as a new finalized ClearML dataset version that is a child of the parent dataset (the first version of a managed lineage has none), after validating the directory's current files; `upload-dataset` publishes four files, `dataset publish` three.
+The upload of a prepared bundle as a new finalized ClearML dataset version. `upload-dataset` validates the directory’s current files and publishes four files. If a parent dataset exists, the new version is its child.
 _Russian_: публикация
 _Avoid_: release, push, upload (reserved for CVAT task creation)
-
-**Feedback finding**:
-A verification problem traced to one frame of an original CVAT task, which `dataset report-errors` (and publication) delivers as a deduplicated CVAT review issue.
-_Russian_: замечание к кадру
-_Avoid_: error report, bug, comment
-
-**Feedback receipt**:
-The locally persisted record of one feedback delivery, written before the CVAT issue is created, so a rerun neither loses nor duplicates it.
-_Russian_: запись о доставке замечания
-_Avoid_: ack, delivery log

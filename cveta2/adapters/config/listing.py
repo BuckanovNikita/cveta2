@@ -28,9 +28,9 @@ from cveta2.adapters.config.settings import (
     _parse_int_env,
     _parse_timeout_env,
 )
+from cveta2.domain.configuration.models import ProjectConfig, hide_url_userinfo
+from cveta2.domain.configuration.overrides import LocalOverrides, apply_local_overrides, override_leaves
 from cveta2.domain.errors import Cveta2Error
-from cveta2.domain.managed.models import ProjectConfig, hide_url_userinfo
-from cveta2.domain.managed.overrides import LocalOverrides, apply_local_overrides, override_leaves
 
 type ValueOrigin = Literal["default", "personal", "global", "override", "environment"]
 
@@ -225,9 +225,9 @@ def list_configuration(
 
     *global_path* selects the global file like ``--global-config``; nothing
     is attached. With *project* (a key, name or ID) only that project's
-    entries and its ``image_cache`` path are listed. ``ignore`` and
-    ``datasets`` are not listed. When the global file lists shared cache
-    folders, the personal cache paths are listed as not applied.
+    entries and its ``image_cache`` path are listed. The ignore list is omitted.
+    When the global file lists shared cache folders, the personal cache paths
+    are listed as not applied.
     """
     selected = project_config_path(personal_path, global_path)
     personal = read_config(personal_path, missing_ok=True)

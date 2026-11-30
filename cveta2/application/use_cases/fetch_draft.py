@@ -18,7 +18,7 @@ from cveta2.domain.bundle.classes import registry_classes
 from cveta2.domain.bundle.draft import DatasetDraft, build_draft
 from cveta2.domain.bundle.models import DatasetMetadata, UploadError
 from cveta2.domain.bundle.validation import excluded_class_rows, missing_active_classes
-from cveta2.domain.managed.models import PublicationSettings
+from cveta2.domain.configuration.models import PublicationSettings
 from cveta2.domain.storage import CloudStorageInfo
 from cveta2.domain.verification.cells import is_missing
 

@@ -3,7 +3,7 @@
 import re
 from collections.abc import Collection, Iterable, Mapping
 
-from cveta2.domain.managed.models import ProjectDefinition
+from cveta2.domain.configuration.models import ProjectDefinition
 from cveta2.domain.models import ProjectInfo
 
 _PROJECT_KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")

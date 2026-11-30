@@ -5,10 +5,10 @@ From the checkout root, start a seeded Docker Desktop session. The Docker CLI mu
 ```bash
 session() { uv run --locked python -m tests.integration.lifecycle "$@"; }
 session up
-session run -- cveta2 dataset list
+session run -- cveta2 setup --list
 ```
 
-Each invocation starts in `/workspace`. The session supplies the CVAT project `seeded`, the managed dataset `managed`, writable personal and global configuration files, and access to the session's MinIO, class registry and ClearML services. Use `session env` for host-side port-forwards. Use `--namespace NAME` before `--` to target an explicitly named session.
+Each invocation starts in `/workspace`. The session supplies the CVAT project `seeded`, writable personal and global configuration files, and access to the session's MinIO, class registry and ClearML services. Use `session env` for host-side port-forwards. Use `--namespace NAME` before `--` to target an explicitly named session.
 
 ## Stage a script and retrieve its output
 
@@ -38,7 +38,7 @@ session run --receipt refreshed.json -- cveta2 --help
 artifact=$(python3 -c 'import json; print(json.load(open("refreshed.json"))["artifact"])')
 session stop
 session up --artifact "$artifact"
-session run -- cveta2 dataset list
+session run -- cveta2 setup --list
 session stop
 ```
 
@@ -69,28 +69,6 @@ teardown retains the checkout and collected diagnostics. Use its namespace
 and UID to reconcile the session before retiring that checkout. The foreground
 `uv run --locked task acceptance` remains available.
 
-## Verify managed dataset fetch
-
-Run the focused product gate from the clean candidate worktree after the stand
-is available. Pytest provisions one fresh seeded session for these cases and
-tears it down when they finish. Leave `INTEGRATION_KEEP_DATA` unset for this run.
-
-```bash
-uv run --locked pytest -o addopts='' -vv \
-  tests/integration/test_managed_dataset.py::test_live_packaged_dataset_fetch
-```
-
-The three cases build and install the candidate wheel in a temporary directory
-and call its `cveta2` console script with separate configurations and output
-directories. Check that all three pass. The first checks JSON, seeded task
-records and stderr progress. The second checks visible and silent ignore
-entries and their effect on saved records. The third requests a missing MinIO
-object after reading CVAT and checks for a nonzero exit without saved output or
-completion messages.
-
-The full supervised acceptance run requires all three individual case outcomes
-in its receipt. Record the candidate SHA and the acceptance run ID alongside
-the result in dated evidence.
 ## Find, wait for, or release a stand
 
 ```bash

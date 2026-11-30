@@ -12,7 +12,7 @@ from cveta2.adapters.config.project import (
     read_config,
     write_local_overrides,
 )
-from cveta2.domain.managed.models import CvatIdentity, ManagedError, MigrationRequired
+from cveta2.domain.configuration.models import ConfigurationError, CvatIdentity, MigrationRequired
 from cveta2.interfaces.cli import CliApp
 from tests.helpers import write_config_yaml
 from tests.legacy_layouts import CURRENT_LAYOUTS, OLD_LAYOUTS, TEAM_FILE, write_layout, write_team
@@ -85,7 +85,7 @@ def test_other_leftovers_are_refused_by_count_without_naming_migrate_config(tmp_
         other_section=1,
     )
     before = path.read_bytes()
-    with pytest.raises(ManagedError) as caught:
+    with pytest.raises(ConfigurationError) as caught:
         attach_existing_project_config(path, write_team(tmp_path))
     message = str(caught.value)
     assert not isinstance(caught.value, MigrationRequired)
@@ -99,7 +99,7 @@ def test_other_leftovers_are_refused_by_count_without_naming_migrate_config(tmp_
 
 def test_python_attach_names_a_non_empty_personal_address(tmp_path: Path) -> None:
     path = write_config_yaml(tmp_path / "config.yaml", cvat={"host": "https://sentinel-host.invalid", "username": "a"})
-    with pytest.raises(ManagedError) as caught:
+    with pytest.raises(ConfigurationError) as caught:
         attach_project_config(path, write_team(tmp_path))
     assert "cvat.host/cvat.organization" in str(caught.value)
     assert "sentinel-host" not in str(caught.value)

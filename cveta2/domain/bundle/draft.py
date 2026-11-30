@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from cveta2.domain.bundle.models import DatasetMetadata, ImageRoots
 from cveta2.domain.bundle.preparation import PrepareOptions
-from cveta2.domain.managed.models import PublicationSettings
+from cveta2.domain.configuration.models import PublicationSettings
 from cveta2.domain.storage import CloudStorageInfo
 
 

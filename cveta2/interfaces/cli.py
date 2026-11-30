@@ -6,7 +6,6 @@ from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, version
 from typing import TYPE_CHECKING, Literal
 
-from loguru import logger
 from pydantic import ValidationError
 
 from cveta2.composition.runtime import cli_external_failures
@@ -22,7 +21,6 @@ from cveta2.interfaces.commands.fetch import (
 )
 from cveta2.interfaces.commands.ignore import configure_ignore, run_ignore
 from cveta2.interfaces.commands.labels import configure_labels, run_labels
-from cveta2.interfaces.commands.managed import configure_managed, run_managed
 from cveta2.interfaces.commands.merge import configure_merge, run_merge
 from cveta2.interfaces.commands.s3_sync import configure_s3_sync, run_s3_sync
 from cveta2.interfaces.commands.setup import configure_setup, run_setup
@@ -50,18 +48,9 @@ if TYPE_CHECKING:
 
 
 @dataclass(frozen=True, slots=True)
-class OperationalFailure:
-    """How a command ends when the operation itself fails: a logged caption and an exit status."""
-
-    caption: str
-    status: int
-
-
-@dataclass(frozen=True, slots=True)
 class CommandSpec:
     """One CLI subcommand: name, help, argument wiring, handler and pre-flight mode.
 
-    Without *operational_failure* a failed command ends with its message and status 1.
     ``preflight`` says what a blocked migration of the personal file does before the handler:
     ``"stop"`` ends the command as any other failure of it does, and ``"warn"`` (commands that
     never read the personal file) only warns.
@@ -72,7 +61,6 @@ class CommandSpec:
     handler: "Callable[[argparse.Namespace], None] | None" = None
     configure: "Callable[[argparse.ArgumentParser], None] | None" = None
     subcommands: "tuple[CommandSpec, ...]" = ()
-    operational_failure: OperationalFailure | None = None
     preflight: Literal["stop", "warn"] = "stop"
 
 
@@ -83,14 +71,6 @@ def _command_specs() -> "tuple[CommandSpec, ...]":
     patching ``cveta2.interfaces.cli.run_*`` see their mocks captured.
     """
     return (
-        CommandSpec(
-            "dataset",
-            "Управление наборами CVAT/S3 и версиями ClearML.",
-            run_managed,
-            configure_managed,
-            # Status 1 belongs to an unready preparation, so a failed operation takes 2.
-            operational_failure=OperationalFailure("Ошибка операции с набором данных", 2),
-        ),
         CommandSpec(
             "verify",
             "Проверить CSV или подготовить набор.",
@@ -219,9 +199,7 @@ def _register(
         for sub in spec.subcommands:
             _register(nested, sub)
     else:
-        parser.set_defaults(
-            handler=spec.handler, operational_failure=spec.operational_failure, preflight=spec.preflight
-        )
+        parser.set_defaults(handler=spec.handler, preflight=spec.preflight)
 
 
 class CliApp:
@@ -253,25 +231,18 @@ class CliApp:
         Domain errors (:class:`Cveta2Error`), configuration validation errors
         and operating-system errors (:class:`OSError`, named by class) raised by any command surface
         here as a clean ``sys.exit`` message with status 1, so individual
-        commands never embed exit plumbing.  A command with an
-        ``operational_failure`` logs them under its caption and exits with its
-        status instead.  External SDK failures (S3) are translated to such
+        commands never embed exit plumbing. External SDK failures (S3) are translated to such
         errors first; the Python API keeps raising them unchanged.
         An older personal file is migrated first (``args.personal_migration``);
         a blocked migration ends the command like any other failure of it.
         """
         handler: Callable[[argparse.Namespace], None] = args.handler
-        failure: OperationalFailure | None = args.operational_failure
         try:
             with cli_external_failures():
                 mode: Literal["stop", "warn"] = getattr(args, "preflight", "stop")
                 args.personal_migration = migrate_before_command(args, obstacle=mode)
                 handler(args)
         except (Cveta2Error, ValidationError, OSError) as error:
-            if failure is not None:
-                reason = _invalid_fields(error) if isinstance(error, ValidationError) else str(error)
-                logger.error(f"{failure.caption}: {reason}")
-                raise SystemExit(failure.status) from error
             if isinstance(error, Cveta2Error):
                 sys.exit(str(error))
             if isinstance(error, OSError):

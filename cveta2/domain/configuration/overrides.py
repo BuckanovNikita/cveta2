@@ -9,7 +9,7 @@ from typing import cast
 
 from pydantic import Field, ValidationError
 
-from cveta2.domain.managed.models import ManagedError, ProjectConfig, StrictModel
+from cveta2.domain.configuration.models import ConfigurationError, ProjectConfig, StrictModel
 
 OVERRIDABLE_PROJECT_FIELDS: frozenset[str] = frozenset({"publication"})
 
@@ -43,7 +43,7 @@ class LocalOverrides(StrictModel):
     projects: dict[str, ProjectOverride] = Field(default_factory=dict)
 
 
-class LocalOverridesDisabledError(ManagedError):
+class LocalOverridesDisabledError(ConfigurationError):
     """The personal file carries overrides that the global file does not allow."""
 
 
@@ -84,7 +84,7 @@ def apply_local_overrides(config: ProjectConfig, overrides: LocalOverrides) -> P
         )
     unknown = sorted(set(overrides.projects) - set(config.projects))
     if unknown:
-        raise ManagedError(
+        raise ConfigurationError(
             "Локальные переопределения ссылаются на проекты, которых нет в общей конфигурации: " + ", ".join(unknown)
         )
     merged = config.model_dump(mode="json")
@@ -98,6 +98,6 @@ def apply_local_overrides(config: ProjectConfig, overrides: LocalOverrides) -> P
         prefix = "Локальные переопределения делают общую конфигурацию некорректной"
         if not issues[0]["loc"]:
             # A model-level rule, such as the destination-pair collision, names no field.
-            raise ManagedError(f"{prefix}: {issues[0]['msg']}") from error
+            raise ConfigurationError(f"{prefix}: {issues[0]['msg']}") from error
         fields = ", ".join(".".join(str(part) for part in issue["loc"]) for issue in issues if issue["loc"])
-        raise ManagedError(f"{prefix}; поля: {fields}; {issues[0]['msg']}") from error
+        raise ConfigurationError(f"{prefix}; поля: {fields}; {issues[0]['msg']}") from error

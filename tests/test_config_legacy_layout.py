@@ -8,7 +8,7 @@ import pytest
 import cveta2
 from cveta2.adapters.config.project import GlobalConfigAsPersonalError, legacy_layout
 from cveta2.adapters.config.settings import CvatConfig
-from cveta2.domain.managed.models import ManagedError, MigrationRequired
+from cveta2.domain.configuration.models import ConfigurationError, MigrationRequired
 from tests.legacy_layouts import (
     CURRENT_LAYOUTS,
     GLOBAL_AS_PERSONAL,
@@ -66,7 +66,7 @@ def test_python_api_refuses_a_global_file_as_personal_without_the_migrate_hint(t
     path = write_layout(tmp_path, CURRENT_LAYOUTS[name])
     before = path.read_bytes()
     with pytest.raises(GlobalConfigAsPersonalError) as caught:
-        cveta2.list_datasets(config_path=path)
+        cveta2.CvatConfig.load(path)
     assert not isinstance(caught.value, MigrationRequired)
     assert str(path) in str(caught.value)
     assert "--migrate-config" not in str(caught.value)
@@ -78,8 +78,8 @@ def test_python_api_refuses_a_global_file_as_personal_without_the_migrate_hint(t
 def test_odd_keys_alone_keep_the_strict_reader_error_in_the_python_api(tmp_path: Path, name: str) -> None:
     path = write_layout(tmp_path, CURRENT_LAYOUTS[name])
     before = path.read_bytes()
-    with pytest.raises(ManagedError, match="unique strings") as caught:
-        cveta2.list_datasets(config_path=path)
+    with pytest.raises(ConfigurationError, match="unique strings") as caught:
+        cveta2.CvatConfig.load(path)
     assert not isinstance(caught.value, MigrationRequired | GlobalConfigAsPersonalError)
     assert f"{path}, {ODD_KEYS_ONLY[name]}" in str(caught.value)
     assert path.read_bytes() == before
@@ -91,7 +91,7 @@ def test_python_api_refuses_an_old_file_without_rewriting_it(tmp_path: Path, nam
     path = write_layout(tmp_path, OLD_LAYOUTS[name])
     before = path.read_bytes()
     with pytest.raises(MigrationRequired) as caught:
-        cveta2.list_datasets(config_path=path)
+        cveta2.CvatConfig.load(path)
     assert "cveta2 setup --migrate-config" in str(caught.value)
     assert not any(sentinel in str(caught.value) for sentinel in SENTINELS)
     assert path.read_bytes() == before
@@ -113,13 +113,13 @@ def test_python_api_refuses_an_old_file_selected_with_a_global_file(tmp_path: Pa
     path = write_layout(tmp_path, OLD_LAYOUTS["v0.1.0"])
     team = write_team(tmp_path)
     with pytest.raises(MigrationRequired):
-        cveta2.list_datasets(config_path=path, project_config=team)
+        cveta2.CvatConfig.load(path, project_path=team)
 
 
 def test_a_versioned_file_with_duplicate_keys_keeps_todays_error(tmp_path: Path) -> None:
     path = write_layout(tmp_path, CURRENT_LAYOUTS["versioned-duplicate-key"])
-    with pytest.raises(ManagedError, match="unique strings") as caught:
-        cveta2.list_datasets(config_path=path)
+    with pytest.raises(ConfigurationError, match="unique strings") as caught:
+        cveta2.CvatConfig.load(path)
     assert not isinstance(caught.value, MigrationRequired)
 
 
@@ -129,8 +129,8 @@ def test_a_versioned_file_with_duplicate_keys_keeps_todays_error(tmp_path: Path)
 )
 def test_current_layout_errors_are_unchanged(tmp_path: Path, name: str, fragment: str) -> None:
     path = write_layout(tmp_path, CURRENT_LAYOUTS[name])
-    with pytest.raises(ManagedError, match=fragment) as caught:
-        cveta2.list_datasets(config_path=path)
+    with pytest.raises(ConfigurationError, match=fragment) as caught:
+        cveta2.CvatConfig.load(path)
     assert not isinstance(caught.value, MigrationRequired)
 
 
@@ -140,5 +140,5 @@ def test_python_api_does_not_refuse_an_m3_file(tmp_path: Path) -> None:
     team.write_text(team.read_text(encoding="utf-8") + f"cache_folders: [{tmp_path / 'f'}]\n", encoding="utf-8")
     before = path.read_bytes()
     assert legacy_layout(before) is None
-    cveta2.list_datasets(config_path=path)
+    cveta2.CvatConfig.load(path)
     assert path.read_bytes() == before

@@ -13,8 +13,8 @@ from cveta2.adapters.config.project import (
 )
 from cveta2.adapters.config.settings import CacheConfig, CvatConfig, SyncRootsConfig
 from cveta2.composition.configuration import project_publication
-from cveta2.domain.managed.models import ManagedError
-from cveta2.domain.managed.overrides import LocalOverridesDisabledError
+from cveta2.domain.configuration.models import ConfigurationError
+from cveta2.domain.configuration.overrides import LocalOverridesDisabledError
 
 _DESTINATION = {"project": "Retail/Datasets", "dataset": "retail-shelves"}
 
@@ -49,17 +49,19 @@ def shared(
     *,
     local_overrides: bool | None = True,
     publication: dict[str, object] | None = None,
-    datasets: dict[str, object] | None = None,
+    other_project: dict[str, object] | None = None,
     with_publication: bool = True,
 ) -> Path:
     """Write the design's global file: one ``retail`` project that may publish."""
     if publication is None and with_publication:
         publication = {"clearml": dict(_DESTINATION), "api_url": "https://classes.example.com/api"}
+    projects = {"retail": _retail(publication=publication)}
+    if other_project is not None:
+        projects["other"] = other_project
     data: dict[str, object] = {
         "schema_version": 1,
         "cvat": {"host": "https://cvat.example.com", "organization": "my-team"},
-        "projects": {"retail": _retail(publication=publication)},
-        "datasets": datasets or {},
+        "projects": projects,
     }
     if local_overrides is not None:
         data["local_overrides"] = local_overrides
@@ -158,9 +160,9 @@ def test_overrides_rejected_when_global_file_does_not_allow_them(
 def test_override_of_a_team_only_field_is_rejected_by_shape(tmp_path: Path, fields: dict[str, object]) -> None:
     base: dict[str, object] = {"schema_version": 1, "global_config": str(tmp_path / "team.yaml")}
 
-    with pytest.raises(ManagedError, match="overrides"):
+    with pytest.raises(ConfigurationError, match="overrides"):
         validate_personal({**base, "overrides": {"projects": {"retail": fields}}})
-    with pytest.raises(ManagedError, match="overrides"):
+    with pytest.raises(ConfigurationError, match="overrides"):
         validate_personal({**base, "overrides": {"cvat": {"host": "https://x.example"}}})
 
 
@@ -185,23 +187,22 @@ def test_override_for_unknown_project_key_is_rejected(tmp_path: Path) -> None:
     overrides: dict[str, object] = {"projects": {"nope": {"publication": {"clearml": {"dataset": "x"}}}}}
     cfg = personal(tmp_path / "config.yaml", shared(tmp_path / "team.yaml"), overrides)
 
-    with pytest.raises(ManagedError, match="nope"):
+    with pytest.raises(ConfigurationError, match="nope"):
         load_project_config(cfg)
 
 
 def test_override_that_collides_with_another_destination_is_rejected(tmp_path: Path) -> None:
-    datasets: dict[str, object] = {
-        "shelves": {
-            "sources": [{"name": "retail", "type": "cvat", "project": "retail"}],
+    other_project = {
+        "id": 124,
+        "publication": {
             "api_url": "https://classes.example.com/api",
             "clearml": {"project": "Retail/Datasets", "dataset": "retail-shelves-alice"},
-        }
+        },
     }
-    team = shared(tmp_path / "team.yaml", datasets=datasets)
+    team = shared(tmp_path / "team.yaml", other_project=other_project)
     cfg = personal(tmp_path / "config.yaml", team, _ALICE)
-    assert load_global_config(cfg).datasets["shelves"].clearml.dataset == "retail-shelves-alice"
 
-    with pytest.raises(ManagedError) as caught:
+    with pytest.raises(ConfigurationError) as caught:
         load_project_config(cfg)
 
     message = str(caught.value)
@@ -216,7 +217,9 @@ def test_override_that_leaves_publication_incomplete_is_rejected(tmp_path: Path)
     team = shared(tmp_path / "team.yaml", with_publication=False)
     cfg = personal(tmp_path / "config.yaml", team, _ALICE)
 
-    with pytest.raises(ManagedError, match=r"некорректной; поля: .*projects\.retail\.publication\.clearml\.project"):
+    with pytest.raises(
+        ConfigurationError, match=r"некорректной; поля: .*projects\.retail\.publication\.clearml\.project"
+    ):
         load_project_config(cfg)
 
 
@@ -237,7 +240,7 @@ def test_overrides_need_a_versioned_personal_file(tmp_path: Path) -> None:
     team = shared(tmp_path / "team.yaml")
     cfg = write(tmp_path / "config.yaml", {"global_config": str(team), "overrides": _ALICE})
 
-    with pytest.raises(ManagedError, match="schema_version: 1"):
+    with pytest.raises(ConfigurationError, match="schema_version: 1"):
         load_project_config(cfg)
 
 

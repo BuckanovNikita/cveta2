@@ -46,8 +46,8 @@ from cveta2.composition.workflows import (
     upload_dependencies,
 )
 from cveta2.domain.cache import CACHE_SCHEMA_VERSION, CachedJob
+from cveta2.domain.configuration.models import ConfigurationError
 from cveta2.domain.errors import CacheFoldersUnavailableError, CvatApiError, Cveta2Error
-from cveta2.domain.managed.models import ManagedError
 from cveta2.domain.models import ProjectInfo, TaskInfo
 from cveta2.domain.storage import CloudStorageInfo
 from tests.api_helpers import _scoped
@@ -1902,7 +1902,7 @@ class TestSharedCacheFolders:
         def unusable_global_file(_config_path: Path | None = None, *, stale_hint: bool = False) -> None:
             del stale_hint
             # The cache settings load; only opening the folders of the global file fails.
-            raise ManagedError("the global configuration cannot be used")
+            raise ConfigurationError("the global configuration cannot be used")
 
         monkeypatch.setattr("cveta2.composition.workflows.open_cache_folders", unusable_global_file)
 

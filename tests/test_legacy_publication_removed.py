@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from cveta2.domain.managed.models import MigrationRequired
+from cveta2.domain.configuration.models import MigrationRequired
 from tests.helpers import parse_cli_args
 
 

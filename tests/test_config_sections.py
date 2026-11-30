@@ -22,7 +22,7 @@ from cveta2.adapters.config.settings import (
     SyncRootsConfig,
     _parse_int_env,
 )
-from cveta2.domain.managed.models import MigrationRequired
+from cveta2.domain.configuration.models import MigrationRequired
 from tests.helpers import write_config_yaml, write_split_config_yaml
 
 

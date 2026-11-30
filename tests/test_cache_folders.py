@@ -29,8 +29,8 @@ from cveta2.composition.files import (
     check_cache_folder_root,
     create_cache_folder_root,
 )
+from cveta2.domain.configuration.models import ConfigurationError
 from cveta2.domain.errors import CacheFoldersUnavailableError, Cveta2Error
-from cveta2.domain.managed.models import ManagedError
 
 _SKIP_ROOT = pytest.mark.skipif(not hasattr(os, "getuid") or os.getuid() == 0, reason="root ignores permissions")
 _NEEDS_DIR_FD = pytest.mark.skipif(
@@ -1089,7 +1089,7 @@ def test_create_cache_folder_root_creates_last_component_only(tmp_path: Path, ca
 def test_create_cache_folder_root_refuses_missing_parent(tmp_path: Path) -> None:
     with pytest.raises(CacheFolderRootError) as caught:
         create_cache_folder_root(tmp_path / "absent" / "cache")
-    assert isinstance(caught.value, ManagedError)
+    assert isinstance(caught.value, ConfigurationError)
     assert "parent directory does not exist" in str(caught.value)
     assert not (tmp_path / "absent").exists()
 

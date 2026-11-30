@@ -28,9 +28,9 @@ from cveta2.composition.configuration import (
     update_org_projects,
 )
 from cveta2.composition.files import cache_folder_entries, check_cache_folder_root, create_cache_folder_root
+from cveta2.domain.configuration.models import ConfigurationError, CvatIdentity
+from cveta2.domain.configuration.project_keys import assign_project_keys
 from cveta2.domain.errors import Cveta2Error
-from cveta2.domain.managed.models import CvatIdentity, ManagedError
-from cveta2.domain.managed.project_keys import assign_project_keys
 from cveta2.interfaces.commands._bootstrap import open_client_at
 from cveta2.interfaces.commands._helpers import config_path_from_args, global_config_from_args
 
@@ -199,7 +199,7 @@ def _stray_override_keys(config_path: Path, target: Path) -> int:
         if not override_leaves(overrides):
             return 0
         return len(set(overrides.projects) - set(read_global_file(target).projects))
-    except ManagedError:
+    except ConfigurationError:
         return 0
 
 

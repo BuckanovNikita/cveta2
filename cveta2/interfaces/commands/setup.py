@@ -42,8 +42,8 @@ from cveta2.composition.configuration import (
     write_shared_project_fields,
 )
 from cveta2.composition.files import cache_folder_entries, check_cache_folder_root, create_cache_folder_root
+from cveta2.domain.configuration.models import ConfigurationError, CvatIdentity, ProjectDefinition
 from cveta2.domain.errors import Cveta2Error, ProjectNotFoundError
-from cveta2.domain.managed.models import CvatIdentity, ManagedError, ProjectDefinition
 from cveta2.domain.models import ProjectInfo
 from cveta2.interfaces.commands._bootstrap import open_client
 from cveta2.interfaces.commands._helpers import (
@@ -58,7 +58,7 @@ if TYPE_CHECKING:
     import argparse
     from collections.abc import Sequence
 
-    from cveta2.domain.managed.models import ProjectConfig
+    from cveta2.domain.configuration.models import ProjectConfig
 
 
 Scope = Literal["personal", "identity", "switch", "team", "publication", "folders"]
@@ -734,11 +734,11 @@ def _check_remaining_override(
     allowed = raw_global.model_copy(update={"local_overrides": True})
     try:
         apply_local_overrides(allowed, LocalOverrides.model_validate({"projects": current}))
-    except ManagedError:
+    except ConfigurationError:
         return
     try:
         apply_local_overrides(allowed, LocalOverrides.model_validate({"projects": remaining}))
-    except ManagedError as error:
+    except ConfigurationError as error:
         # A whole block cannot become incomplete; only a collision with another override remains.
         fix = (
             "Сначала удалите или измените совпадающее переопределение другого проекта."

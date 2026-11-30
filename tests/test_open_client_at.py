@@ -6,7 +6,7 @@ from unittest.mock import call, patch
 import pytest
 
 from cveta2.adapters.config.settings import CvatConfig, NetworkConfig
-from cveta2.domain.managed.models import CvatIdentity, ManagedError
+from cveta2.domain.configuration.models import ConfigurationError, CvatIdentity
 from cveta2.domain.models import ProjectInfo
 from cveta2.interfaces.commands._bootstrap import open_client_at
 from tests.helpers import listing_api, patch_cli_client, recording_factory, write_config_yaml
@@ -109,5 +109,5 @@ def test_personal_network_settings_ignore_the_global_selection(tmp_path: Path, m
     cfg = _personal(tmp_path, network={"cvat_workers": 2})
     monkeypatch.setenv("CVETA2_GLOBAL_CONFIG", str(tmp_path / "absent.yaml"))
     assert NetworkConfig.resolve(cfg, personal_only=True).cvat_workers == 2
-    with pytest.raises(ManagedError, match="Cannot read configuration"):
+    with pytest.raises(ConfigurationError, match="Cannot read configuration"):
         NetworkConfig.resolve(cfg)

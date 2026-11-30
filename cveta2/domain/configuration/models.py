@@ -1,10 +1,8 @@
-"""Versioned neutral contracts for shared configuration and source evidence."""
+"""Versioned neutral contracts for shared configuration."""
 
-import hashlib
-import json
 import re
 import warnings
-from typing import Literal, Self, cast
+from typing import Literal, Self
 from urllib.parse import SplitResult, urlsplit
 
 from pydantic import (
@@ -17,17 +15,15 @@ from pydantic import (
 )
 
 from cveta2.domain.cache_folders import validate_cache_folders
-from cveta2.domain.class_registry import ApiClass
 from cveta2.domain.errors import Cveta2Error
-from cveta2.domain.models import LabelInfo
 from cveta2.domain.paths import validate_sync_root
 
 
-class ManagedError(Cveta2Error):
-    """A managed definition, source, preparation or feedback cannot proceed."""
+class ConfigurationError(Cveta2Error):
+    """The selected configuration could not be read, validated or updated."""
 
 
-class MigrationRequired(ManagedError):  # noqa: N818 - actionable migration contract.
+class MigrationRequired(ConfigurationError):  # noqa: N818 - actionable migration contract.
     """The personal configuration has an older layout; ``cveta2 setup --migrate-config`` migrates it."""
 
 
@@ -195,79 +191,13 @@ class ProjectDefinition(StrictModel):
                 raise ValueError("Invalid shared ignored-task record")
         return values
 
-    @property
-    def ignored_task_ids(self) -> frozenset[int]:
-        """Task ids excluded from every source; the validator guarantees integers."""
-        return frozenset(cast("int", entry["id"]) for entry in self.ignore)
-
-    @property
-    def silent_task_ids(self) -> frozenset[int]:
-        """Ignored task ids whose ``silent: true`` suppresses the per-task warning."""
-        return frozenset(cast("int", entry["id"]) for entry in self.ignore if entry.get("silent") is True)
-
-
-class SourceDefinition(StrictModel):
-    """A safe local source name and exactly one remote source reference."""
-
-    name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
-    type: Literal["cvat", "s3-csv"]
-    project: str | None = None
-    uri: str | None = None
-
-    @model_validator(mode="after")
-    def source_reference(self) -> Self:
-        """Reject ambiguous source types and unsafe S3 object references."""
-        if self.type == "cvat":
-            if not self.project or self.uri is not None:
-                raise ValueError("CVAT source requires only a project reference")
-        else:
-            parts = urlsplit(self.uri or "")
-            if (
-                self.project is not None
-                or parts.scheme != "s3"
-                or not parts.netloc
-                or any(c in parts.netloc for c in "@: \\")
-                or parts.query
-                or parts.fragment
-                or not parts.path.endswith(".csv")
-                or "\x00" in (self.uri or "")
-                or any(p in {"", ".", ".."} for p in parts.path.removeprefix("/").split("/"))
-            ):
-                raise ValueError("S3 source requires an exact s3://bucket/key.csv URI")
-        return self
-
-
-class DatasetDefinition(StrictModel):
-    """All portable policy needed to assemble one managed dataset."""
-
-    sources: list[SourceDefinition] = Field(min_length=1)
-    clearml: ClearMLDestination
-    api_url: str = Field(min_length=1)
-    s3_roots: list[str] = Field(default_factory=list)
-    empty_classes: list[int] = Field(default_factory=list)
-
-    @field_validator("api_url")
-    @classmethod
-    def public_class_api(cls, value: str) -> str:
-        """Do not permit credential-bearing endpoints in portable policy."""
-        return _public_http_url(value)
-
-    @model_validator(mode="after")
-    def unique_sources(self) -> Self:
-        """One identity contributes once, even if given a second alias."""
-        names = [s.name for s in self.sources]
-        refs = [(s.type, s.project, s.uri) for s in self.sources]
-        if len(set(names)) != len(names) or len(set(refs)) != len(refs):
-            raise ValueError("Dataset source names and references must be unique")
-        return self
-
 
 class ProjectConfig(StrictModel):
     """The global file: authoritative team policy without credentials.
 
     Its only local paths are the shared cache folders (``cache_folders``).
     Readers see it merged with the user's local overrides of publication
-    settings (see ``cveta2.domain.managed.overrides``) when ``local_overrides``
+    settings (see ``cveta2.domain.configuration.overrides``) when ``local_overrides``
     allows them; no other personal value is ever merged into it.
     """
 
@@ -276,7 +206,14 @@ class ProjectConfig(StrictModel):
     cvat: CvatIdentity
     cache_folders: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     projects: dict[str, ProjectDefinition] = Field(default_factory=dict)
-    datasets: dict[str, DatasetDefinition] = Field(default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def ignore_retired_datasets(cls, value: object) -> object:
+        """Older global files carry a datasets mapping that no longer configures any command."""
+        if isinstance(value, dict) and isinstance(value.get("datasets"), dict):
+            return {key: item for key, item in value.items() if key != "datasets"}
+        return value
 
     @field_validator("cache_folders", mode="before")
     @classmethod
@@ -295,10 +232,9 @@ class ProjectConfig(StrictModel):
         return next((key for key, project in self.projects.items() if project.id == project_id), None)
 
     @model_validator(mode="after")
-    def references(self) -> Self:
-        """Reject unknown project references and duplicate destination pairs."""
-        destinations = [(d.clearml.project, d.clearml.dataset) for d in self.datasets.values()]
-        destinations += [
+    def unique_projects(self) -> Self:
+        """Require distinct project IDs, safe keys and unique publication destinations."""
+        destinations = [
             (p.publication.clearml.project, p.publication.clearml.dataset)
             for p in self.projects.values()
             if p.publication is not None
@@ -312,131 +248,7 @@ class ProjectConfig(StrictModel):
         ids = [p.id for p in self.projects.values()]
         if len(ids) != len(set(ids)):
             raise ValueError("CVAT project identities must be unique")
-        for key in (*self.projects, *self.datasets):
+        for key in self.projects:
             if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", key):
-                raise ValueError("Project and dataset keys must be safe identifiers")
-        for dataset in self.datasets.values():
-            for source in dataset.sources:
-                if source.type == "cvat" and source.project not in self.projects:
-                    raise ValueError("Unknown shared project in a dataset source")
+                raise ValueError("Project keys must be safe identifiers")
         return self
-
-
-class TaskSnapshot(StrictModel):
-    """Live freshness and original per-task evidence, including empty tasks."""
-
-    id: int = Field(ge=0)
-    updated_date: str
-    completed: bool
-    tables: dict[str, str] = Field(default_factory=dict)
-
-
-class SourceSnapshot(StrictModel):
-    """Source evidence before transformation or training filtering."""
-
-    name: str
-    type: Literal["cvat", "s3-csv"]
-    project_id: int | None = None
-    tasks: dict[str, TaskSnapshot] = Field(default_factory=dict)
-    labels_fingerprint: str = ""
-    labels: list[LabelInfo] | None = Field(default=None, exclude_if=lambda value: value is None)
-    tables: dict[str, str] = Field(default_factory=dict)
-    uri: str | None = None
-    content_hash: str | None = None
-    etag: str | None = None
-    version_id: str | None = None
-    fetched: list[int] = Field(default_factory=list)
-    reused: list[int] = Field(default_factory=list)
-    # Tasks without uploaded data: not read, so absent from ``tasks``. Omitted
-    # when empty, so snapshots without such tasks serialize as before.
-    skipped: list[int] = Field(default_factory=list, exclude_if=lambda value: not value)
-
-
-class ManagedSnapshot(StrictModel):
-    """Complete source evidence stored inside the published tasks YAML."""
-
-    format_version: Literal[1] = 1
-    definition_hash: str
-    registry_hash: str
-    registry: list[ApiClass] | None = Field(default=None, exclude_if=lambda value: value is None)
-    # The CVAT server the tasks were fetched from; their IDs mean nothing on another one.
-    cvat: CvatIdentity | None = Field(default=None, exclude_if=lambda value: value is None)
-    parent_id: str | None = None
-    sources: list[SourceSnapshot]
-    assignments: dict[str, Literal["train", "val", "test"]] = Field(default_factory=dict)
-    image_hashes: dict[str, str] = Field(default_factory=dict)
-
-
-class ManagedMetadata(StrictModel):
-    """Portable resolved policy, not a reference to a personal configuration."""
-
-    format_version: Literal[1] = 1
-    name: str
-    definition_hash: str
-    definition: DatasetDefinition
-    cvat: CvatIdentity
-    assignments: dict[str, Literal["train", "val", "test"]] = Field(default_factory=dict)
-
-    @field_validator("definition", mode="before")
-    @classmethod
-    def legacy_overlaps(cls, value: object) -> object:
-        """Earlier published versions carry the removed ``overlaps`` policy; it no longer applies."""
-        if isinstance(value, dict) and "overlaps" in value:
-            return {key: item for key, item in value.items() if key != "overlaps"}
-        return value
-
-
-def dataset_definition(config: ProjectConfig, name: str) -> DatasetDefinition:
-    """Resolve one named managed dataset or fail with an actionable error."""
-    try:
-        return config.datasets[name]
-    except KeyError as error:
-        raise ManagedError(f"Unknown managed dataset: {name}") from error
-
-
-def _digest(content: object) -> str:
-    return hashlib.sha256(json.dumps(content, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
-
-
-def source_fingerprint(config: ProjectConfig, definition: DatasetDefinition) -> str:
-    """Bind a fetched snapshot to exactly what fetch read, independently of source order.
-
-    Covers the CVAT server identity and, per source, its name, type, resolved
-    CVAT project id with its ignored task ids, and S3 object URI. Project keys,
-    display names, ignore bookkeeping (name, description, silent) and legacy
-    image/cache settings do not change the captured evidence. Preparation and
-    publication compare it to reject a snapshot fetched for another definition;
-    fetch reuse is decided per source and does not depend on this hash while
-    the previous CVAT identity is known.
-    """
-    sources: list[dict[str, object]] = []
-    for source in sorted(definition.sources, key=lambda item: item.name):
-        project = config.projects[source.project] if source.project is not None else None
-        sources.append(
-            {
-                "name": source.name,
-                "type": source.type,
-                "project_id": project.id if project is not None else None,
-                "ignored": sorted(project.ignored_task_ids) if project is not None else [],
-                "uri": source.uri,
-            }
-        )
-    return _digest({"cvat": config.cvat.model_dump(mode="json"), "sources": sources})
-
-
-def definition_fingerprint(config: ProjectConfig, definition: DatasetDefinition) -> str:
-    """Bind the source fingerprint and every policy prepare applies or publishes.
-
-    Order-free lists are normalized, so reordering roots or classes keeps the
-    hash. Source order is policy: the first listed source wins an overlap that
-    no task ID decides.
-    """
-    policy: dict[str, object] = {
-        "source": source_fingerprint(config, definition),
-        "clearml": definition.clearml.model_dump(mode="json"),
-        "api_url": definition.api_url,
-        "s3_roots": sorted(set(definition.s3_roots)),
-        "empty_classes": sorted(set(definition.empty_classes)),
-        "source_order": [source.name for source in definition.sources],
-    }
-    return _digest(policy)

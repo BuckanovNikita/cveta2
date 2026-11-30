@@ -20,7 +20,7 @@ from cveta2.adapters.config.migration import (
 )
 from cveta2.adapters.config.project import load_project_config, read_config
 from cveta2.adapters.config.settings import CacheConfig, CvatConfig, NetworkConfig, UploadConfig
-from cveta2.domain.managed.models import ManagedError
+from cveta2.domain.configuration.models import ConfigurationError
 from tests.helpers import output_tree, write_config_yaml
 from tests.legacy_layouts import (
     CURRENT_LAYOUTS,
@@ -793,7 +793,7 @@ def test_m3_leaves_a_current_file_the_strict_reader_refuses_alone(tmp_path: Path
     assert migrate_personal_file(path, selected_global=None) is None
     assert path.read_bytes() == before
     assert _backups(tmp_path) == []
-    with pytest.raises(ManagedError):
+    with pytest.raises(ConfigurationError):
         read_config(path)
 
 

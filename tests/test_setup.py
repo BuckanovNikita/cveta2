@@ -23,8 +23,8 @@ from cveta2.adapters.config.project import (
     write_shared_project_fields,
 )
 from cveta2.adapters.config.settings import CacheConfig, CvatConfig, ImageCacheConfig
+from cveta2.domain.configuration.overrides import LocalOverridesDisabledError
 from cveta2.domain.errors import Cveta2Error, InteractiveModeRequiredError, ProjectNotFoundError
-from cveta2.domain.managed.overrides import LocalOverridesDisabledError
 from cveta2.domain.models import ProjectInfo
 from cveta2.interfaces.cli import main
 from cveta2.interfaces.commands import setup as setup_cmd
@@ -678,7 +678,6 @@ def test_attached_setup_does_not_persist_one_run_environment_overrides(
         schema_version=1,
         cvat={"host": "https://cvat.example", "organization": None},
         projects={},
-        datasets={},
     )
     config_path = write_config_yaml(
         tmp_path / "config.yaml",

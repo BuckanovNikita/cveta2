@@ -260,7 +260,6 @@ def write_split_config_yaml(
         "schema_version": 1,
         "cvat": {"host": host, "organization": organization},
         "projects": projects,
-        "datasets": {},
     }
     shared.update(global_sections or {})
     write_config_yaml(shared_path, **shared)

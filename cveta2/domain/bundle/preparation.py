@@ -17,12 +17,11 @@ from cveta2.domain.bundle.models import (
     TaskManifest,
     UploadError,
 )
-from cveta2.domain.managed.models import ClearMLDestination
+from cveta2.domain.configuration.models import ClearMLDestination
 
 SOURCE_NAMES = ("dataset.csv", "obsolete.csv", "in_progress.csv", "deleted.csv")
-PAYLOAD_NAMES = ("dataset.csv", "dataset.yaml", "tasks.yaml")
 SOURCES_ARCHIVE = "sources.tar.gz"
-PUBLISHED_NAMES = (*PAYLOAD_NAMES, SOURCES_ARCHIVE)
+PUBLISHED_NAMES = ("dataset.csv", "dataset.yaml", "tasks.yaml", SOURCES_ARCHIVE)
 
 
 class PrepareOptions(BaseModel):

@@ -46,7 +46,6 @@ cveta2 setup --global --global-config /team/global-config.yaml --from-cvat \
 | Настроить CVAT, ClearML, переменные окружения и работу без терминала | `docs/configuration.md` |
 | Выбрать каталог изображений, проверить общий диск, разобраться с кэшем аннотаций | `docs/images-and-cache.md` |
 | Прочитать CSV, черновик или файлы подготовленного датасета | `docs/dataset-format.md` |
-| Подготовить и опубликовать управляемый датасет, затем выпустить следующую версию | `docs/managed-dataset-flow.md` |
 | Вызвать операции из Python, переиспользовать клиент или обработать исключение | `docs/python-api.md` |
 | Уточнить термин CVAT или cveta2 | `GLOSSARY.md` |
 

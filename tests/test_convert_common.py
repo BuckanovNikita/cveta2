@@ -36,6 +36,7 @@ from cveta2.composition.conversion import (
     convert_to_coco,
     convert_to_yolo,
 )
+from cveta2.domain.configuration.models import MigrationRequired
 from cveta2.domain.conversion import (
     CocoBox,
     PixelBox,
@@ -49,7 +50,6 @@ from cveta2.domain.conversion import (
     _yolo_to_pixel,
 )
 from cveta2.domain.errors import Cveta2Error
-from cveta2.domain.managed.models import MigrationRequired
 from cveta2.domain.models import CSV_COLUMNS
 from cveta2.interfaces.cli import CliApp
 from cveta2.interfaces.commands.convert import run_convert

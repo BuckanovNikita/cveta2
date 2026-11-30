@@ -29,8 +29,8 @@ from cveta2.adapters.config.project import (
     write_personal_file,
 )
 from cveta2.adapters.config.settings import CacheConfig, CvatConfig, NetworkConfig, UploadConfig
+from cveta2.domain.configuration.models import ConfigurationError, ProjectConfig
 from cveta2.domain.errors import Cveta2Error
-from cveta2.domain.managed.models import ManagedError, ProjectConfig
 
 _SCHEMA_VERSION: Final = 1
 
@@ -254,7 +254,7 @@ _PASSES: Final = 3
 _UNSYNCABLE: Final = frozenset({errno.EINVAL, errno.ENOTSUP, errno.EBADF})
 
 
-class PersonalMigrationBlockedError(ManagedError):
+class PersonalMigrationBlockedError(ConfigurationError):
     """An older personal file cannot be rewritten; names the file and the kind of obstacle."""
 
     def __init__(

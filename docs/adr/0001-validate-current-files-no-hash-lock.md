@@ -7,9 +7,7 @@ In 0.15, editing a row after preparation invalidated the recorded checksums. Sin
 ## What stops publication
 
 - **Invalid content.** Examples include rejected rows, an active class with no bounding box, and an image assigned to multiple splits.
-- **Stale remote state.** Check the ClearML parent again. For managed data, a different CVAT server or a task completed since fetch also requires a fresh preparation.
-
-Other source differences produce warnings. Feedback skips and counts findings associated with the affected tasks.
+- **Stale remote state.** Check the ClearML parent again.
 
 ## Alternatives considered
 

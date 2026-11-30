@@ -219,7 +219,7 @@ list_projects() requires a context manager. Use: with CvatClient(cfg) as client:
 | Метод | Что делает |
 |---|---|
 | `CvatConfig.load(config_path=None, *, project_path=None)` | Собирает настройки из встроенных значений, личной конфигурации и переменных окружения (по возрастанию приоритета) с учётом общей конфигурации. `project_path` задаёт файл общей конфигурации явно (см. `docs/configuration.md`). |
-| `CvatConfig.from_file(path)` | Только секция `cvat` файла. Нет файла — пустые настройки. Файл старого формата — `MigrationRequired`, файл не меняется. |
+| `CvatConfig.from_file(path)` | Только секция `cvat` файла. Нет файла — пустые настройки. |
 | `CvatConfig.from_env()` | Только переменные окружения. |
 | `cfg.merge(other)` | Новые настройки: непустые значения `other` заменяют значения `cfg`. |
 | `cfg.require_credentials()` | Возвращает `cfg`, если есть логин и пароль, иначе `MissingCredentialsError`. |
@@ -242,7 +242,6 @@ list_projects() requires a context manager. Use: with CvatClient(cfg) as client:
 | `TaskDataNotUploadedError` | `CvatApiError` | В задаче CVAT ещё нет загруженных данных (CVAT ответил `400 Data is not uploaded for the task yet`); сообщение называет ID задачи. Выгрузки такую задачу пропускают; исключение возникает в операциях, которым нужны кадры задачи, например при пометке кадров удалёнными. `fetch_task`, в котором данных нет ни в одной задаче, бросает `Cveta2Error`. | `status_code` (400), `diagnostics`. |
 | `MissingCredentialsError` | `Cveta2Error` | Нет логина или пароля CVAT. | Текст с подсказкой, где их задать. |
 | `MissingHostError` | `Cveta2Error` | Адрес CVAT пустой после сбора настроек. Так как встроенные значения задают `http://localhost:8080`, при обычной установке это исключение не возникает. | Текст с подсказкой. |
-| `MigrationRequired` | `Cveta2Error` (через внутренний класс `ManagedError`) | Личный файл старого формата (v0.1–v0.15); функции Python API файлы не переписывают. Класс не экспортируется из `cveta2`: ловите его как `cveta2.Cveta2Error`. | Текст с командой `cveta2 setup --migrate-config`. |
 | `InteractiveModeRequiredError` | `Cveta2Error` | Только в CLI: нужен ответ пользователя, а интерактивный режим выключен или стандартный ввод не является терминалом. | Текст с подсказкой, какой флаг или переменную использовать. |
 | `LabelsMismatchError` | `Cveta2Error` | Метки из CSV не найдены в проекте. | `unknown_labels`, `available_labels`. |
 | `DatasetInputError` | `Cveta2Error`, `ValueError` | CSV нельзя прочитать как таблицу, профиль проверки неизвестен, каталог отчёта нельзя создать, или `verify` получил `clean=True` без `output_dir` либо для CSV со структурной ошибкой (см. `docs/commands/verify.md`). | Текст сообщения. |
@@ -336,9 +335,7 @@ except cveta2.CvatApiError as error:
 | `WhatsNewResult` | `whats_new` | `tasks` (список `TaskInfo`), `cutoff` (наибольший ID завершённой задачи в `dataset.csv`; если завершённых нет, наибольший ID вообще). См. `docs/commands/whats-new.md`. |
 | `ValidationResult` | `verify`, `verify_dataframe` | См. [ниже](#validationresult). |
 | `PreparedDataset` | `prepare_dataset` | `directory`, `ready`, `validation`, `metadata`, `tasks`, `blockers`, `pending`, `changes`, `mark_changes`, `dropped_local_roots`, `split_prefilled`, `parent`. См. `docs/commands/verify.md`. |
-| `PreparationSummary` | `prepare_managed_dataset` | `directory`, `ready`, `report`. См. `docs/commands/dataset.md`. |
-| `FeedbackOutcome` | `report_dataset_errors` | `created`, `existing`, `unmapped`, `failed`, `skipped`. См. `docs/commands/dataset.md`. |
-| `Publication` | `upload_dataset`, `publish_dataset` | `dataset_id`, `version`. |
+| `Publication` | `upload_dataset` | `dataset_id`, `version`. |
 
 ### Параметры проверки
 

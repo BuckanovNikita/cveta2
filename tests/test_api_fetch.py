@@ -10,11 +10,11 @@ import yaml
 from botocore.exceptions import ClientError
 
 import cveta2
+from cveta2.domain.configuration.models import MigrationRequired
 from cveta2.domain.errors import (
     Cveta2Error,
     TaskNotFoundError,
 )
-from cveta2.domain.managed.models import MigrationRequired
 from cveta2.domain.models import CSV_COLUMNS
 from cveta2.interfaces.api.fetch import _resolve_images_dir
 from tests.fixtures.fake_s3 import FakeS3Client

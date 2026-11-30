@@ -74,8 +74,8 @@ from cveta2.application.settings import (
     CacheProjectSettings,
     IgnoredTask,
 )
-from cveta2.domain.managed.models import PublicationSettings
-from cveta2.domain.managed.overrides import (
+from cveta2.domain.configuration.models import PublicationSettings
+from cveta2.domain.configuration.overrides import (
     OVERRIDABLE_PROJECT_FIELDS,
     ClearMLOverride,
     LocalOverrides,
@@ -85,7 +85,7 @@ from cveta2.domain.managed.overrides import (
     apply_local_overrides,
     override_leaves,
 )
-from cveta2.domain.managed.project_keys import project_key_for
+from cveta2.domain.configuration.project_keys import project_key_for
 
 __all__ = [
     "CONFIG_DIR",

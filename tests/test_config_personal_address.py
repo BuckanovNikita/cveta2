@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from cveta2.adapters.config.settings import CvatConfig
-from cveta2.domain.managed.models import ManagedError
+from cveta2.domain.configuration.models import ConfigurationError
 from tests.helpers import write_config_yaml
 from tests.legacy_layouts import write_team
 
@@ -71,7 +71,7 @@ def test_an_empty_personal_address_counts_as_absent(
 def test_a_differing_environment_address_stays_an_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     path = _personal(tmp_path, {"host": "https://sentinel-host.invalid", "username": "a"})
     monkeypatch.setenv("CVAT_HOST", "https://other.example")
-    with pytest.raises(ManagedError, match="CVAT identity environment overrides conflict"):
+    with pytest.raises(ConfigurationError, match="CVAT identity environment overrides conflict"):
         CvatConfig.load(path, project_path=write_team(tmp_path))
 
 

@@ -6,7 +6,7 @@ import pytest
 import yaml
 
 from cveta2.adapters.config.project import project_config_path, read_config
-from cveta2.domain.managed.models import ManagedError
+from cveta2.domain.configuration.models import ConfigurationError
 from cveta2.interfaces.commands.setup import run_setup
 from tests.helpers import parse_cli_args
 
@@ -24,7 +24,6 @@ def _global(path: Path) -> Path:
             "schema_version": 1,
             "cvat": {"host": "https://cvat.example", "organization": "team"},
             "projects": {"main": {"id": 7, "name": "Main project"}},
-            "datasets": {},
         },
     )
 
@@ -82,7 +81,7 @@ def test_a_versioned_personal_file_without_a_reference_names_the_key_and_the_com
     monkeypatch.delenv("CVETA2_GLOBAL_CONFIG", raising=False)
     cfg = _personal(tmp_path / "personal.yaml")
 
-    with pytest.raises(ManagedError) as caught:
+    with pytest.raises(ConfigurationError) as caught:
         project_config_path(cfg)
 
     assert "global_config" in str(caught.value)

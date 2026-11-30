@@ -32,8 +32,8 @@ from loguru import logger
 
 from cveta2.application.ports.cache_folders import CacheFolders
 from cveta2.domain.cache_folders import validate_cache_folders
+from cveta2.domain.configuration.models import ConfigurationError
 from cveta2.domain.errors import CacheFoldersUnavailableError, Cveta2Error
-from cveta2.domain.managed.models import ManagedError
 
 FolderState = Literal["ok", "read_only", "missing", "not_a_directory", "unreadable"]
 
@@ -661,7 +661,7 @@ def open_directory_below(root: Path, directory: Path) -> Iterator[int | None]:
         os.close(descriptor)
 
 
-class CacheFolderRootError(ManagedError):
+class CacheFolderRootError(ConfigurationError):
     """The root of a shared cache folder cannot be created by ``setup``."""
 
 
