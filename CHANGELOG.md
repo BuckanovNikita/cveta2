@@ -2,6 +2,33 @@
 
 <!-- version list -->
 
+## v0.23.0 (2026-11-30)
+
+### Documentation
+
+- **dataset**: Describe dataset fetch progress output
+  ([#203](https://github.com/BuckanovNikita/cveta2/pull/203),
+  [`be50cd4`](https://github.com/BuckanovNikita/cveta2/commit/be50cd48188b147c3072ee770eb1d74b345b4cdf))
+
+### Features
+
+- **dataset**: Log saved files and total time of dataset fetch
+  ([#203](https://github.com/BuckanovNikita/cveta2/pull/203),
+  [`be50cd4`](https://github.com/BuckanovNikita/cveta2/commit/be50cd48188b147c3072ee770eb1d74b345b4cdf))
+
+- **dataset**: Report dataset fetch progress like fetch
+  ([#203](https://github.com/BuckanovNikita/cveta2/pull/203),
+  [`be50cd4`](https://github.com/BuckanovNikita/cveta2/commit/be50cd48188b147c3072ee770eb1d74b345b4cdf))
+
+- **dataset**: Report per-source progress and timings in dataset fetch
+  ([#203](https://github.com/BuckanovNikita/cveta2/pull/203),
+  [`be50cd4`](https://github.com/BuckanovNikita/cveta2/commit/be50cd48188b147c3072ee770eb1d74b345b4cdf))
+
+- **dataset**: Warn about ignore-list tasks in dataset fetch like fetch
+  ([#203](https://github.com/BuckanovNikita/cveta2/pull/203),
+  [`be50cd4`](https://github.com/BuckanovNikita/cveta2/commit/be50cd48188b147c3072ee770eb1d74b345b4cdf))
+
+
 ## v0.22.0 (2026-11-30)
 
 ### Documentation
