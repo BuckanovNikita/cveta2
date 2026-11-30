@@ -19,6 +19,8 @@ if TYPE_CHECKING:
 
 def test_setup_attaches_after_successful_workspace_login(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cvat = make_integration_config()
+    assert cvat.username
+    assert cvat.password
     cache = tmp_path / "cache"
     cache.mkdir()
     team = write_config_yaml(
