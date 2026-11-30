@@ -1015,12 +1015,12 @@ def read_session_record(root: Path) -> tuple[str, dict[str, int]] | None:
     return namespace, ports
 
 
-def write_session_record(root: Path, namespace: str, ports: dict[str, int]) -> None:
+def write_session_record(root: Path, namespace: str, ports: dict[str, int], *, token: str | None = None) -> str:
     reg = registry()
     meta = reg.metadata(namespace)
     if meta is None:
         fail(f"{namespace} disappeared before recording the session")
-    reg.verify(root, meta)
+    reg.verify(root, meta, token)
     record = {"namespace": namespace, "ports": ports, "namespace_uid": meta["uid"], "run_id": meta["labels"][reg.LABEL]}
     path = session_file(root)
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as output:
@@ -1032,6 +1032,7 @@ def write_session_record(root: Path, namespace: str, ports: dict[str, int]) -> N
             temporary.replace(path)
         finally:
             temporary.unlink(missing_ok=True)
+    return cast("str", meta["uid"])
 
 
 def forget_session_record(root: Path, namespace: str) -> None:
@@ -1690,12 +1691,11 @@ def keep(session: Session, *, ready: bool = True) -> None:
     session.heartbeat_stop.set()
     ports = session.ports()
     session.stop_forwards()
-    write_session_record(session.root, session.namespace, ports)
+    uid = write_session_record(session.root, session.namespace, ports, token=session.token)
     if session.run_id:
-        state, health = ("ready", "ready") if ready else ("failed_retained", "failed")
         reg = registry()
-        run = reg.transition(session.root, session.run_id, {"provisioning", "ready"}, state=state, health=health)
-        reg.retain(session.root, session.namespace, session.token, run["namespace_uid"])
+        reg.retain(session.root, session.namespace, session.token, uid, ready=ready)
+        reg.change(lambda runs, _limit: reg.reconcile(runs, reg.inventory(time.monotonic() + 10)))
     log(f"Keeping session {session.namespace} for inspection; its credentials stay in its Secrets.")
     log(f'    variables and port-forwards: exports=$({MODULE} env) && eval "$exports"')
     log(f"    remove it:                   {MODULE} stop {session.namespace}")

@@ -35,6 +35,7 @@ OWNER = "cveta2-integration/owner"
 EXPIRY = "cveta2-integration/expires"
 SCOPE = "cveta2-integration/coordinator"
 RETAIN = "cveta2-integration/retain"
+KEEP_STATE = "cveta2-integration/keep-state"
 ACTIVE = {"reserved", "provisioning", "ready", "failed_retained"}
 TERMINAL = {"cancelled", "expired", "failed", "released"}
 INTERVAL = 20
@@ -197,9 +198,13 @@ def reconcile(runs: Runs, namespaces: list[Document]) -> None:
             if run["owner"] != namespace_owner:
                 run["default"] = False
             run.update(namespace=meta["name"], namespace_uid=meta["uid"], owner=namespace_owner)
-            run["retention"] = meta.get("annotations", {}).get(RETAIN)
+            annotations = meta.get("annotations", {})
+            run["retention"] = annotations.get(RETAIN)
             if meta.get("deletionTimestamp"):
                 run["health"] = "terminating"
+            elif run["retention"] == "kept" and annotations.get(KEEP_STATE) in {"ready", "failed_retained"}:
+                state = annotations[KEEP_STATE]
+                run.update(state=state, health="ready" if state == "ready" else "failed")
         if run["state"] in ACTIVE and not matches and (run["namespace"] or now >= run["expires"]):
             run["state"] = "released" if run["namespace"] else "expired"
 
@@ -302,7 +307,12 @@ def transition(root: Path, run_id: str, expected: set[str], **fields: Any) -> Do
         owned(run, root)
         if run["state"] not in expected:
             lc.fail(f"{run_id}: expected {', '.join(expected)}, found {run['state']}")
-        if run["state"] in {"reserved", "provisioning"} and not run["namespace"] and time.time() >= run["expires"]:
+        if run["state"] in ACTIVE and run["namespace"]:
+            meta = metadata(run["namespace"], deadline=time.monotonic() + 10)
+            if meta is None or meta["uid"] != run["namespace_uid"] or meta.get("deletionTimestamp"):
+                lc.fail(f"{run_id}: recorded namespace is gone, terminating or replaced")
+            verify(root, meta, run.get("token"))
+        elif run["state"] in {"reserved", "provisioning"} and time.time() >= run["expires"]:
             lc.fail(f"{run_id}: reservation expired")
         run.update(fields)
         return run.copy()
@@ -327,14 +337,20 @@ def verify(root: Path, meta: Document, token: str | None = None) -> None:
         lc.fail(f"{meta['name']}: foreign namespace identity")
 
 
-def retain(root: Path, namespace: str, token: str, uid: str) -> None:
+def retain(root: Path, namespace: str, token: str, uid: str, *, ready: bool) -> None:
     """Publish explicit retention against the namespace observed by this owner."""
     for _ in range(3):
         meta = metadata(namespace)
         if meta is None or meta["uid"] != uid or meta.get("deletionTimestamp"):
             lc.fail(f"{namespace}: namespace changed before retention could be recorded")
         verify(root, meta, token)
-        patch = {"metadata": {"resourceVersion": meta["resourceVersion"], "annotations": {RETAIN: "kept"}}}
+        state = "ready" if ready else "failed_retained"
+        patch = {
+            "metadata": {
+                "resourceVersion": meta["resourceVersion"],
+                "annotations": {RETAIN: "kept", KEEP_STATE: state},
+            }
+        }
         result = lc.kubectl("patch", "namespace", namespace, "--type=merge", "-p", json.dumps(patch))
         if result.returncode == 0:
             return
