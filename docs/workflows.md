@@ -173,14 +173,17 @@ cveta2 fetch -p "Retail shelves" -o output/
 
 При подготовке полной выгрузки split наследуется по имени изображения.
 
-1. Один раз опишите настройки публикации проекта в общей конфигурации. Это делает тот, кто ведёт общий файл:
+1. В общем YAML опишите настройки публикации проекта. Например, владельцу общего файла нужно добавить `publication` в описание `projects.retail`:
 
-   ```bash
-   cveta2 setup --global --project "Retail shelves" --clearml-project Retail/Datasets \
-     --dataset-name retail-shelves --api-url https://classes.example.com/api
+   ```yaml
+   publication:
+     clearml:
+       project: Retail/Datasets
+       dataset: retail-shelves
+     api_url: https://classes.example.com/api
    ```
 
-   Без этих настроек всё работает так же, но значения придётся передавать флагами `verify` или вписывать в черновик.
+   Если блок пока не задан, передайте значения при запуске `verify` или заполните черновик. Все ключи блока приведены в [руководстве по конфигурации](configuration.md#ключи-общего-файла).
 
 2. Сделайте полную выгрузку:
 

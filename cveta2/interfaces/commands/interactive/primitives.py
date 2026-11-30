@@ -55,10 +55,12 @@ def _handle_cancel(on_cancel: "OnCancel") -> None:
         sys.exit(_CANCELLED)
 
 
-def confirm(message: str, *, default: bool = False, hint: str) -> bool:
-    """Ask a yes/no question.  A cancelled prompt counts as No."""
+def confirm(message: str, *, default: bool = False, hint: str, on_cancel: OnCancel = "none") -> bool:
+    """Ask a yes/no question. Cancellation counts as No unless the caller requests an exit."""
     require_interactive(hint)
     answer = _ask(hint, lambda: _questionary.ask_confirm(message, default=default))
+    if answer is None:
+        _handle_cancel(on_cancel)
     return bool(answer)
 
 

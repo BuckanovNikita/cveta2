@@ -14,7 +14,6 @@ from cveta2.composition.client import CvatClient
 from cveta2.composition.configuration import (
     resolve_cache_locations,
     resolve_images_cache_dir,
-    warn_ignored_personal_paths,
 )
 from cveta2.composition.workflows import (
     fetch_project,
@@ -92,8 +91,7 @@ def _resolve_images_dir(
     raise Cveta2Error(
         f"Путь кэширования изображений для проекта {project_name!r} не "
         f"настроен. Передайте images_dir=, download_images=False или "
-        f"добавьте image_cache.{project_name} (или cache.images_root) "
-        f"в конфигурацию."
+        f"задайте cache_folders в общей конфигурации."
     )
 
 
@@ -151,7 +149,6 @@ def fetch(  # noqa: PLR0913
     """
     use_cache, force = _cache_flags(cache)
     config_path = _config_path(connection)
-    warn_ignored_personal_paths(resolve_cache_locations(config_path).ignored_personal_paths)
     with _open(connection) as c:
         resolved, ignore_set, silent_set = _resolve_fetch_target(c, project, Path(output_dir), config_path)
         to_folders = _images_to_cache_folders(images_dir, config_path, download_images=download_images)
@@ -204,7 +201,6 @@ def fetch_task(  # noqa: PLR0913
     """
     use_cache, force = _cache_flags(cache)
     config_path = _config_path(connection)
-    warn_ignored_personal_paths(resolve_cache_locations(config_path).ignored_personal_paths)
     with _open(connection) as c:
         if project is None:
             project = infer_project_from_tasks(c, tasks)

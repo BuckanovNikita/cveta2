@@ -104,17 +104,12 @@ _Avoid_: diff base, checkpoint
 ### Configuration
 
 **Personal configuration**:
-The user's own YAML file (default `~/.config/cveta2/config.yaml`, or `CVETA2_CONFIG`) holding CVAT credentials, local cache paths (ignored and removed once the global configuration lists shared cache folders), network and upload settings, a reference to the global configuration and, when the team allows them, local overrides.
+The private, versioned YAML file written by verified setup. It stores the global file reference and the CVAT username and password. `CVETA2_CONFIG` selects its path, defaulting to `~/.config/cveta2/config.yaml`.
 _Russian_: личная конфигурация
 _Avoid_: user config, local config, settings file
 
-**Local override**:
-A per-project option in the personal configuration (`overrides.projects.<key>`) that replaces the global value for that user; allowed only when the global configuration sets `local_overrides: true`. Overridable: publication settings only.
-_Russian_: локальное переопределение
-_Avoid_: personal override, shadow setting
-
 **Global configuration**:
-The single authoritative YAML file of a team's CVAT server, projects and publication settings, selected by `--global-config`, `CVETA2_GLOBAL_CONFIG` or `global_config`; it holds no credentials; its only local paths are the shared cache folders.
+The single authoritative YAML file of a team's CVAT server, projects and publication settings, selected by an explicit API path, `CVETA2_GLOBAL_CONFIG` or the saved `global_config` reference. Its only local paths are the ordered shared cache folders.
 _Russian_: общая конфигурация
 _Avoid_: shared configuration (former name), project config (in prose), team config
 
@@ -128,15 +123,10 @@ The optional `publication` block of a project definition: the ClearML destinatio
 _Russian_: настройки публикации
 _Avoid_: release settings, ClearML config
 
-**Setup value flag**:
-One of the `setup` flags that writes one configuration key, such as `--username`, `--images-dir` or `--api-url`; `--unset` removes the same keys. With any of them `setup` writes those values and runs no wizard.
-_Russian_: флаг-значение
-_Avoid_: option, setting flag
-
 ### Images and caches
 
 **Image cache**:
-The local directory where a project's images are downloaded, set per project in the `image_cache` section or falling back to a directory named after the project under the project's `cache.projects.<name>.images_root` or else `cache.images_root`. With shared cache folders, it lives in every folder (see Shared cache folder).
+The local copies of project images under each shared cache folder. An explicit image directory selects the destination for one fetch.
 _Russian_: кэш изображений
 _Avoid_: image folder, local mirror, download dir
 

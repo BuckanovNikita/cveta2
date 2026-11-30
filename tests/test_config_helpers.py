@@ -14,12 +14,9 @@ name cannot tell an explicitly passed path apart from the env fallback.
 from __future__ import annotations
 
 import os
-import re
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
-import yaml
 from pydantic import ValidationError
 
 from cveta2.adapters.config.settings import (
@@ -33,10 +30,11 @@ from cveta2.adapters.config.settings import (
 )
 from cveta2.config import resolve_images_cache_dir, resolve_images_cache_dirs
 from cveta2.domain.errors import Cveta2Error, MissingCredentialsError
-from tests.helpers import write_config_yaml, write_split_config_yaml, write_test_config
+from tests.helpers import write_split_config_yaml
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
 # ---------------------------------------------------------------------------
 # environment flag readers
@@ -136,40 +134,9 @@ def test_cache_dir_for_project_sanitizes_path_separators(tmp_path: Path, project
     assert cache_dir_for_project(tmp_path, project_name) == tmp_path / expected_dir
 
 
-def test_explicit_image_cache_entry_beats_the_cache_root(tmp_path: Path) -> None:
-    """An ``image_cache`` entry is returned verbatim, root fallback untouched."""
-    config_path = write_config_yaml(
-        tmp_path / "custom.yaml",
-        image_cache={"proj": "/explicit/dir"},
-        cache={"images_root": "/fallback"},
-    )
-
-    assert resolve_images_cache_dir("proj", config_path) == Path("/explicit/dir")
-
-
-def test_image_cache_falls_back_to_the_per_project_images_root(
-    tmp_path: Path,
-) -> None:
-    """Without an ``image_cache`` entry the per-project root wins over the global.
-
-    This is the only test that distinguishes ``for_project(name)`` from the
-    global ``cache.images_root``, and the only one that reaches
-    ``cache_dir_for_project`` from the resolution chain.
-    """
-    config_path = write_config_yaml(
-        tmp_path / "custom.yaml",
-        cache={
-            "images_root": "/global",
-            "projects": {"proj": {"images_root": "/per-project"}},
-        },
-    )
-
-    assert resolve_images_cache_dir("proj", config_path) == Path("/per-project/proj")
-
-
 def test_image_cache_unconfigured_project_resolves_to_none(tmp_path: Path) -> None:
     """Neither section configured — the caller must get None, not a bare root."""
-    config_path = write_config_yaml(tmp_path / "custom.yaml", cvat={"host": "http://localhost:8080"})
+    config_path = tmp_path / "absent.yaml"
 
     assert resolve_images_cache_dir("proj", config_path) is None
 
@@ -247,12 +214,6 @@ def test_resolve_images_cache_dirs_keeps_a_read_only_folder(tmp_path: Path, isol
     assert resolve_images_cache_dirs("proj", project_id=5) == [a / "images" / "my-team" / "proj.5"]
 
 
-def test_resolve_images_cache_dirs_without_folders_wraps_the_single_directory(tmp_path: Path) -> None:
-    write_test_config(tmp_path / "custom.yaml", image_cache={"proj": str(tmp_path / "img")})
-    assert resolve_images_cache_dirs("proj", tmp_path / "custom.yaml") == [tmp_path / "img"]
-    assert resolve_images_cache_dirs("other", tmp_path / "custom.yaml") == []
-
-
 # ---------------------------------------------------------------------------
 # credential guard
 # ---------------------------------------------------------------------------
@@ -285,36 +246,14 @@ def test_require_credentials_rejects_a_half_filled_pair(cfg: CvatConfig) -> None
         cfg.require_credentials()
 
 
-def test_require_credentials_names_the_config_file_actually_read(
-    isolated_config_path: Path,
-) -> None:
-    """The hint must point at ``CVETA2_CONFIG``, not the default location.
-
-    A CI job with a custom config path and no env credentials is exactly the
-    user who hits this error, and telling them to edit
-    ``~/.config/cveta2/config.yaml`` sends them to a file nothing reads.
-    """
-    with pytest.raises(MissingCredentialsError, match=re.escape(str(isolated_config_path))):
+def test_require_credentials_points_to_setup() -> None:
+    with pytest.raises(MissingCredentialsError, match="cveta2 setup"):
         CvatConfig().require_credentials()
 
 
 # ---------------------------------------------------------------------------
 # the `upload` section: the only user of SectionConfig's base _to_raw
 # ---------------------------------------------------------------------------
-
-
-def test_upload_section_round_trips_non_default_values(tmp_path: Path) -> None:
-    """``UploadConfig`` is the only section using the inherited ``_to_raw``.
-
-    Nothing saved or loaded it, so the whole base serializer was unexecuted.
-    """
-    config_path = tmp_path / "custom.yaml"
-
-    UploadConfig(images_per_job=25).save(config_path)
-
-    reloaded = UploadConfig.load(config_path)
-    assert reloaded.images_per_job == 25
-    assert reloaded.image_quality == 100
 
 
 @pytest.mark.parametrize(
@@ -327,7 +266,7 @@ def test_upload_section_round_trips_non_default_values(tmp_path: Path) -> None:
         pytest.param({"image_quality": -1}, id="negative-quality"),
     ],
 )
-def test_unusable_upload_settings_are_rejected_at_load(tmp_path: Path, section: dict[str, int]) -> None:
+def test_unusable_upload_settings_are_rejected_at_load(section: dict[str, int]) -> None:
     """A bad value fails naming the setting, not deep inside the upload.
 
     ``images_per_job`` reaches CVAT as ``segment_size`` and divides the
@@ -336,51 +275,14 @@ def test_unusable_upload_settings_are_rejected_at_load(tmp_path: Path, section: 
     been created. ``image_quality`` is the CVAT chunk quality, documented as
     1-100 since CVAT 2.65 rejects 0 — so both ends of that range are enforced.
     """
-    config_path = write_config_yaml(tmp_path / "custom.yaml", upload=section)
-
     with pytest.raises(ValidationError, match=next(iter(section))):
-        UploadConfig.load(config_path)
+        UploadConfig.model_validate(section)
 
 
 @pytest.mark.parametrize("quality", [1, 100])
-def test_upload_image_quality_bounds_load(tmp_path: Path, quality: int) -> None:
+def test_upload_image_quality_bounds_load(quality: int) -> None:
     """The ends of the CVAT range 1-100 are accepted."""
-    config_path = write_config_yaml(tmp_path / "custom.yaml", upload={"image_quality": quality})
-
-    assert UploadConfig.load(config_path).image_quality == quality
-
-
-def test_saving_an_all_default_section_removes_it(tmp_path: Path) -> None:
-    """An all-default section is dropped from the file, not written back.
-
-    That is what ``exclude_defaults`` plus ``_dump() or None`` buy: without
-    either, a wizard that touched nothing would still pin today's defaults
-    into the user's config and freeze them across upgrades.
-    """
-    config_path = write_config_yaml(
-        tmp_path / "custom.yaml",
-        cvat={"host": "http://localhost:8080"},
-        upload={"images_per_job": 7},
-    )
-
-    UploadConfig().save(config_path)
-
-    assert yaml.safe_load(config_path.read_bytes()) == {"cvat": {"host": "http://localhost:8080"}}
-
-
-def test_saving_an_all_default_section_absent_from_the_file_is_a_no_op(
-    tmp_path: Path,
-) -> None:
-    """Removing a section that was never there must not raise.
-
-    ``existing.pop(key, None)`` — the default is what makes this safe, and no
-    earlier test removed a section from a file that did not contain it.
-    """
-    config_path = write_config_yaml(tmp_path / "custom.yaml", cvat={"host": "http://localhost:8080"})
-
-    UploadConfig().save(config_path)
-
-    assert yaml.safe_load(config_path.read_bytes()) == {"cvat": {"host": "http://localhost:8080"}}
+    assert UploadConfig(image_quality=quality).image_quality == quality
 
 
 def test_malformed_yaml_is_reported_as_domain_error(tmp_path: Path) -> None:

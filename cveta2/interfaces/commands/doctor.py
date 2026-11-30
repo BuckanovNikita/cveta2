@@ -27,7 +27,6 @@ from cveta2.composition.configuration import (
     get_config_path,
     is_cache_disabled,
     resolve_cache_locations,
-    warn_ignored_personal_paths,
 )
 from cveta2.composition.diagnostics import check_aws_credentials, check_clearml_configuration
 from cveta2.composition.files import FolderState, default_cache_base, folder_state
@@ -113,7 +112,7 @@ def check_config() -> bool:
 
     # --- Config file existence ---
     if not config_path.is_file():
-        logger.warning(f"Config file not found: {config_path}. Run 'cveta2 setup' or set env variables.")
+        logger.warning(f"Config file not found: {config_path}. Run 'cveta2 setup'.")
     else:
         logger.info(f"Config file: {config_path}")
     cfg = CvatConfig.load(config_path)
@@ -121,7 +120,7 @@ def check_config() -> bool:
     problems: list[str] = []
 
     if not cfg.host:
-        problems.append("'host' is not configured (set CVAT_HOST or cvat.host in config)")
+        problems.append("'host' is not configured (set cvat.host in config)")
 
     has_password = bool(cfg.username and cfg.password)
     if not has_password:
@@ -132,7 +131,6 @@ def check_config() -> bool:
         # Shared cache folders replace the personal image cache directories.
         if not _any_folder_readable(locations.folders):
             problems.append("ни один общий каталог кэша из cache_folders не доступен для чтения")
-        warn_ignored_personal_paths(locations.ignored_personal_paths)
     else:
         _report_image_cache()
 

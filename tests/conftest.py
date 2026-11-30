@@ -14,7 +14,6 @@ from hypothesis import HealthCheck, settings
 from loguru import logger
 from tqdm import tqdm
 
-from cveta2.adapters.config.settings import _ADDRESS_WARNED
 from cveta2.adapters.execution.concurrency import configure_workers
 from cveta2.application.client.mapping import _build_label_maps
 from tests.fixtures.load_cvat_fixtures import load_cvat_fixtures
@@ -202,18 +201,6 @@ def _sequential_transfers() -> Generator[None, None, None]:
     configure_workers(s3=1, cvat=1)
     yield
     configure_workers(s3=1, cvat=1)
-
-
-@pytest.fixture(autouse=True)
-def _forget_reported_addresses() -> Generator[None, None, None]:
-    """Let every test see the leftover-address warning of ``CvatConfig.load``.
-
-    The warning is printed once per personal file in a process, so without this
-    a test on the same xdist worker could hide it from a later one.
-    """
-    _ADDRESS_WARNED.clear()
-    yield
-    _ADDRESS_WARNED.clear()
 
 
 @pytest.fixture(autouse=True)

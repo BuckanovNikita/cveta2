@@ -29,6 +29,6 @@ def test_legacy_config_requires_migration_without_rewriting(tmp_path: Path) -> N
     config = tmp_path / "config.yaml"
     original = b"clearml:\n  enabled: true\n  projects:\n    P: {clearml_project: p, clearml_dataset: d}\n"
     config.write_bytes(original)
-    with pytest.raises(MigrationRequired, match="setup --migrate-config"):
+    with pytest.raises(MigrationRequired, match="cveta2 setup"):
         CacheConfig.load(config)
     assert config.read_bytes() == original

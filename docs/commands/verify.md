@@ -450,7 +450,7 @@ ClearML не настроен на этом компьютере или недо
 Укажите имя датасета ClearML.
 ```
 
-Назначения нет ни во флагах, ни в черновике, а спросить нельзя (нет терминала или задан `--non-interactive`). Опишите настройки публикации проекта (`cveta2 setup --global --project <проект> --clearml-project Retail/Datasets --dataset-name <имя> --api-url https://classes.example.com/api`, см. `docs/commands/setup.md`) и выгрузите заново, впишите `clearml.project` и `clearml.dataset` в черновик или передайте `--clearml-project` и `--dataset-name`.
+Назначения нет во флагах и в черновике, а интерактивный ввод недоступен. Обновите `projects.<ключ>.publication` в [общем файле](../configuration.md#ключи-общего-файла) и выгрузите заново, заполните `clearml.project` и `clearml.dataset` в черновике или передайте `--clearml-project` и `--dataset-name`.
 
 ```text
 Ошибка проверки: Нет файлов изображений из image_path (1):

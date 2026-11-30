@@ -267,5 +267,5 @@ class TestFetchOneTask:
         api = FakeCvatApi(fixtures, fail_task_ids={task.id}, fail_status=429)
         ctx = FetchContext(tasks=[task], label_names={}, attr_names={})
 
-        with pytest.raises(Cveta2Error, match="cvat_workers"):
+        with pytest.raises(Cveta2Error, match="CVETA2_CVAT_WORKERS"):
             CvatClient.fetch_one_task(api, task, ctx)

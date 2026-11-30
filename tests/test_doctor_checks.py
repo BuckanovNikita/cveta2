@@ -26,6 +26,7 @@ from cveta2.interfaces.commands.doctor import (
     check_cache_permissions,
     check_config,
     collect_cache_roots,
+    run_doctor,
 )
 from tests.helpers import write_config_yaml, write_split_config_yaml
 
@@ -441,16 +442,32 @@ def test_doctor_required_checks_fail_only_when_no_folder_is_usable(
     assert any("ни один общий каталог кэша" in m for m in capture_logs)
 
 
-def test_doctor_reports_personal_cache_paths_as_ignored(
+def test_doctor_reports_that_legacy_personal_cache_paths_need_migration(
     tmp_path: Path, isolated_config_path: Path, capture_logs: list[str]
 ) -> None:
-    (tmp_path / "a").mkdir()
-    _with_folders(isolated_config_path, [tmp_path / "a"], cache={"images_root": "/sentinel-root/images"})
-    check_config()
-    leftovers = [m for m in capture_logs if "(cache_folders):" in m]
-    assert len(leftovers) == 1
-    assert "cache.images_root" in leftovers[0]
-    assert "/sentinel-root" not in leftovers[0]
+    root = tmp_path / "cache"
+    root.mkdir()
+    _with_folders(isolated_config_path, [root])
+    write_config_yaml(
+        isolated_config_path,
+        schema_version=1,
+        global_config=str(isolated_config_path.with_name("config-projects.yaml")),
+        cvat={"username": "u", "password": "p"},
+        cache={"images_root": "/sentinel-root/images"},
+    )
+    original = isolated_config_path.read_bytes()
+
+    with (
+        patch("cveta2.interfaces.commands.doctor.check_aws_credentials", return_value=True),
+        patch("cveta2.interfaces.commands.doctor.check_clearml_configuration", return_value=True),
+        pytest.raises(SystemExit) as exited,
+    ):
+        run_doctor()
+
+    assert exited.value.code == 1
+    assert any("cveta2 setup" in message for message in capture_logs)
+    assert all("/sentinel-root" not in message for message in capture_logs)
+    assert isolated_config_path.read_bytes() == original
 
 
 def test_doctor_cache_scans_every_folder_and_the_personal_cache_base(

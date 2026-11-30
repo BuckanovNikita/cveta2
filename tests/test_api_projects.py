@@ -218,23 +218,6 @@ class TestS3SyncApi:
         assert any((tmp_path / "x").rglob("*"))
         assert not (a / "images").exists()
 
-    def test_python_s3_sync_with_target_dir_still_warns_for_ignored_personal_paths(
-        self,
-        normal_fake: "LoadedFixtures",
-        tmp_path: "Path",
-        isolated_config_path: "Path",
-        monkeypatch: pytest.MonkeyPatch,
-        capture_logs: list[str],
-    ) -> None:
-        self._fake_bucket(monkeypatch)
-        _, connection = self._folder(
-            normal_fake, isolated_config_path, tmp_path, cache={"images_root": "/sentinel-root/images"}
-        )
-        cveta2.s3_sync(normal_fake.project.id, tmp_path / "x", connection=connection)
-        leftovers = [m for m in capture_logs if "(cache_folders):" in m]
-        assert len(leftovers) == 1
-        assert "/sentinel-root" not in leftovers[0]
-
     def test_project_without_cloud_storage_syncs_nothing(
         self,
         normal_fake: "LoadedFixtures",

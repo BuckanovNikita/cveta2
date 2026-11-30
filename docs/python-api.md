@@ -23,39 +23,22 @@
 
 ### Откуда берутся настройки
 
-Если `connection` не передан или поле в нём не заполнено, значение берётся из других источников. Приоритет от высшего к низшему:
+Сервер, организация, описание проекта и настройки публикации берутся из выбранного общего файла. При подключённой общей конфигурации явно заданные адрес и организация в `Connection` должны с ней совпадать. Для готового `Connection.client` действуют те же правила. Префикс `ORG/` в имени проекта выбирает рабочее пространство для конкретной операции.
 
-1. Поле `Connection`.
-2. Переменные окружения `CVAT_HOST`, `CVAT_ORGANIZATION`, `CVAT_USERNAME`, `CVAT_PASSWORD`.
-3. Секция `cvat` личной конфигурации.
-4. Встроенные значения пакета. Там задан только адрес: `http://localhost:8080`.
+Логин и пароль берутся из `Connection`, затем из `CVAT_USERNAME` и `CVAT_PASSWORD`, затем из личного файла. Для выбора другого личного файла передайте `config_path=…` или задайте `CVETA2_CONFIG`. Источники пути к общему файлу описаны в [руководстве по конфигурации](configuration.md).
 
-Переменные окружения и ключи конфигурации описаны на странице `docs/configuration.md`.
+Если конфигурация нужна операции, а личный файл остался в старом формате, API сообщает об этом исключением `Cveta2Error`. Запустите `cveta2 setup` в терминале для переноса. До переноса исходный файл сохраняется без изменений.
 
-Если подключена общая конфигурация, адрес CVAT и организация берутся только из неё:
-
-- `host` или `organization` в `Connection`, которые с ней не совпадают, вызывают `Cveta2Error` («Explicit host cannot override shared CVAT identity» или «Explicit organization cannot override shared CVAT identity»).
-- Клиент в `Connection.client` с другим адресом или организацией вызывает `Cveta2Error` («Injected client conflicts with shared CVAT identity»).
-- `CVAT_HOST` или `CVAT_ORGANIZATION`, которые с ней не совпадают, тоже вызывают ошибку (подкласс `Cveta2Error`).
-
-Логин и пароль в общей конфигурации не хранятся. Они всегда берутся из `Connection`, переменных окружения или личной конфигурации.
-
-### Пример: явные настройки
+### Пример: подключённая общая конфигурация
 
 ```python
 import cveta2
 
-conn = cveta2.Connection(
-    host="https://cvat.example.com",
-    username="user",
-    password="secret",
-    organization="my-team",
-)
-result = cveta2.fetch("Retail shelves", "output/fetch", download_images=False, connection=conn)
+result = cveta2.fetch("Retail shelves", "output/fetch")
 print(len(result.dataset), len(result.obsolete), len(result.in_progress))
 ```
 
-Как и команда `cveta2 fetch`, `cveta2.fetch` пишет рядом с CSV черновик `dataset.yaml` и печатает предупреждения о его пробелах и о покрытии классов; исключений они не вызывают (см. `docs/commands/fetch.md`).
+Как и команда `cveta2 fetch`, `cveta2.fetch` использует настройки публикации из общего файла и пишет рядом с CSV черновик `dataset.yaml` и печатает предупреждения о его пробелах и о покрытии классов; исключений они не вызывают (см. `docs/commands/fetch.md`).
 
 ### Пример: один клиент на несколько вызовов
 
@@ -91,7 +74,7 @@ with cveta2.CvatClient(cfg) as client:
 
 | Что спрашивает CLI | Что происходит в Python |
 |---|---|
-| Адрес CVAT | Значение из источников выше. Если адрес нигде не задан, используется встроенный `http://localhost:8080`. |
+| Адрес CVAT | При подключённой общей конфигурации берётся её адрес. Без общей конфигурации можно передать `Connection(host=…)`. |
 | Логин и пароль | `MissingCredentialsError`. |
 | Каталог для изображений | Аргумент `images_dir=` или `download_images=False`. Если ни того, ни другого нет и кэш изображений не настроен, `Cveta2Error`. С [общими каталогами кэша](#общие-каталоги-кэша) аргумент не нужен: изображения попадают в них. |
 | Проект или задачи (task) из списка | Аргументы `project` и `tasks`. Не найден проект: `ProjectNotFoundError`. Не найдена задача: `TaskNotFoundError`. Исключение: `fetch_task` без `project` определяет проект по первому числовому ID задачи, и если такой задачи нет, вызывает `CvatApiError`. |
@@ -112,20 +95,14 @@ with cveta2.CvatClient(cfg) as client:
 | `s3_sync(project, target_dir=None, *, root=None, connection=None)` | `target_dir` стал необязательным. Без него файлы попадают в каталог проекта каждого общего каталога кэша; с ним — только в `target_dir`, общие каталоги не используются. Без `target_dir` и без `cache_folders` функция вызывает `Cveta2Error` с текстом `s3_sync: передайте target_dir= или задайте cache_folders в общей конфигурации.` Если записать нельзя ни в один общий каталог кэша — `Cveta2Error` с текстом `No shared cache folder in cache_folders can be written; check permissions and free space: cveta2 doctor`. См. `docs/commands/s3-sync.md`. |
 | `upload` | Изображения ищутся в `image_dirs`, затем в каталоге проекта каждого общего каталога кэша, доступного для чтения. См. `docs/commands/upload.md`. |
 | `upload`, `task_set_status`, `task_delete`, `task_drop_label`, `task_mark_deleted`, `fetch(skip_validation=True)` | До первого изменения в CVAT проверяют общие каталоги кэша. Если ни один нельзя прочитать — `Cveta2Error` с текстом `No shared cache folder in cache_folders can be read; check that the disks are mounted: cveta2 doctor`. |
-| `cveta2.config.resolve_images_cache_dir(project_name, config_path=None, project_id=None, *, organization=None)` | Возвращает каталог проекта в первом каталоге списка, даже если его ещё нет на диске. Нужен `project_id`: без него `Cveta2Error`. `organization=None` — организация общего файла, `organization=""` — личное пространство. Без общих каталогов кэша поведение прежнее, `organization` не используется. |
-| `cveta2.config.resolve_images_cache_dirs(...)` | Те же аргументы; возвращает `list[Path]`: каталог проекта в каждом общем каталоге кэша, который сейчас доступен для чтения, в порядке списка. Без общих каталогов кэша — список из одного каталога или пустой. См. `docs/commands/setup.md`. |
+| `cveta2.config.resolve_images_cache_dir(project_name, config_path=None, project_id=None, *, organization=None)` | Возвращает каталог проекта в первом каталоге списка, даже если его ещё нет на диске. Нужен `project_id`: без него `Cveta2Error`. `organization=None` — организация общего файла, `organization=""` — личное пространство. Без общих каталогов кэша возвращает `None`. |
+| `cveta2.config.resolve_images_cache_dirs(...)` | Те же аргументы; возвращает `list[Path]`: каталог проекта в каждом общем каталоге кэша, который сейчас доступен для чтения, в порядке списка. Без общих каталогов кэша список пуст. См. `docs/images-and-cache.md`. |
 
 `s3_sync` возвращает `DownloadStats` с полями `downloaded`, `cached`, `copied`, `failed` и `total`. `copied` — файлы, которые уже были в одном общем каталоге кэша и скопированы в остальные без обращения к S3; без общих каталогов кэша это `0`. Всегда `downloaded + cached + copied + failed == total`.
 
 Ошибки о недоступных общих каталогах кэша — подкласс `Cveta2Error`, который не экспортируется из `cveta2`: ловите его как `cveta2.Cveta2Error`.
 
-Функции Python API личный файл не переписывают. Личные пути кэша, которые общие каталоги кэша заменили (`cache.images_root`, `cache.tasks_root`, корни в `cache.projects`, записи `image_cache`), удаляет только шаг перед командой CLI (см. `docs/configuration.md`). Если этот шаг не выполняется (его условия перечислены там же), удалите пути сами: `cveta2 setup --unset images-root tasks-root` и `cveta2 setup -p <проект> --unset images-dir`; корни `cache.projects.<проект>.images_root` и `cache.projects.<проект>.tasks_root` флагами `setup` не удаляются, удалите их из личного файла вручную. Пока пути остаются в файле, `fetch`, `fetch_task`, `s3_sync` и `upload` при каждом вызове один раз предупреждают в журнале:
-
-```text
-Личные пути кэша не используются, потому что общая конфигурация задаёт общие каталоги кэша (cache_folders): <ключи>.
-```
-
-`<ключи>` — имена ключей с путями; сами пути не печатаются.
+Функции Python API оставляют личный файл без изменений. Явный `images_dir` относится только к текущему вызову.
 
 ## CvatClient
 
@@ -223,7 +200,7 @@ list_projects() requires a context manager. Use: with CvatClient(cfg) as client:
 | `CvatConfig.from_env()` | Только переменные окружения. |
 | `cfg.merge(other)` | Новые настройки: непустые значения `other` заменяют значения `cfg`. |
 | `cfg.require_credentials()` | Возвращает `cfg`, если есть логин и пароль, иначе `MissingCredentialsError`. |
-| `cfg.save_to_file(path)` | Записывает секцию `cvat` в файл, остальные секции сохраняет. |
+| `cfg.save_to_file(path)` | Вызывает `ConfigurationError` с подсказкой запустить `cveta2 setup` для сохранения учётных данных. |
 
 ### CvatApiPort
 
@@ -241,7 +218,7 @@ list_projects() requires a context manager. Use: with CvatClient(cfg) as client:
 | `TaskNotFoundError` | `Cveta2Error` | Задача не найдена по ID или имени. | Текст сообщения со списком доступных задач. |
 | `TaskDataNotUploadedError` | `CvatApiError` | В задаче CVAT ещё нет загруженных данных (CVAT ответил `400 Data is not uploaded for the task yet`); сообщение называет ID задачи. Выгрузки такую задачу пропускают; исключение возникает в операциях, которым нужны кадры задачи, например при пометке кадров удалёнными. `fetch_task`, в котором данных нет ни в одной задаче, бросает `Cveta2Error`. | `status_code` (400), `diagnostics`. |
 | `MissingCredentialsError` | `Cveta2Error` | Нет логина или пароля CVAT. | Текст с подсказкой, где их задать. |
-| `MissingHostError` | `Cveta2Error` | Адрес CVAT пустой после сбора настроек. Так как встроенные значения задают `http://localhost:8080`, при обычной установке это исключение не возникает. | Текст с подсказкой. |
+| `MissingHostError` | `Cveta2Error` | Для подключения не указан адрес CVAT. Проверьте выбранный общий файл. | Текст с подсказкой. |
 | `InteractiveModeRequiredError` | `Cveta2Error` | Только в CLI: нужен ответ пользователя, а интерактивный режим выключен или стандартный ввод не является терминалом. | Текст с подсказкой, какой флаг или переменную использовать. |
 | `LabelsMismatchError` | `Cveta2Error` | Метки из CSV не найдены в проекте. | `unknown_labels`, `available_labels`. |
 | `DatasetInputError` | `Cveta2Error`, `ValueError` | CSV нельзя прочитать как таблицу, профиль проверки неизвестен, каталог отчёта нельзя создать, или `verify` получил `clean=True` без `output_dir` либо для CSV со структурной ошибкой (см. `docs/commands/verify.md`). | Текст сообщения. |
