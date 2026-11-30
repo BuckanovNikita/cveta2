@@ -254,7 +254,7 @@ def prepare_managed(  # noqa: PLR0913, PLR0917 - explicit workflow boundary.
     history: dict[str, str] = {} if first else dict(snapshot.assignments)
     history.update(published_assignments(None if first else parent_metadata))
     image_hashes = files.image_hashes(captured.frame)
-    frame = resolve_overlaps(captured.frame, image_hashes.identities, definition.overlaps)
+    frame = resolve_overlaps(captured.frame, image_hashes.identities, [item.name for item in definition.sources])
     split_frame, replacements = propagate_splits(frame, image_hashes.identities, history)
     # Before validation: cleanup would silently drop rows of one image name in two splits.
     collisions = split_collisions(split_frame, image_hashes.readable)

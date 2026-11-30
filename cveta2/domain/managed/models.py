@@ -232,13 +232,6 @@ class SourceDefinition(StrictModel):
         return self
 
 
-class OverlapDecision(StrictModel):
-    """Choose one source or exclude content; bind to exact participating sources."""
-
-    source: str | None = None
-    members: list[str]
-
-
 class DatasetDefinition(StrictModel):
     """All portable policy needed to assemble one managed dataset."""
 
@@ -247,7 +240,6 @@ class DatasetDefinition(StrictModel):
     api_url: str = Field(min_length=1)
     s3_roots: list[str] = Field(default_factory=list)
     empty_classes: list[int] = Field(default_factory=list)
-    overlaps: dict[str, OverlapDecision] = Field(default_factory=dict)
 
     @field_validator("api_url")
     @classmethod
@@ -380,6 +372,14 @@ class ManagedMetadata(StrictModel):
     cvat: CvatIdentity
     assignments: dict[str, Literal["train", "val", "test"]] = Field(default_factory=dict)
 
+    @field_validator("definition", mode="before")
+    @classmethod
+    def legacy_overlaps(cls, value: object) -> object:
+        """Earlier published versions carry the removed ``overlaps`` policy; it no longer applies."""
+        if isinstance(value, dict) and "overlaps" in value:
+            return {key: item for key, item in value.items() if key != "overlaps"}
+        return value
+
 
 def dataset_definition(config: ProjectConfig, name: str) -> DatasetDefinition:
     """Resolve one named managed dataset or fail with an actionable error."""
@@ -422,8 +422,9 @@ def source_fingerprint(config: ProjectConfig, definition: DatasetDefinition) -> 
 def definition_fingerprint(config: ProjectConfig, definition: DatasetDefinition) -> str:
     """Bind the source fingerprint and every policy prepare applies or publishes.
 
-    Order-free lists are normalized, so reordering roots, classes or overlap
-    members keeps a preparation publishable.
+    Order-free lists are normalized, so reordering roots or classes keeps the
+    hash. Source order is policy: the first listed source wins an overlap that
+    no task ID decides.
     """
     policy: dict[str, object] = {
         "source": source_fingerprint(config, definition),
@@ -431,9 +432,6 @@ def definition_fingerprint(config: ProjectConfig, definition: DatasetDefinition)
         "api_url": definition.api_url,
         "s3_roots": sorted(set(definition.s3_roots)),
         "empty_classes": sorted(set(definition.empty_classes)),
-        "overlaps": {
-            digest: {"source": decision.source, "members": sorted(decision.members)}
-            for digest, decision in definition.overlaps.items()
-        },
+        "source_order": [source.name for source in definition.sources],
     }
     return _digest(policy)

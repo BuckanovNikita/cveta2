@@ -3,7 +3,7 @@
 import pandas as pd
 import pytest
 
-from cveta2.domain.managed.models import ManagedError, OverlapDecision
+from cveta2.domain.managed.models import ManagedError
 from cveta2.domain.managed.policies import (
     compare_frames,
     propagate_splits,
@@ -95,31 +95,74 @@ def _overlap() -> tuple[pd.DataFrame, dict[str, str]]:
     return frame, {"/one/a.jpg": "same", "/two/a.jpg": "same", "/two/b.jpg": "other"}
 
 
-def test_overlapping_content_requires_exact_membership_and_explicit_source() -> None:
-    """A decision is valid only for the sources the user reviewed."""
+def _with_tasks(frame: pd.DataFrame, tasks: list[int | str | None]) -> pd.DataFrame:
+    return frame.assign(task_id=pd.Series(tasks, index=frame.index, dtype=object))
+
+
+@pytest.mark.parametrize("order", [["first", "second"], ["second", "first"]])
+def test_overlap_keeps_the_source_with_the_highest_task_id_whatever_the_order(order: list[str]) -> None:
+    """As in merge --by-task, the later CVAT task owns the content."""
     frame, hashes = _overlap()
-    with pytest.raises(ManagedError, match="overlap"):
-        resolve_overlaps(frame, hashes, {})
-    with pytest.raises(ManagedError, match="membership"):
-        resolve_overlaps(frame, hashes, {"same": OverlapDecision(source="first", members=["first"])})
+    frame = _with_tasks(frame, [7, 12, 12])
     original = frame.copy(deep=True)
-    result = resolve_overlaps(
-        frame,
-        hashes,
-        {"same": OverlapDecision(source="first", members=["first", "second"])},
-    )
-    assert result["instance_label"].tolist() == ["one", "three"]
+    result = resolve_overlaps(frame, hashes, order)
+    assert result["instance_label"].tolist() == ["two", "three"]
     pd.testing.assert_frame_equal(frame, original)
 
 
-def test_overlap_exclusion_and_stale_decision_after_source_removal() -> None:
-    """Exclusion removes all contributing rows and stale membership blocks."""
+def test_overlap_source_with_a_task_id_beats_an_earlier_source_without_one() -> None:
+    """An S3 CSV listed first without task IDs loses to a CVAT source."""
     frame, hashes = _overlap()
-    decision = OverlapDecision(source=None, members=["first", "second"])
-    result = resolve_overlaps(frame, hashes, {"same": decision})
-    assert result["image_name"].tolist() == ["b.jpg"]
-    with pytest.raises(ManagedError, match="membership"):
-        resolve_overlaps(frame.iloc[[0, 2]], hashes, {"same": decision})
+    frame = _with_tasks(frame, [None, 120, 120])
+    result = resolve_overlaps(frame, hashes, ["first", "second"])
+    assert result["instance_label"].tolist() == ["two", "three"]
+
+
+@pytest.mark.parametrize(("order", "kept"), [(["first", "second"], "one"), (["second", "first"], "two")])
+def test_overlap_without_task_ids_keeps_the_first_listed_source(order: list[str], kept: str) -> None:
+    """With no task ID on any side, the dataset's source order decides."""
+    frame, hashes = _overlap()
+    result = resolve_overlaps(frame, hashes, order)
+    assert result["instance_label"].tolist() == [kept, "three"]
+    result = resolve_overlaps(_with_tasks(frame, ["", "n/a", ""]), hashes, order)
+    assert result["instance_label"].tolist() == [kept, "three"]
+
+
+def test_overlap_task_id_tie_keeps_the_first_listed_source() -> None:
+    frame, hashes = _overlap()
+    result = resolve_overlaps(_with_tasks(frame, [5, 5, 5]), hashes, ["second", "first"])
+    assert result["instance_label"].tolist() == ["two", "three"]
+
+
+def test_overlap_compares_the_highest_task_id_of_each_source() -> None:
+    """Every row of the content counts, not the first one met."""
+    frame, hashes = _overlap()
+    frame.loc[3] = ["a.jpg", "/one/a2.jpg", "first", "four"]
+    hashes["/one/a2.jpg"] = "same"
+    result = resolve_overlaps(_with_tasks(frame, [3, 9, 9, 10]), hashes, ["second", "first"])
+    assert result["instance_label"].tolist() == ["one", "three", "four"]
+
+
+def test_overlap_source_missing_from_the_definition_ranks_after_listed_ones() -> None:
+    frame, hashes = _overlap()
+    result = resolve_overlaps(frame, hashes, ["second"])
+    assert result["instance_label"].tolist() == ["two", "three"]
+
+
+def test_overlap_keeps_rows_without_a_source() -> None:
+    """Rows the user added without source_id are not ranked and stay."""
+    frame, hashes = _overlap()
+    frame.loc[3] = ["a.jpg", "/third/a.jpg", "", "mine"]
+    hashes["/third/a.jpg"] = "same"
+    result = resolve_overlaps(frame, hashes, ["first", "second"])
+    assert result["instance_label"].tolist() == ["one", "three", "mine"]
+
+
+def test_duplicate_content_within_one_source_is_untouched() -> None:
+    frame, hashes = _overlap()
+    frame["source_id"] = "first"
+    result = resolve_overlaps(_with_tasks(frame, [1, 2, 3]), hashes, ["second", "first"])
+    assert result["instance_label"].tolist() == ["one", "two", "three"]
 
 
 def test_filename_conflicts_are_not_resolved_by_source_selection() -> None:
@@ -127,28 +170,15 @@ def test_filename_conflicts_are_not_resolved_by_source_selection() -> None:
     frame, hashes = _overlap()
     hashes["/two/a.jpg"] = "different"
     with pytest.raises(ManagedError, match="filename"):
-        resolve_overlaps(frame, hashes, {})
+        resolve_overlaps(frame, hashes, ["first", "second"])
 
 
 def test_unmapped_transformed_rows_are_preserved_without_invented_sources() -> None:
     """Lack of lineage remains honest instead of being guessed from filenames."""
     frame = _frame().drop(columns="source_id")
     hashes = {path: path for path in frame["image_path"]}
-    result = resolve_overlaps(frame, hashes, {})
+    result = resolve_overlaps(frame, hashes, ["main"])
     pd.testing.assert_frame_equal(result, frame)
-
-
-def test_overlap_cannot_silently_attribute_unmapped_rows() -> None:
-    """Choosing one owner cannot make a lineage decision for unknown rows."""
-    frame, hashes = _overlap()
-    frame.loc[3] = ["a.jpg", "/third/a.jpg", "", "unknown"]
-    hashes["/third/a.jpg"] = "same"
-    with pytest.raises(ManagedError, match="unmapped"):
-        resolve_overlaps(
-            frame,
-            hashes,
-            {"same": OverlapDecision(source="first", members=["first", "second"])},
-        )
 
 
 def test_compare_reports_multiset_row_and_image_class_split_changes() -> None:

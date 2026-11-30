@@ -1,4 +1,4 @@
-"""Pure published-split propagation, reviewed source overlap and dataset comparison."""
+"""Published-split propagation, source overlap resolution and dataset comparison, without file or network access."""
 
 import math
 from collections import Counter, defaultdict
@@ -9,8 +9,9 @@ from numbers import Integral, Real
 from typing import Literal, TypedDict, cast
 
 import pandas as pd
+from loguru import logger
 
-from cveta2.domain.managed.models import ManagedError, OverlapDecision
+from cveta2.domain.managed.models import ManagedError
 
 type SplitName = Literal["train", "val", "test"]
 type RowKey = tuple[tuple[str, str], ...]
@@ -186,9 +187,16 @@ def rebuild_assignments(
 def resolve_overlaps(
     frame: pd.DataFrame,
     image_hashes: Mapping[str, str],
-    decisions: Mapping[str, OverlapDecision],
+    source_order: Sequence[str],
 ) -> pd.DataFrame:
-    """Require reviewed content ownership without guessing missing provenance."""
+    """Keep one source's rows for content found in several sources.
+
+    As in ``merge --by-task``, the source with the highest ``task_id`` among
+    its rows of that content wins; a source with a task ID beats one without.
+    When no source has one, the source listed first in *source_order* wins,
+    which also breaks ties. Sources missing from *source_order* rank after the
+    listed ones by name. Rows without ``source_id`` are never ranked and stay.
+    """
     _validate_frame(frame, ("image_name", "image_path"))
     digests = _content_hashes(frame, image_hashes)
     name_content: dict[str, str] = {}
@@ -202,36 +210,42 @@ def resolve_overlaps(
     sources: list[str | None] = (
         [_text(value) for value in frame["source_id"]] if "source_id" in frame else [None] * len(frame)
     )
+    task_ids: list[float] = (
+        pd.to_numeric(frame["task_id"], errors="coerce").tolist() if "task_id" in frame else [math.nan] * len(frame)
+    )
+    rank = {name: index for index, name in enumerate(source_order)}
     retained = [True] * len(frame)
-    for digest, positions in grouped.items():
-        members = {source for position in positions if (source := sources[position]) is not None}
-        decision = decisions.get(digest)
-        if decision is None:
-            if len(members) > 1:
-                raise ManagedError(
-                    f"Image overlap requires source selection or exclusion: {digest}; sources={sorted(members)}"
-                )
-            continue
-        _validate_overlap_decision(digest, positions, sources, members, decision)
+    by_task = by_order = 0
+    for positions in grouped.values():
+        latest: dict[str, float] = {}
         for position in positions:
-            retained[position] = decision.source is not None and sources[position] == decision.source
+            if (source := sources[position]) is not None:
+                task_id = task_ids[position]
+                known = latest.get(source, math.nan)
+                latest[source] = task_id if math.isnan(known) or task_id > known else known
+        if len(latest) < 2:  # noqa: PLR2004 - an overlap needs two sources.
+            continue
+        winner, decided_by_task = _overlap_winner(latest, rank)
+        by_task += decided_by_task
+        by_order += not decided_by_task
+        for position in positions:
+            retained[position] = sources[position] in {None, winner}
+    if by_task or by_order:
+        logger.info(
+            f"Пересечения источников: {by_task + by_order} изображений; "
+            f"по номеру задачи — {by_task}, по порядку источников — {by_order}"
+        )
     return frame.iloc[[position for position, keep in enumerate(retained) if keep]].copy(deep=True)
 
 
-def _validate_overlap_decision(
-    digest: str,
-    positions: list[int],
-    sources: list[str | None],
-    members: set[str],
-    decision: OverlapDecision,
-) -> None:
-    """Reject stale ownership reviews and unmapped contributors."""
-    if set(decision.members) != members or len(set(decision.members)) != len(decision.members):
-        raise ManagedError(f"Image overlap membership changed; review decision: {digest}")
-    if any(sources[position] is None for position in positions):
-        raise ManagedError(f"Image overlap contains unmapped rows: {digest}")
-    if decision.source is not None and decision.source not in members:
-        raise ManagedError(f"Image overlap selects an unknown source: {digest}")
+def _overlap_winner(latest: Mapping[str, float], rank: Mapping[str, int]) -> tuple[str, bool]:
+    """Pick the source with the highest task ID, else the first listed; report which rule decided."""
+    ranked = sorted(latest, key=lambda source: (rank.get(source, len(rank)), source))
+    identified = [source for source in ranked if not math.isnan(latest[source])]
+    if identified:
+        # max keeps the first of equal IDs, so a tie goes to the earlier listed source.
+        return max(identified, key=lambda source: latest[source]), True
+    return ranked[0], False
 
 
 def _cell_key(value: object) -> tuple[str, str]:

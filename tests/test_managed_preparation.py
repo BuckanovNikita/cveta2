@@ -524,8 +524,8 @@ def _prepare_with(
 def _edit(config: ProjectConfig, edit: str) -> ProjectConfig:
     raw = config.model_dump(mode="json")
     dataset = raw["datasets"]["demo"]
-    if edit == "overlap-decision":
-        dataset["overlaps"] = {"digest": {"source": "main", "members": ["main", "other"]}}
+    if edit == "source-order":
+        dataset["sources"].reverse()
     elif edit == "project-bookkeeping":
         raw["projects"]["p"].update(name="Renamed", sync_root="s3://images/p")
     elif edit == "project-id":
@@ -537,7 +537,7 @@ def _edit(config: ProjectConfig, edit: str) -> ProjectConfig:
     return ProjectConfig.model_validate(raw)
 
 
-@pytest.mark.parametrize("edit", ["overlap-decision", "project-bookkeeping"])
+@pytest.mark.parametrize("edit", ["source-order", "project-bookkeeping"])
 def test_policy_and_bookkeeping_edits_prepare_on_the_same_fetch(tmp_path: Path, edit: str) -> None:
     config, transformed, source, metadata = _fixture(tmp_path)
     summary = _prepare_with(_edit(config, edit), tmp_path, transformed, source, metadata)
