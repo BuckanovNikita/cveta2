@@ -22,6 +22,7 @@ from cveta2.application.ports.cache import TaskMeta
 from cveta2.application.ports.execution import ConcurrentRunner
 from cveta2.domain.errors import CvatApiError, Cveta2Error, TaskDataNotUploadedError, TaskNotFoundError
 from cveta2.domain.models import TaskAnnotations, TaskInfo
+from cveta2.domain.output import ignored_tasks_notice
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -44,10 +45,8 @@ def _filter_tasks_for_fetch(
         skipped = [t for t in tasks if t.id in options.ignore_task_ids]
         silent_ids = options.silent_task_ids or set()
         logged = [t for t in skipped if t.id not in silent_ids]
-        if logged:
-            logger.warning(f"Пропускаем {len(logged)} задач(а) из ignore-списка:")
-            for t in logged:
-                logger.warning(f"  - #{t.id} {t.name!r} (обновлена: {t.updated_date})")
+        for line in ignored_tasks_notice([(t.id, t.name, t.updated_date) for t in logged]):
+            logger.warning(line)
         tasks = [t for t in tasks if t.id not in options.ignore_task_ids]
     if options.task_selector is not None:
         tasks = _FetchMixin.resolve_task_selectors(tasks, options.task_selector)

@@ -2,6 +2,8 @@
 
 import hashlib
 import io
+import re
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -14,6 +16,7 @@ from botocore.exceptions import ClientError
 
 from cveta2.adapters.clearml.managed_sources import ClearMLSources
 from cveta2.adapters.cvat.managed_sources import CvatSources
+from cveta2.adapters.execution.concurrency import run_concurrent
 from cveta2.adapters.files.managed_sources import LocalSourceFiles
 from cveta2.adapters.files.verification import read_csv_bytes
 from cveta2.adapters.s3.managed_sources import S3CsvSources
@@ -101,6 +104,7 @@ class _Cvat:
             [task.model_copy(update={"tables": {}}) for task in self.projects[project_id]],
             labels_fingerprint(self.labels[project_id]),
             self.labels[project_id],
+            task_names={task.id: f"task {task.id}" for task in self.projects[project_id]},
         )
 
     def read_task(self, project_id: int, task: TaskSnapshot) -> TaskSnapshot:
@@ -162,6 +166,8 @@ def _fetch(  # noqa: PLR0913
         cvat=reader,
         s3=s3 or _S3(),
         files=LocalSourceFiles(),
+        runner=run_concurrent,
+        clock=time.monotonic,
         registry=_registry() if registry is None else registry,
         previous=previous,
         previous_cvat=previous_cvat,
@@ -248,6 +254,43 @@ def _supplemental_with_ignored_task() -> tuple[ProjectConfig, DatasetDefinition]
     raw["projects"]["p"]["ignore"] = [{"id": 50, "description": "broken"}]
     edited = ProjectConfig.model_validate(raw)
     return edited, edited.datasets["combined"]
+
+
+def test_ignored_tasks_are_listed_like_plain_fetch_except_silent_ones(capture_logs: list[str]) -> None:
+    config, _ = _config()
+    raw = config.model_dump(mode="json")
+    raw["projects"]["p"]["ignore"] = [{"id": 50, "description": "broken"}, {"id": 51, "silent": True}]
+    edited = ProjectConfig.model_validate(raw)
+    reader = _Cvat({12: [_task(1), _task(50, "fifty.jpg"), _task(51, "fifty-one.jpg")]})
+
+    _fetch(edited, edited.datasets["combined"], reader)
+
+    assert "Пропускаем 1 задач(а) из ignore-списка:" in capture_logs
+    assert "  - #50 'task 50' (обновлена: 2026-11-02)" in capture_logs
+    assert not any("#51" in message for message in capture_logs)
+    assert reader.downloads == [(12, 1)]
+
+
+def test_fetch_reports_each_source_like_plain_fetch(capture_info_logs: list[str]) -> None:
+    config, definition = _config(supplemental=True)
+    reader = _Cvat({12: [_task(1)], 27: [_task(2)]})
+    first, _ = _fetch(config, definition, reader)
+    capture_info_logs.clear()
+
+    _fetch(config, definition, reader, previous=first, previous_cvat=config.cvat)
+
+    def matching(pattern: str) -> list[str]:
+        return [message for message in capture_info_logs if re.fullmatch(pattern, message)]
+
+    assert "Источник 'main': CVAT, проект #12" in capture_info_logs
+    assert len(matching(r"Отбор задач: 0 к чтению, 1 из прошлой версии; прошло \d+\.\d с")) == 2
+    assert (
+        len(matching(r"Обработка задач: прошло \d+\.\d с; из прошлой версии: 1, загружено с CVAT: 0, без данных: 0"))
+        == 2
+    )
+    assert "Источник 'extra': S3 CSV" in capture_info_logs
+    assert len(matching(r"S3 CSV прочитан: прошло \d+\.\d с")) == 1
+    assert not any("s3://" in message for message in capture_info_logs)
 
 
 @pytest.mark.parametrize("edit", ["ignored-description", "source-order"])
@@ -652,6 +695,30 @@ def test_cvat_adapter_metadata_inspection_does_not_download_annotations() -> Non
     api.get_task_data_meta.assert_not_called()
 
 
+def test_cvat_adapter_inspection_reports_progress_through_the_runner() -> None:
+    api = Mock()
+    tasks = [
+        TaskInfo(id=task_id, name=f"task {task_id}", project_id=12, status="completed", subset="", updated_date="now")
+        for task_id in (1, 2)
+    ]
+    api.get_project_tasks.return_value = tasks
+    api.get_project_labels.return_value = [LabelInfo(id=3, name="cat")]
+    api.get_task_jobs.return_value = [RawJob(id=1, start_frame=0, stop_frame=0, stage="acceptance", state="completed")]
+    calls: list[dict[str, Any]] = []
+
+    def recording(items: Any, work: Any, **options: Any) -> Any:
+        calls.append({"items": list(items), **options})
+        return run_concurrent(items, work, **options)
+
+    state = CvatSources(api, task_to_records, runner=recording).inspect_project(12)
+
+    assert len(calls) == 1
+    assert calls[0]["items"] == tasks
+    assert (calls[0]["desc"], calls[0]["unit"], calls[0]["max_workers"]) == ("Inspecting tasks", "task", 1)
+    assert [(task.id, task.completed) for task in state.tasks] == [(1, True), (2, True)]
+    assert state.task_names == {1: "task 1", 2: "task 2"}
+
+
 def test_cvat_adapter_jobs_and_capture_completion_use_the_same_rule() -> None:
     api = Mock()
     task = TaskInfo(
@@ -698,6 +765,7 @@ def test_cvat_adapter_jobs_and_capture_completion_use_the_same_rule() -> None:
 
 def test_a_task_without_uploaded_data_is_recorded_as_skipped_and_read_once_uploaded(
     capture_logs: list[str],
+    capture_info_logs: list[str],
 ) -> None:
     config, definition = _config()
     tasks = [make_task(1, name="ready"), make_task(2, name="still uploading")]
@@ -723,6 +791,7 @@ def test_a_task_without_uploaded_data_is_recorded_as_skipped_and_read_once_uploa
     notices = [message for message in capture_logs if "#2 'still uploading'" in message]
     assert len(notices) == 1
     assert "не загружены данные" in notices[0]
+    assert any(message.endswith("загружено с CVAT: 1, без данных: 1") for message in capture_info_logs)
     assessment = _assess(config, first, reader, _S3())
     assert assessment.warnings == ("main: задача 2 пропущена при fetch: в ней не было загруженных данных",)
     assert assessment.stale_tasks == frozenset()

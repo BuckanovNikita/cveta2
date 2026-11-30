@@ -1,5 +1,6 @@
 """Construct effects for managed datasets without discovering policy inward."""
 
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -21,6 +22,7 @@ from cveta2.adapters.config.settings import (
 )
 from cveta2.adapters.cvat.managed_feedback import CvatFeedback
 from cveta2.adapters.cvat.managed_sources import CvatSources
+from cveta2.adapters.execution.concurrency import run_concurrent
 from cveta2.adapters.files.bundle import LocalBundleFiles
 from cveta2.adapters.files.managed_feedback import LocalFeedbackLedger, shared_ledger_path
 from cveta2.adapters.files.managed_preparation import LocalManagedPreparationFiles
@@ -236,6 +238,7 @@ def fetch_dataset(
     project_config: Path | None = None,
 ) -> dict[str, Any]:
     """Capture every source and preserve independent original evidence."""
+    started = time.monotonic()
     path, config = _selection(config_path, project_config)
     definition = dataset_definition(config, name)
     records = HttpClassApi().fetch(definition.api_url)
@@ -263,6 +266,8 @@ def fetch_dataset(
             cvat=CvatSources(client.api, task_to_records),
             s3=S3CsvSources(),
             files=files,
+            runner=run_concurrent,
+            clock=time.monotonic,
             previous=previous,
             previous_cvat=previous_cvat,
             parent_id=parent.dataset_id if parent else None,
@@ -272,6 +277,7 @@ def fetch_dataset(
     # Only a managed latest version is read for classes, like for the lineage above.
     managed_metadata = metadata if metadata is not None and metadata.managed is not None else None
     excluded, missing = _warn_coverage(definition, records, managed_metadata, frame)
+    logger.info(f"Выгрузка завершена: прошло {time.monotonic() - started:.1f} с")
     return {
         "directory": str(output_dir),
         "rows": len(frame),

@@ -1,7 +1,7 @@
 """Typed effects for managed source acquisition and portable snapshots."""
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
@@ -44,6 +44,7 @@ class ProjectState:
     tasks: list[TaskSnapshot]
     labels_fingerprint: str
     labels: list[LabelInfo]
+    task_names: dict[int, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

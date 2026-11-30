@@ -90,3 +90,13 @@ CSV_LABELS: dict[str, str] = {
     "deleted.csv": "Deleted CSV",
 }
 """Human-readable name each output CSV is logged under."""
+
+
+def ignored_tasks_notice(tasks: Sequence[tuple[int, str, str]]) -> list[str]:
+    """Warning lines for ignore-list tasks given as ``(id, name, updated_date)``; empty when none."""
+    if not tasks:
+        return []
+    return [
+        f"Пропускаем {len(tasks)} задач(а) из ignore-списка:",
+        *(f"  - #{task_id} {name!r} (обновлена: {updated})" for task_id, name, updated in tasks),
+    ]
