@@ -1498,11 +1498,20 @@ def prepare(root: Path, *, notify: Callable[[str], None], runner: Artifact | Non
         runner = runner_artifact(root, None, env=child_env())
     run_id = os.environ.get(reg.RUN_VARIABLE) or os.environ.get("CVETA2_ACCEPTANCE_RUN_ID") or secrets.token_hex(12)
     timeout = check_timeout() if task_driven else wait_timeout()
-    run_id = reg.submit(root, run_id, timeout, default=keep_data())
+    accepted_id = reg.submit(root, run_id, timeout, default=keep_data())
+    if accepted_id != run_id:
+        fail(f"default start {accepted_id} already belongs to this checkout; use {MODULE} wait {accepted_id}")
     notify(f"live run {run_id}")
     reg.admit(root, run_id, notify)
     namespace = require_session_name(PREFIX + run_id)
-    reg.transition(root, run_id, {"reserved"}, state="provisioning", expires=time.time() + reg.TTL)
+    reg.transition(
+        root,
+        run_id,
+        {"reserved"},
+        state="provisioning",
+        expires=time.time() + reg.TTL,
+        supervisor=os.environ.get("INVOCATION_ID") or f"{reg.owner(root)}:{os.getpid()}",
+    )
     session = Session(root, namespace, runner=runner, run_id=run_id)
     try:
         session.up()
@@ -1642,13 +1651,31 @@ def observe(root: Path, run_id: str, timeout: float | None) -> int:
         time.sleep(min(POLL_SECONDS, max(0, deadline - time.monotonic())))
 
 
+def stand_state_dir() -> Path:
+    path = Path(os.environ.get("CVETA2_STAND_STATE_DIR", Path.home() / ".local/state/cveta2"))
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return path
+
+
+@contextmanager
+def namespace_operation(root: Path, given: str | None) -> Iterator[None]:
+    record = read_session_record(root) if given is None else None
+    namespace = require_session_name(given) if given is not None else record[0] if record else None
+    if namespace is None:
+        yield
+        return
+    with (stand_state_dir() / f"{namespace}.operation").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        verify_namespace(root, namespace)
+        yield
+
+
 def command_up(root: Path, artifact: str | None) -> int:
     reg = registry()
     refuse_kept_session(root)
     run_id = reg.submit(root, secrets.token_hex(12), wait_timeout(), default=True)
     sys.stdout.write(run_id + "\n")
-    state_root = Path(os.environ.get("CVETA2_STAND_STATE_DIR", Path.home() / ".local/state/cveta2"))
-    state_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    state_root = stand_state_dir()
     command = [sys.executable, "-m", "tests.integration.lifecycle", "--repo-root", str(root), "_start", run_id]
     if artifact:
         command.extend(("--artifact", artifact))
@@ -1936,9 +1963,10 @@ def _dispatch_registry(args: argparse.Namespace, root: Path) -> int:  # noqa: C9
             return UNAVAILABLE_EXIT
         return 0
     if args.command == "handoff":
-        namespace, _ = _recorded_or_given(root, args.namespace)
-        reg.handoff(root, namespace, args.checkout.resolve())
-        forget_session_record(root, namespace)
+        with namespace_operation(root, args.namespace):
+            namespace, _ = _recorded_or_given(root, args.namespace)
+            reg.handoff(root, namespace, args.checkout.resolve())
+            forget_session_record(root, namespace)
         log(f"{namespace}: transferred; use the explicit namespace from the destination checkout")
         return 0
     if args.command == "inventory":
@@ -1972,14 +2000,15 @@ def _dispatch(args: argparse.Namespace, root: Path) -> int:  # noqa: PLR0911
         return 0
     if args.command == "up":
         return command_up(root, args.artifact)
-    if args.command == "env":
-        return command_env(root, args.namespace)
-    if args.command == "run":
-        return command_run(root, args.namespace, args.argv, args.receipt)
-    if args.command == "refresh":
-        return command_refresh(root, args.namespace, args.artifact)
-    if args.command == "stop":
-        return command_stop(root, args.namespace)
+    if args.command in {"env", "run", "refresh", "stop"}:
+        with namespace_operation(root, args.namespace):
+            if args.command == "env":
+                return command_env(root, args.namespace)
+            if args.command == "run":
+                return command_run(root, args.namespace, args.argv, args.receipt)
+            if args.command == "refresh":
+                return command_refresh(root, args.namespace, args.artifact)
+            return command_stop(root, args.namespace)
     return _dispatch_registry(args, root)
 
 

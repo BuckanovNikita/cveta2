@@ -38,6 +38,7 @@ ACTIVE = {"reserved", "provisioning", "ready", "failed_retained"}
 TERMINAL = {"cancelled", "expired", "failed", "released"}
 INTERVAL = 20
 TTL = 180
+QUEUE_TTL = 600
 
 
 def owner(root: Path) -> str:
@@ -158,6 +159,7 @@ def submit(root: Path, run_id: str, timeout: float | None, *, default: bool = Fa
             "default": default,
             "state": "queued",
             "arrival": now,
+            "queue_expires": now + QUEUE_TTL,
             "deadline": now + timeout if timeout is not None else None,
             "namespace": None,
             "health": "pending",
@@ -176,11 +178,16 @@ def reconcile(runs: Runs, namespaces: list[Document]) -> None:
     }
     for run in runs.values():
         run_id = run["run_id"]
-        if run["state"] == "queued" and run["deadline"] is not None and now >= run["deadline"]:
-            run["state"] = "expired"
+        if run["state"] == "queued":
+            deadline = min(run["deadline"] or math.inf, run.get("queue_expires", math.inf))
+            if now >= deadline:
+                run["state"] = "expired"
         if run["state"] in ACTIVE and run_id in live:
             meta = live[run_id]
-            run.update(namespace=meta["name"], namespace_uid=meta["uid"], owner=meta["labels"][OWNER])
+            namespace_owner = meta["labels"][OWNER]
+            if run["owner"] != namespace_owner:
+                run["default"] = False
+            run.update(namespace=meta["name"], namespace_uid=meta["uid"], owner=namespace_owner)
             run["retention"] = meta.get("annotations", {}).get(RETAIN)
             if meta.get("deletionTimestamp"):
                 run["health"] = "terminating"
@@ -215,6 +222,8 @@ def admit(root: Path, run_id: str, notify: Callable[[str], None]) -> None:
         elif reason is None:
             quota = lc.quota_requests(root, time.monotonic() + 10)
             run.update(state="reserved", expires=time.time() + TTL, quota=quota)
+        elif run.get("queue_expires", 0) - time.time() < QUEUE_TTL - INTERVAL:
+            run["queue_expires"] = time.time() + QUEUE_TTL
         return str(run["state"]), reason
 
     previous = None

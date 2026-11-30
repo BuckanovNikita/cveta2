@@ -23,6 +23,12 @@ pre-existing namespace.
   resource version failed, and the apply pass preserved the renewed canary.
   Teardown removed all disposable namespaces and coordinators.
 
+A later grant drill launched two independent admission processes against a
+fresh coordinator. One process secured a reservation. The other reported
+5 available pod slots against the 17-slot quota and expired with exit 3.
+Available slots declined again while the request was queued. The drill did
+not launch a namespace or demonstrate a second grant.
+
 The full two-ready-stand, overflow and intervening-workload drills require the
 integrated packaging, health and supervised acceptance changes. Scheduled
 collection was not enabled.
