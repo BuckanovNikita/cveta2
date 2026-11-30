@@ -267,7 +267,7 @@ _Russian_: подготовка каталога
 _Avoid_: standalone preparation, ad hoc preparation
 
 **Managed dataset**:
-A dataset whose sources, ClearML destination, class API, S3 roots, empty classes and overlap decisions are defined by name in the global configuration and handled by the `dataset` commands.
+A dataset whose ordered sources, ClearML destination, class API, S3 roots and empty classes are defined by name in the global configuration and handled by the `dataset` commands.
 _Russian_: управляемый датасет
 _Avoid_: configured dataset, named dataset
 
@@ -308,10 +308,10 @@ An image’s published split, carried into later versions unless the user explic
 _Russian_: стабильный split
 _Avoid_: random split, rebalancing, split policy
 
-**Overlap decision**:
-A reviewed choice, for content found in several sources, of which source owns it or that it is excluded.
-_Russian_: решение о пересечении
-_Avoid_: dedup rule, conflict resolution
+**Source overlap**:
+Identical image content in the rows of several sources of a managed dataset. Managed preparation keeps the rows of one source: the one with the highest task ID for that content, or, when no source has a task ID, the source listed first.
+_Russian_: пересечение источников
+_Avoid_: overlap decision, dedup rule, conflict resolution
 
 **Parent dataset**:
 The latest finalized ClearML version under the same project and dataset name, which a new preparation builds on and which must not change before publication. For a managed dataset it must be a managed version, unless the preparation starts a managed lineage.

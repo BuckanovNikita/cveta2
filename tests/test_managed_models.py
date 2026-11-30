@@ -54,10 +54,6 @@ _SHARED: dict[str, Any] = {
             "api_url": "https://classes.example/api",
             "s3_roots": ["s3://images/a", "s3://images/b"],
             "empty_classes": [3, 1],
-            "overlaps": {
-                "digest": {"source": "main", "members": ["main", "imported"]},
-                "another": {"source": None, "members": ["other", "main"]},
-            },
         }
     },
 }
@@ -85,7 +81,6 @@ def _main(raw: dict[str, Any]) -> dict[str, Any]:
 
 
 _NEUTRAL: dict[str, Edit] = {
-    "source-order": lambda raw: _dataset(raw)["sources"].reverse(),
     "ignored-task-bookkeeping": lambda raw: _main(raw)["ignore"][0].update(
         name="renamed", description="new", silent=True
     ),
@@ -103,12 +98,9 @@ _NEUTRAL: dict[str, Edit] = {
     ),
     "s3-root-order": lambda raw: _dataset(raw)["s3_roots"].reverse(),
     "empty-class-order": lambda raw: _dataset(raw)["empty_classes"].reverse(),
-    "overlap-member-order": lambda raw: _dataset(raw)["overlaps"]["digest"]["members"].reverse(),
-    "overlap-order": lambda raw: _dataset(raw).update(overlaps=dict(reversed(_dataset(raw)["overlaps"].items()))),
 }
 _POLICY: dict[str, Edit] = {
-    "overlap-added": lambda raw: _dataset(raw)["overlaps"].update(third={"source": None, "members": ["main", "other"]}),
-    "overlap-choice": lambda raw: _dataset(raw)["overlaps"]["digest"].update(source="imported"),
+    "source-order": lambda raw: _dataset(raw)["sources"].reverse(),
     "empty-classes": lambda raw: _dataset(raw)["empty_classes"].append(7),
     "s3-roots": lambda raw: _dataset(raw)["s3_roots"].append("s3://images/c"),
     "api-url": lambda raw: _dataset(raw).update(api_url="https://classes.example/v2"),
@@ -135,6 +127,14 @@ def test_policy_change_keeps_fetch_but_changes_definition(edit: Edit) -> None:
     source, definition = _fingerprints(edit)
     assert source == _fingerprints()[0]
     assert definition != _fingerprints()[1]
+
+
+def test_shared_config_rejects_the_removed_overlaps_key() -> None:
+    """Overlaps resolve by task ID and source order; a leftover review list is refused."""
+    raw = copy.deepcopy(_SHARED)
+    _dataset(raw)["overlaps"] = {}
+    with pytest.raises(ValidationError, match="overlaps"):
+        ProjectConfig.model_validate(raw)
 
 
 @pytest.mark.parametrize("edit", _SOURCE.values(), ids=_SOURCE.keys())
@@ -416,8 +416,8 @@ def test_new_fields_are_not_serialized_at_default() -> None:
 
 
 def test_existing_definition_fingerprint_is_unchanged() -> None:
-    # Literal digest of _fingerprints()[1] computed on the branch head before Task 1 changed models.py.
-    assert _fingerprints()[1] == "0ae2d127ec5a4fad5f76e52ae031b7c83de2d81c30420d71bdb0f9b13689936e"
+    # Literal digest of _fingerprints()[1] after overlaps gave way to the recorded source order.
+    assert _fingerprints()[1] == "8532b3718e6f9d60372a48902e80cf68b6044e428262db8b3c57f4f51b3f1f5c"
 
 
 _COLLISION = "ClearML destination pairs must be unique"

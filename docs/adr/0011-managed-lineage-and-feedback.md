@@ -8,7 +8,7 @@ The global definition names sources and a ClearML destination. Discovery can lis
 
 ## Preparing a version
 
-Use the transformed CSV with the source snapshot. Identical image content across sources requires a reviewed owner or exclusion. A renamed image keeps its published split by content. New splits can remain pending. Starting a managed lineage over non-managed history requires an explicit first version. Preparation checks the latest ClearML parent against the source snapshot. It warns about source definition differences. Preparation checks (`cveta2/application/use_cases/managed_preparation.py:240-254`) Managed policies (`tests/test_managed_policies.py`) · Lineage and stale-source examples (`tests/test_managed_workflow.py`)
+Use the transformed CSV with the source snapshot. Identical image content across sources keeps the rows of one source: the highest task ID wins, as in `merge --by-task`, because task IDs grow and the later annotation is the current one; a source with a task ID beats one without; when no source has a task ID, the first listed source wins. Source order is the only policy, so no per-image review list has to be kept in the global configuration. A renamed image keeps its published split by content. New splits can remain pending. Starting a managed lineage over non-managed history requires an explicit first version. Preparation checks the latest ClearML parent against the source snapshot. It warns about source definition differences. Preparation checks (`cveta2/application/use_cases/managed_preparation.py:240-254`) Managed policies (`tests/test_managed_policies.py`) · Lineage and stale-source examples (`tests/test_managed_workflow.py`)
 
 ## Comparing, reporting and publishing
 

@@ -1189,34 +1189,55 @@ def test_legacy_published_parent_refetches_all_tasks_and_preserves_splits(
     assert all(source.labels is not None for source in refreshed.sources if source.type == "cvat")
 
 
-def test_overlap_decision_added_after_a_failed_prepare_uses_the_same_fetch(workflow: Workflow, tmp_path: Path) -> None:
+def _overlap_owner(prepared: Path) -> set[str]:
+    rows = pd.read_csv(prepared / "dataset.csv", keep_default_na=False)
+    return set(rows.loc[rows["image_name"].eq("task101-0.png"), "source_id"])
+
+
+def test_source_overlap_keeps_the_later_task_then_the_first_listed_source(workflow: Workflow, tmp_path: Path) -> None:
     fetched = tmp_path / "fetched"
     api.fetch_dataset("combined", output_dir=fetched, **workflow.options)
     transformed = pd.read_csv(fetched / "dataset.csv", keep_default_na=False)
     transformed["image_path"] = transformed["image_name"].map(lambda name: str(workflow.images / name))
-    # The imported CSV repeats an image that the main CVAT source also annotates.
+    # The imported CSV, without task IDs, repeats an image that the main CVAT source annotates in task 101.
     duplicate = transformed["source_id"].eq("imported") & transformed["image_name"].eq("external-0.png")
     transformed.loc[duplicate, ["image_name", "image_path"]] = ["task101-0.png", str(workflow.images / "task101-0.png")]
+    transformed = _hand_splits(transformed)
     output = tmp_path / "transformed.csv"
-    _hand_splits(transformed).to_csv(output, index=False)
-    with pytest.raises(ManagedError, match="Image overlap requires source selection"):
-        api.prepare_managed_dataset("combined", output, source=fetched, output_dir=tmp_path / "x", **workflow.options)
-    digest = hashlib.sha256((workflow.images / "task101-0.png").read_bytes()).hexdigest()
-    _edit_shared(
-        workflow,
-        lambda shared: shared["datasets"]["combined"].update(
-            overlaps={digest: {"source": "main", "members": ["imported", "main"]}}
-        ),
-    )
-    workflow.cvat.annotation_reads.clear()
+    transformed.to_csv(output, index=False)
+    _edit_shared(workflow, _reorder_sources)  # imported is now listed first
 
-    prepared = api.prepare_managed_dataset(
-        "combined", output, source=fetched, output_dir=tmp_path / "prepared", **workflow.options
+    by_task = api.prepare_managed_dataset(
+        "combined", output, source=fetched, output_dir=tmp_path / "by-task", **workflow.options
+    )
+    main_rows = transformed["source_id"].eq("main") & transformed["image_name"].eq("task101-0.png")
+    transformed.loc[main_rows, "task_id"] = ""
+    transformed.to_csv(output, index=False)
+    by_order = api.prepare_managed_dataset(
+        "combined", output, source=fetched, output_dir=tmp_path / "by-order", **workflow.options
     )
 
-    assert prepared.ready, prepared.report
-    assert workflow.cvat.annotation_reads == []
-    assert api.publish_dataset(prepared.directory, **workflow.options).dataset_id == "version-1"
+    assert by_task.ready, by_task.report
+    assert _overlap_owner(by_task.directory) == {"main"}
+    assert by_order.ready, by_order.report
+    assert _overlap_owner(by_order.directory) == {"imported"}
+    assert api.publish_dataset(by_order.directory, **workflow.options).dataset_id == "version-1"
+
+
+def test_a_parent_published_with_the_removed_overlaps_policy_still_prepares(workflow: Workflow, tmp_path: Path) -> None:
+    (tmp_path / "one").mkdir()
+    (tmp_path / "two").mkdir()
+    api.publish_dataset(_prepare(workflow, tmp_path / "one"), **workflow.options)
+    parent = workflow.clearml.root / "version-1" / "dataset.yaml"
+    metadata = yaml.safe_load(parent.read_text())
+    metadata["managed"]["definition"]["overlaps"] = {"digest": {"source": "main", "members": ["main", "other"]}}
+    parent.write_text(yaml.safe_dump(metadata))
+
+    prepared = _prepare(workflow, tmp_path / "two")
+
+    published = yaml.safe_load((prepared / "dataset.yaml").read_text())
+    assert "overlaps" not in published["managed"]["definition"]
+    assert api.publish_dataset(prepared, **workflow.options).dataset_id == "version-2"
 
 
 @pytest.mark.parametrize("split", ["absent", "empty"])
