@@ -441,15 +441,13 @@ def _seed_stale_cache(api: PromotionApi, root: Path, s3: FakeS3Client | None = N
 
 
 def _custom_config(tmp_path: Path, project: ProjectInfo) -> tuple[Path, Path]:
-    root = tmp_path / "configured-tasks"
+    root = get_task_cache_dir(project.id).parent
     config = write_split_config_yaml(
         tmp_path / "fetch-config.yaml",
         project_ids={project.name: project.id},
         cache={
-            "tasks_root": str(tmp_path / "global-tasks"),
             "projects": {
                 "promotion": {
-                    "tasks_root": str(root),
                     "task_cache_s3": "s3://cache-bucket/custom-cache",
                 }
             },

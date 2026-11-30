@@ -16,7 +16,6 @@ from cveta2.application.use_cases.resolve import (
     resolve_project_spec,
 )
 from cveta2.composition.configuration import (
-    ImageCacheConfig,
     prompts_available,
     resolve_cache_locations,
     resolve_images_cache_dir,
@@ -339,20 +338,16 @@ def _resolve_images_dir(
         raise Cveta2Error(
             f"Ошибка: путь кэширования изображений для проекта "
             f"{project_name!r} не настроен.\n"
-            f"Укажите --images-dir, --no-images или добавьте "
-            f"image_cache.{project_name} в конфигурацию."
+            f"Укажите --images-dir, --no-images или настройте cache_folders в общем файле."
         )
 
     new_path = interactive.path(
         f"Укажите путь для кэширования изображений проекта {project_name!r}: ",
-        hint=(f"Укажите --images-dir, --no-images или добавьте image_cache.{project_name} в конфигурацию."),
+        hint="Укажите --images-dir или --no-images.",
         history_key="image-cache-dir",
     )
     if new_path is None:
         logger.warning("Путь не указан — загрузка изображений пропущена.")
         return None
 
-    ic_cfg = ImageCacheConfig.load()
-    ic_cfg.set_cache_dir(ic_cfg.project_key(project_name, project_id), new_path)
-    ic_cfg.save()
     return new_path

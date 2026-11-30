@@ -821,7 +821,6 @@ class TestFetchWithCache:
             )
         )
         config = tmp_path / "config.yaml"
-        config.write_text(f"cache:\n  tasks_root: {tmp_path / 'cache'}\n", encoding="utf-8")
         connection = cveta2.Connection(client=CvatClient(CFG, api=api), config_path=config)
 
         def fetch(out: str) -> pd.DataFrame:
@@ -839,8 +838,8 @@ class TestFetchWithCache:
             side_effect=[CvatApiError("temporary", status_code=500), review],
         ) as issues:
             assert fetch("first").loc[0, "issue_text"] == ""
-            assert list((tmp_path / "cache").rglob("job_*.json"))
-            assert not list((tmp_path / "cache").rglob("meta.json"))
+            assert list(get_task_cache_dir(1).rglob("job_*.json"))
+            assert not list(get_task_cache_dir(1).rglob("meta.json"))
             second, third = fetch("second"), fetch("third")
         assert second.loc[0, "issue_text"] == third.loc[0, "issue_text"] == "review this"
         assert issues.call_count == 2
@@ -1099,40 +1098,6 @@ class TestCacheSettings:
         result = get_task_cache_dir(5, root=tmp_path / "tasks")
 
         assert result == tmp_path / "tasks" / "project_5"
-
-    def test_invalidate_local_entry_honors_tasks_root(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        cfg_path = tmp_path / "config.yaml"
-        cfg_path.write_text(f"cache:\n  tasks_root: {tmp_path / 'tasks'}\n", encoding="utf-8")
-        monkeypatch.setenv("CVETA2_CONFIG", str(cfg_path))
-        cache_dir = get_task_cache_dir(5, root=tmp_path / "tasks")
-        TaskAnnotationCache(cache_dir).put(make_task(updated=_UPDATED), _scope(), _shapes())
-        entry = _entry(cache_dir)
-        assert entry.exists()
-
-        invalidate_local_entry(5, 1, "")
-
-        assert not entry.exists()
-
-    def test_invalidate_local_entry_prefers_project_override(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """A per-project ``tasks_root`` wins over the global one."""
-        cfg_path = tmp_path / "config.yaml"
-        cfg_path.write_text(
-            "cache:\n"
-            f"  tasks_root: {tmp_path / 'global'}\n"
-            "  projects:\n"
-            "    proj:\n"
-            f"      tasks_root: {tmp_path / 'proj'}\n",
-            encoding="utf-8",
-        )
-        monkeypatch.setenv("CVETA2_CONFIG", str(cfg_path))
-        cache_dir = get_task_cache_dir(5, root=tmp_path / "proj")
-        TaskAnnotationCache(cache_dir).put(make_task(updated=_UPDATED), _scope(), _shapes())
-
-        invalidate_local_entry(5, 1, "proj")
-
-        assert not _entry(cache_dir).exists()
 
     def test_invalidate_local_entry_drops_the_default_s3_entry(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1412,9 +1377,8 @@ class TestInvalidationFollowsTheSelectedConfig:
     """``Connection(config_path=...)`` selects one cache state for every step."""
 
     def _custom_config(self, tmp_path: Path) -> tuple[Path, Path]:
-        root = tmp_path / "custom_tasks_root"
+        root = get_task_cache_dir(1).parent
         config_path = tmp_path / "custom.yaml"
-        config_path.write_text(f"cache:\n  tasks_root: {root}\n", encoding="utf-8")
         return config_path, root
 
     def test_api_task_mutation_drops_the_entry_under_the_selected_tasks_root(

@@ -41,7 +41,7 @@ def test_publication_block_parses_the_design_example() -> None:
     config = ProjectConfig.model_validate(_global(local_overrides=True))
 
     publication = config.projects["retail"].publication
-    assert config.local_overrides is True
+    assert "local_overrides" not in config.model_dump()
     assert publication is not None
     assert publication.clearml.output_uri == "s3://my-bucket/.clearml"
     assert publication.empty_classes == [12]

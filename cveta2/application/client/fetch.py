@@ -298,7 +298,7 @@ class _FetchMixin(_ClientBase):
                     f"CVAT ограничивает частоту запросов (HTTP {e.status_code}) "
                     f"на задаче {task.id}, повторы исчерпаны. Задача НЕ пропущена, "
                     f"чтобы датасет не потерял её молча — уменьшите "
-                    f"network.cvat_workers и повторите запуск. Причина: {e}"
+                    f"CVETA2_CVAT_WORKERS и повторите запуск. Причина: {e}"
                 )
                 raise Cveta2Error(msg) from e
             if _HTTP_5XX_MIN <= e.status_code < _HTTP_5XX_MAX:

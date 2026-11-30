@@ -1,10 +1,8 @@
 """Strict configuration ownership and the refusal of older personal layouts."""
 
-import json
 import multiprocessing
 import os
 import stat
-import sys
 from collections.abc import Callable
 from multiprocessing.connection import Connection as ProcessConnection
 from pathlib import Path
@@ -17,36 +15,24 @@ from pydantic import ValidationError
 from cveta2.adapters.config import project as project_config
 from cveta2.adapters.config.project import (
     SharedConfigConflictError,
-    SharedIdentityMismatchError,
-    attach_project_config,
     load_global_config,
-    load_project_config,
     project_config_path,
     read_config,
-    write_shared_project_fields,
+    read_global_file,
 )
 from cveta2.adapters.config.settings import (
     CacheConfig,
     CacheProjectSettings,
     CvatConfig,
     IgnoreConfig,
-    ImageCacheConfig,
-    NetworkConfig,
     SyncRootsConfig,
-    _split_cache_policy,
 )
 from cveta2.domain.configuration.models import (
     ConfigurationError,
-    CvatIdentity,
     MigrationRequired,
     ProjectConfig,
-    ProjectDefinition,
 )
-from cveta2.domain.models import ProjectInfo
-from cveta2.interfaces.cli import main
-from cveta2.interfaces.commands import setup
-from cveta2.interfaces.commands.interactive import primitives, wizard
-from tests.helpers import parse_cli_args, write_config_yaml, write_split_config_yaml
+from tests.helpers import write_split_config_yaml
 
 
 def write(path: Path, data: dict[str, object]) -> Path:
@@ -82,10 +68,9 @@ def personal(path: Path, reference: Path) -> Path:
     return write(
         path,
         {
-            "schema_version": 1,
+            "schema_version": 2,
             "global_config": str(reference),
             "cvat": {"username": "alice", "password": "private"},
-            "cache": {"images_root": "/local/images"},
         },
     )
 
@@ -131,23 +116,11 @@ def test_selection_precedence_and_relative_saved_path(tmp_path: Path, monkeypatc
     monkeypatch.delenv("CVETA2_GLOBAL_CONFIG", raising=False)
     assert project_config_path(cfg) == saved
     monkeypatch.setenv("CVETA2_GLOBAL_CONFIG", str(env))
-    assert load_project_config(cfg).cvat.host == "https://env.example"
-    assert load_project_config(cfg, explicit).cvat.host == "https://explicit.example"
+    assert load_global_config(cfg).cvat.host == "https://env.example"
+    assert load_global_config(cfg, explicit).cvat.host == "https://explicit.example"
     monkeypatch.setenv("CVETA2_GLOBAL_CONFIG", str(tmp_path / "missing.yaml"))
     with pytest.raises(ConfigurationError, match="Cannot read"):
-        load_project_config(cfg)
-
-
-def test_attach_is_noninteractive_and_does_not_modify_shared(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Attach-only setup does not prompt for credentials or write shared data."""
-    target = shared(tmp_path / "shared.yaml")
-    cfg = write(tmp_path / "personal.yaml", {"network": {"s3_workers": 2}})
-    before = target.read_bytes()
-    monkeypatch.setenv("CVETA2_NO_INTERACTIVE", "true")
-    setup.run_setup(parse_cli_args("setup", "--config", str(cfg), "--global-config", str(target)))
-    assert target.read_bytes() == before
-    assert read_config(cfg)["global_config"] == str(target)
-    assert read_config(cfg)["network"] == {"s3_workers": 2}
+        load_global_config(cfg)
 
 
 @pytest.mark.parametrize(
@@ -156,6 +129,7 @@ def test_attach_is_noninteractive_and_does_not_modify_shared(tmp_path: Path, mon
         {"sync_roots": {"main": "bad"}},
         {"cvat": {"host": "https://other"}},
         {"cache": {"projects": {"main": {"ignored_prefix": "bad"}}}},
+        {"overrides": {"projects": {"main": {"publication": {"clearml": {"dataset": "personal"}}}}}},
     ],
 )
 def test_personal_cannot_override_shared(tmp_path: Path, fields: dict[str, object]) -> None:
@@ -163,14 +137,14 @@ def test_personal_cannot_override_shared(tmp_path: Path, fields: dict[str, objec
     target = shared(tmp_path / "shared.yaml")
     cfg = write(
         tmp_path / "personal.yaml",
-        {"schema_version": 1, "global_config": str(target), **fields},
+        {"schema_version": 2, "global_config": str(target), "cvat": {}, **fields},
     )
-    with pytest.raises(ConfigurationError, match=r"Shared|shared"):
+    with pytest.raises(ConfigurationError, match="cveta2 setup"):
         CvatConfig.load(cfg)
 
 
 def test_shared_identity_and_policy_readers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Existing readers receive shared policies and personal credentials/local paths."""
+    """Existing readers receive team policy and personal credentials."""
     target = shared(tmp_path / "shared.yaml")
     cfg = personal(tmp_path / "personal.yaml", target)
     monkeypatch.delenv("CVAT_HOST", raising=False)
@@ -185,31 +159,25 @@ def test_shared_identity_and_policy_readers(tmp_path: Path, monkeypatch: pytest.
     assert SyncRootsConfig.load(cfg).get_root("main") == "s3://bucket/images"
     assert IgnoreConfig.load(cfg).get_ignored_tasks("main") == [4]
     cache = CacheConfig.load(cfg).for_project("main")
-    assert cache.images_root == Path("/local/images")
+    assert cache.ignored_prefix == "images/"
     assert cache.task_cache_s3 == "s3://bucket/cache"
     monkeypatch.setenv("CVAT_HOST", "https://wrong.example")
-    with pytest.raises(ConfigurationError, match="conflict"):
-        CvatConfig.load(cfg)
+    assert CvatConfig.load(cfg).host == "https://cvat.example"
 
 
-def test_policy_writes_shared_and_local_cache_saves_stay_personal(
+def test_team_policy_write_leaves_personal_configuration_unchanged(
     tmp_path: Path,
 ) -> None:
     """No explicit policy operation manufactures a personal shadow setting."""
     target = shared(tmp_path / "shared.yaml")
     cfg = personal(tmp_path / "personal.yaml", target)
+    original = cfg.read_bytes()
     roots = SyncRootsConfig.load(cfg)
     roots.projects["main"] = "s3://bucket/new"
     roots.save(cfg)
-    assert load_project_config(cfg).projects["main"].sync_root == "s3://bucket/new"
-    assert "sync_roots" not in read_config(cfg)
+    assert load_global_config(cfg).projects["main"].sync_root == "s3://bucket/new"
+    assert cfg.read_bytes() == original
     target.chmod(0o444)
-    before = target.read_bytes()
-    cache = CacheConfig.load(cfg)
-    cache.images_root = Path("/local/new")
-    cache.save(cfg)
-    assert target.read_bytes() == before
-    assert "ignored_prefix" not in json.dumps(read_config(cfg))
     roots.projects["main"] = "s3://bucket/blocked"
     with pytest.raises(ConfigurationError, match="read-only"):
         roots.save(cfg)
@@ -220,12 +188,12 @@ def test_mixed_legacy_requires_migration_and_duplicate_yaml_rejected(
 ) -> None:
     """Legacy policies cannot bypass migration; YAML must be unambiguous."""
     cfg = legacy(tmp_path / "personal.yaml")
-    with pytest.raises(MigrationRequired, match="migrate-config"):
+    with pytest.raises(MigrationRequired, match="cveta2 setup"):
         CvatConfig.load(cfg)
     shared_file = tmp_path / "duplicate.yaml"
     shared_file.write_text("schema_version: 1\nschema_version: 1\n", encoding="utf-8")
     with pytest.raises(ConfigurationError, match="unique"):
-        attach_project_config(write(tmp_path / "fresh.yaml", {}), shared_file)
+        read_global_file(shared_file)
 
 
 @pytest.mark.parametrize(
@@ -270,7 +238,7 @@ def test_shared_policy_edits_preserve_permissions(tmp_path: Path, mode: int) -> 
     roots.save(cfg)
     assert target.stat().st_mode & 0o777 == mode
     assert target.stat().st_gid == group
-    assert load_project_config(cfg).projects["main"].sync_root == "s3://bucket/revised"
+    assert load_global_config(cfg).projects["main"].sync_root == "s3://bucket/revised"
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX supplementary group ownership")
@@ -290,7 +258,7 @@ def test_shared_policy_edit_preserves_a_different_team_group(tmp_path: Path) -> 
 
     assert target.stat().st_gid == team_group
     assert stat.S_IMODE(target.stat().st_mode) == 0o660
-    assert load_project_config(cfg).projects["main"].sync_root == "s3://bucket/team"
+    assert load_global_config(cfg).projects["main"].sync_root == "s3://bucket/team"
 
 
 def test_shared_policy_save_without_posix_ownership_capabilities(
@@ -323,59 +291,21 @@ def test_shared_policy_save_without_posix_ownership_capabilities(
     roots.save(cfg)
 
     assert stat.S_IMODE(target.stat().st_mode) == mode
-    assert load_project_config(cfg).projects["main"].sync_root == "s3://bucket/windows"
+    assert load_global_config(cfg).projects["main"].sync_root == "s3://bucket/windows"
 
 
-def test_explicit_shared_path_without_saved_reference(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_explicit_shared_path_overrides_a_stale_saved_reference(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """All explicit loaders use the same selected file without environment edits."""
     target = shared(tmp_path / "shared.yaml")
-    cfg = write(
-        tmp_path / "personal.yaml",
-        {
-            "schema_version": 1,
-            "cvat": {"username": "alice", "password": "private"},
-            "image_cache": {"main": "/local/images"},
-            "cache": {"images_root": "/local/cache"},
-            "network": {"cvat_workers": 2},
-        },
-    )
+    cfg = personal(tmp_path / "personal.yaml", tmp_path / "missing.yaml")
     monkeypatch.delenv("CVETA2_GLOBAL_CONFIG", raising=False)
     before = cfg.read_bytes()
     assert CvatConfig.load(cfg, project_path=target).host == "https://cvat.example"
-    assert ImageCacheConfig.load(cfg, project_path=target).get_cache_dir("main") == Path("/local/images")
     assert CacheConfig.load(cfg, project_path=target).for_project("Renamed", 7).task_cache_s3 == "s3://bucket/cache"
-    assert NetworkConfig.resolve(cfg, project_path=target).cvat_workers == 2
     assert cfg.read_bytes() == before
     assert "CVETA2_GLOBAL_CONFIG" not in os.environ
-
-
-# ---------------------------------------------------------------------------
-# Attachment validation
-# ---------------------------------------------------------------------------
-
-
-def _personal_and_shared(tmp_path: Path, legacy_key: str) -> tuple[Path, Path]:
-    personal = tmp_path / "personal.yaml"
-    personal.write_text(yaml.safe_dump({"cvat": {"username": "alice"}, legacy_key: {}}))
-    shared = tmp_path / "shared.yaml"
-    shared.write_text(yaml.safe_dump({"schema_version": 1, "cvat": {"host": "https://cvat.example"}}))
-    return personal, shared
-
-
-@pytest.mark.parametrize("legacy_key", ["sync_roots", "ignore"])
-def test_attachment_removes_an_empty_legacy_section(tmp_path: Path, legacy_key: str) -> None:
-    personal, shared = _personal_and_shared(tmp_path, legacy_key)
-    attach_project_config(personal, shared)
-    assert legacy_key not in read_config(personal)
-
-
-def test_attachment_refuses_an_unknown_section_without_writing(tmp_path: Path) -> None:
-    personal, shared = _personal_and_shared(tmp_path, "unknown_section")
-    original = personal.read_bytes()
-    with pytest.raises(ConfigurationError) as caught:
-        attach_project_config(personal, shared)
-    assert not isinstance(caught.value, MigrationRequired)
-    assert personal.read_bytes() == original
 
 
 # ---------------------------------------------------------------------------
@@ -409,100 +339,21 @@ def test_shared_policy_writers_accept_registry_key_alias(tmp_path: Path) -> None
     ignored = IgnoreConfig()
     ignored.add_task("project-7", 42, "ignored")
     ignored.save(personal)
-    project = load_project_config(personal).projects["project-7"]
+    project = load_global_config(personal).projects["project-7"]
     assert project.sync_root == "s3://bucket/new"
     assert project.ignore[0]["id"] == 42
 
 
-def test_personal_cache_key_binding_survives_display_name_resolution(
-    tmp_path: Path,
-) -> None:
-    """A shared registry key resolves to one display-name entry without path loss."""
-    images = tmp_path / "personal-images"
-    tasks = tmp_path / "personal-tasks"
-    personal = write_split_config_yaml(
-        tmp_path / "personal.yaml",
-        project_ids={"Friendly project": 7},
-        cache={
-            "projects": {
-                "project-7": {
-                    "images_root": str(images),
-                    "tasks_root": str(tasks),
-                }
-            }
-        },
-    )
-    loaded = CacheConfig.load(personal)
-    assert set(loaded.projects) == {"project-7"}
-    effective = loaded.for_project("Renamed", 7)
-    assert effective.images_root == images
-    assert effective.tasks_root == tasks
+def test_combined_cache_policy_and_personal_path_edit_writes_neither(tmp_path: Path) -> None:
+    team = shared(tmp_path / "team.yaml")
+    cfg = personal(tmp_path / "personal.yaml", team)
+    before = cfg.read_bytes(), team.read_bytes()
+    cache = CacheConfig(projects={"main": CacheProjectSettings(ignored_prefix="raw/", images_root=tmp_path / "images")})
 
+    with pytest.raises(ConfigurationError, match="global cache_folders"):
+        cache.save(cfg)
 
-def test_cache_writer_prunes_policy_only_bindings_from_personal_output(
-    tmp_path: Path,
-) -> None:
-    """Shared-only updates leave neither shadow policy nor empty local aliases."""
-    global_tasks = tmp_path / "global-tasks"
-    other_tasks = tmp_path / "other-tasks"
-    personal = write_split_config_yaml(
-        tmp_path / "personal.yaml",
-        project_ids={"Friendly project": 7, "Other project": 8},
-        cache={"tasks_root": str(global_tasks)},
-    )
-    cache = CacheConfig.load(personal)
-    cache.projects["project-7"] = CacheProjectSettings(ignored_prefix="raw/", task_cache_s3="s3://bucket/shared-cache")
-    cache.projects["Other project"] = CacheProjectSettings(tasks_root=other_tasks)
-    cache.save(personal)
-
-    shared = load_project_config(personal)
-    assert shared.projects["project-7"].ignored_prefix == "raw/"
-    assert shared.projects["project-7"].task_cache_s3 == "s3://bucket/shared-cache"
-    assert read_config(personal)["cache"] == {
-        "tasks_root": str(global_tasks),
-        "projects": {"Other project": {"tasks_root": str(other_tasks)}},
-    }
-
-
-def test_malformed_cache_entry_does_not_skip_a_later_valid_policy(
-    tmp_path: Path,
-) -> None:
-    """Defensive normalization must not discard later valid project changes."""
-    shared = ProjectConfig(
-        cvat=CvatIdentity(host="https://cvat.example"),
-        projects={"main": ProjectDefinition(id=7)},
-    )
-    images = tmp_path / "images"
-    values: dict[str, object] = {
-        "projects": {
-            "malformed": None,
-            "main": {"ignored_prefix": "raw/", "images_root": str(images)},
-        }
-    }
-    changes = _split_cache_policy(values, shared)
-    assert changes == {"main": {"ignored_prefix": "raw/"}}
-    assert values == {"projects": {"main": {"images_root": str(images)}}}
-
-
-def test_global_cache_save_ignores_duplicate_legacy_project_names(
-    tmp_path: Path,
-) -> None:
-    """The project IDs distinguish definitions even when two cached names coincide."""
-    shared = write_config_yaml(
-        tmp_path / "shared.yaml",
-        schema_version=1,
-        cvat={"host": "https://cvat.example"},
-        projects={
-            "first": {"id": 7, "name": "Collision"},
-            "second": {"id": 8, "name": "Collision"},
-        },
-    )
-    personal = write_config_yaml(tmp_path / "personal.yaml", schema_version=1, global_config=str(shared))
-    shared_before = shared.read_bytes()
-    with pytest.warns(UserWarning, match="name is obsolete"):
-        CacheConfig(images_root=tmp_path / "local-images").save(personal)
-    assert CacheConfig.load(personal).images_root == tmp_path / "local-images"
-    assert shared.read_bytes() == shared_before
+    assert (cfg.read_bytes(), team.read_bytes()) == before
 
 
 # ---------------------------------------------------------------------------
@@ -521,72 +372,26 @@ def shared_personal(path: Path) -> Path:
             "username": "old-user",
             "password": "old-password",
         },
-        image_cache={"Source": "/local/images"},
     )
 
 
 @pytest.mark.parametrize("organization", ["team", "other-team"])
-def test_shared_loader_accepts_only_matching_environment_organization(
+def test_shared_loader_ignores_environment_organization(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, organization: str
 ) -> None:
-    """Organization identity is checked independently from the matching host."""
+    """Retired identity inputs leave credentials and timeout functional."""
     path = shared_personal(tmp_path / "personal.yaml")
     monkeypatch.setenv("CVAT_HOST", "https://shared.example/")
     monkeypatch.setenv("CVAT_ORGANIZATION", organization)
     monkeypatch.setenv("CVAT_USERNAME", "env-user")
     monkeypatch.setenv("CVAT_PASSWORD", "env-password")
     monkeypatch.setenv("CVETA2_DATA_TIMEOUT", "7.5")
-    if organization != "team":
-        with pytest.raises(ConfigurationError) as error:
-            CvatConfig.load(path)
-        assert str(error.value)
-    else:
-        config = CvatConfig.load(path)
-        assert config.host == "https://shared.example"
-        assert config.organization == "team"
-        assert config.username == "env-user"
-        assert config.password == "env-password"
-        assert config.request_timeout == 7.5
-
-
-@pytest.mark.parametrize(
-    ("host", "organization"),
-    [("https://different.example", "team"), ("https://shared.example", "other")],
-)
-def test_shared_credentials_save_refuses_either_identity_change(tmp_path: Path, host: str, organization: str) -> None:
-    """A host-only or organization-only mismatch must refuse before writing."""
-    path = shared_personal(tmp_path / "personal.yaml")
-    original = path.read_bytes()
-    with pytest.raises(ConfigurationError) as error:
-        CvatConfig(host=host, organization=organization, username="new").save_to_file(path)
-    assert str(error.value)
-    assert path.read_bytes() == original
-    assert load_project_config(path).cvat.host == "https://shared.example"
-
-
-def test_shared_credentials_save_omits_identity_and_preserves_local_settings(
-    tmp_path: Path,
-) -> None:
-    """Saving credentials cannot copy either shared identity field personally."""
-    path = shared_personal(tmp_path / "personal.yaml")
-    config = CvatConfig(
-        host="https://shared.example",
-        organization="team",
-        username="new-user",
-        password="new-password",
-        request_timeout=15,
-    )
-    config.save_to_file(path)
-    saved = yaml.safe_load(path.read_bytes())
-    assert saved["cvat"] == {
-        "username": "new-user",
-        "password": "new-password",
-        "request_timeout": 15,
-    }
-    assert saved["image_cache"] == {"Source": "/local/images"}
-    assert saved["schema_version"] == 1
-    assert CvatConfig.load(path).host == "https://shared.example"
-    assert CvatConfig.load(path).organization == "team"
+    config = CvatConfig.load(path)
+    assert config.host == "https://shared.example"
+    assert config.organization == "team"
+    assert config.username == "env-user"
+    assert config.password == "env-password"
+    assert config.request_timeout == 7.5
 
 
 @pytest.mark.parametrize("section", ["sync", "ignore", "ignored_prefix", "task_cache_s3"])
@@ -602,40 +407,10 @@ def test_new_policy_save_requires_attached_shared_file(tmp_path: Path, section: 
     else:
         settings = CacheProjectSettings.model_validate({section: "s3://bucket/images"})
         config = CacheConfig(projects={"Source": settings})
-    with pytest.raises(MigrationRequired) as error:
+    with pytest.raises(ConfigurationError) as error:
         config.save(path)
-    if section in {"sync", "ignore"}:
-        assert {"setup", "--global-config"}.issubset(str(error.value).split())
+    assert "cveta2 setup" in str(error.value)
     assert not path.exists()
-
-
-def test_unattached_local_cache_save_preserves_only_supported_nonempty_fields(
-    tmp_path: Path,
-) -> None:
-    """Local cache records are legal without shared policy and have one schema."""
-    path = write_config_yaml(tmp_path / "personal.yaml")
-    cache = CacheConfig(
-        images_root=Path("/local/root"),
-        projects={
-            "kept": CacheProjectSettings(images_root=Path("/local/kept")),
-            "empty": CacheProjectSettings(),
-        },
-    )
-    cache.save(path)
-    saved = yaml.safe_load(path.read_bytes())
-    assert saved["cache"] == {
-        "images_root": "/local/root",
-        "projects": {"kept": {"images_root": "/local/kept"}},
-    }
-    assert CacheConfig.load(path).projects == {"kept": CacheProjectSettings(images_root=Path("/local/kept"))}
-
-
-def test_empty_local_cache_save_does_not_invent_policy_or_raise(tmp_path: Path) -> None:
-    """Empty serialized local settings must not enter cache-policy inspection."""
-    path = tmp_path / "personal.yaml"
-    CacheConfig().save(path)
-    assert yaml.safe_load(path.read_bytes()) == {}
-    assert CacheConfig.load(path) == CacheConfig()
 
 
 # ---------------------------------------------------------------------------
@@ -655,7 +430,7 @@ def test_shared_malformed_s3_root_is_rejected_at_load(tmp_path: Path, field: str
     cfg = personal(tmp_path / "personal.yaml", target)
 
     with pytest.raises(ConfigurationError) as caught:
-        load_project_config(cfg)
+        load_global_config(cfg)
 
     assert f"projects.main.{field}" in str(caught.value)
     assert "DO_NOT_LOG" not in str(caught.value)
@@ -670,7 +445,7 @@ def test_shared_valid_s3_roots_still_load(tmp_path: Path, value: str) -> None:
     projects["main"]["task_cache_s3"] = value
     write(target, data)
 
-    assert load_project_config(personal(tmp_path / "personal.yaml", target)).projects["main"].task_cache_s3 == value
+    assert load_global_config(personal(tmp_path / "personal.yaml", target)).projects["main"].task_cache_s3 == value
 
 
 @pytest.mark.parametrize("value", ["s3://", "s3:///DO_NOT_LOG", "/", "   "])
@@ -688,72 +463,6 @@ def test_personal_blank_task_cache_s3_still_means_unset() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Wizard attachment of an existing shared file
-# ---------------------------------------------------------------------------
-
-
-def _team_file(path: Path) -> Path:
-    """Write a hand-written team file that omits null and empty defaults."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        "schema_version: 1\ncvat:\n  host: https://cvat.example/\n  organization: team\n"
-        "projects:\n  main:\n    id: 12\n    name: Main\n",
-        encoding="utf-8",
-    )
-    return path
-
-
-def _run_wizard(monkeypatch: pytest.MonkeyPatch, cfg: Path, team: Path, organization: str) -> None:
-    monkeypatch.delenv("CVETA2_NO_INTERACTIVE", raising=False)
-    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
-    monkeypatch.setattr(wizard, "prompt_host", lambda _default: "https://cvat.example")
-    monkeypatch.setattr(wizard, "prompt_organization", lambda _existing: organization)
-    monkeypatch.setattr(wizard, "prompt_username", lambda _default: "alice")
-    monkeypatch.setattr(wizard, "prompt_password", lambda: "private")
-    # Only the global-file prompt gets a path; the cache prompts that follow are skipped.
-    monkeypatch.setattr(
-        primitives, "path", lambda message, **_kwargs: team if message.startswith("Общий YAML") else None
-    )
-    monkeypatch.setattr(primitives, "confirm", lambda *_args, **_kwargs: True)
-    monkeypatch.setattr(setup, "load_projects_cache", lambda _path: [ProjectInfo(id=12, name="Main")])
-    setup.run_setup(parse_cli_args("setup", "--config", str(cfg)))
-
-
-def test_wizard_attaches_an_existing_shared_file_with_the_same_identity(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    team = _team_file(tmp_path / "team" / "project-config.yaml")
-    before = team.read_bytes()
-    cfg = tmp_path / "config.yaml"
-
-    _run_wizard(monkeypatch, cfg, team, "team")
-
-    assert team.read_bytes() == before
-    saved = read_config(cfg)
-    assert saved["schema_version"] == 1
-    assert saved["global_config"] == str(team.resolve())
-    assert saved["cvat"] == {"username": "alice", "password": "private"}
-    loaded = CvatConfig.load(cfg)
-    assert (loaded.host, loaded.organization, loaded.password) == ("https://cvat.example", "team", "private")
-
-
-def test_wizard_refuses_an_existing_shared_file_with_another_identity(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    team = _team_file(tmp_path / "team" / "project-config.yaml")
-    before = team.read_bytes()
-    cfg = tmp_path / "config.yaml"
-
-    with pytest.raises(SharedIdentityMismatchError) as caught:
-        _run_wizard(monkeypatch, cfg, team, "other-team")
-
-    assert str(team.resolve()) in str(caught.value)
-    assert "other-team" not in str(caught.value)
-    assert team.read_bytes() == before
-    assert "global_config" not in read_config(cfg)
-
-
-# ---------------------------------------------------------------------------
 # Concurrent shared-policy writers
 # ---------------------------------------------------------------------------
 
@@ -766,10 +475,7 @@ def _two_writers(tmp_path: Path) -> tuple[Path, Path]:
         sync_roots={"A": "s3://bucket/1", "B": "s3://bucket/2"},
         cache={"projects": {name: {"task_cache_s3": f"s3://cache/{name}"} for name in ("A", "B")}},
     )
-    bob = write(
-        tmp_path / "bob.yaml",
-        {"schema_version": 1, "global_config": str(alice.with_name("alice-projects.yaml"))},
-    )
+    bob = personal(tmp_path / "bob.yaml", alice.with_name("alice-projects.yaml"))
     return alice, bob
 
 
@@ -811,7 +517,7 @@ def test_interleaved_policy_saves_keep_both_writers_changes(tmp_path: Path, kind
     _edit(kind, alice_config, "A", 100)
     alice_config.save(alice)
 
-    shared = load_project_config(alice)
+    shared = load_global_config(alice)
     assert _policy(shared, kind, "A") == _WRITTEN[kind](100)
     assert _policy(shared, kind, "B") == _WRITTEN[kind](200)
 
@@ -845,7 +551,7 @@ def test_overlapping_policy_saves_refuse_contention_then_preserve_both_edits(
     if aliased:
         alias = tmp_path / "team-alias.yaml"
         alias.symlink_to(alice.with_name("alice-projects.yaml"))
-        write(bob, {"schema_version": 1, "global_config": str(alias)})
+        personal(bob, alias)
     alice_config = _SECTIONS[kind].load(alice)
     bob_config = _SECTIONS[kind].load(bob)
     _edit(kind, alice_config, "A", 100)
@@ -866,7 +572,7 @@ def test_overlapping_policy_saves_refuse_contention_then_preserve_both_edits(
     alice_config.save(alice)
     bob_config.save(bob)
 
-    shared_config = load_project_config(alice)
+    shared_config = load_global_config(alice)
     assert _policy(shared_config, kind, "A") == _WRITTEN[kind](100)
     assert _policy(shared_config, kind, "B") == _WRITTEN[kind](200)
 
@@ -892,7 +598,7 @@ def test_failed_policy_save_releases_the_hold_and_keeps_the_lock_inode(
     config.save(alice)
 
     assert lock_path.stat().st_ino == inode
-    assert load_project_config(alice).projects["A"].sync_root == "s3://bucket/100"
+    assert load_global_config(alice).projects["A"].sync_root == "s3://bucket/100"
 
 
 def _hold_shared_policy_save(personal: Path, ready: ProcessConnection) -> None:
@@ -935,7 +641,7 @@ def test_terminated_policy_writer_releases_its_lock(tmp_path: Path) -> None:
         process.close()
 
     config.save(bob)
-    shared_config = load_project_config(bob)
+    shared_config = load_global_config(bob)
     assert shared_config.projects["A"].sync_root == "s3://bucket/1"
     assert shared_config.projects["B"].sync_root == "s3://bucket/200"
 
@@ -980,81 +686,6 @@ def test_policy_save_refuses_a_symlinked_lock_without_touching_its_target(tmp_pa
 # Team writes use the raw global file as their baseline
 # ---------------------------------------------------------------------------
 
-_RETAIL_PUBLICATION: dict[str, object] = {
-    "clearml": {"project": "Retail/Datasets", "dataset": "retail-shelves"},
-    "api_url": "https://classes.example.com/api",
-}
-
-
-def _overridden(tmp_path: Path) -> tuple[Path, Path]:
-    """Write a global file that allows overrides and a personal file overriding one leaf."""
-    team = write(
-        tmp_path / "team.yaml",
-        {
-            "schema_version": 1,
-            "local_overrides": True,
-            "cvat": {"host": "https://cvat.example.com", "organization": "my-team"},
-            "projects": {
-                "retail": {
-                    "id": 123,
-                    "name": "Retail shelves",
-                    "sync_root": "s3://my-bucket/images",
-                    "publication": _RETAIL_PUBLICATION,
-                }
-            },
-        },
-    )
-    cfg = write(
-        tmp_path / "config.yaml",
-        {
-            "schema_version": 1,
-            "global_config": str(team),
-            "cvat": {"username": "alice", "password": "private"},
-            "overrides": {"projects": {"retail": {"publication": {"clearml": {"dataset": "retail-shelves-alice"}}}}},
-        },
-    )
-    return cfg, team
-
-
-def _dataset_name(path: Path) -> object:
-    return yaml.safe_load(path.read_text(encoding="utf-8"))["projects"]["retail"]["publication"]["clearml"]["dataset"]
-
-
-def test_team_write_never_copies_a_local_override_into_the_global_file(tmp_path: Path) -> None:
-    cfg, team = _overridden(tmp_path)
-
-    ignore = IgnoreConfig.load(cfg)
-    ignore.add_task("retail", 9, "t9")
-    ignore.save(cfg)
-
-    document = yaml.safe_load(team.read_text(encoding="utf-8"))
-    assert [entry["id"] for entry in document["projects"]["retail"]["ignore"]] == [9]
-    assert _dataset_name(team) == "retail-shelves"
-
-    before = team.read_bytes()
-    cache = CacheConfig.load(cfg)
-    cache.images_root = Path("/local/images")
-    cache.save(cfg)
-    assert team.read_bytes() == before
-
-    write_shared_project_fields(cfg, {"retail": {"sync_root": "s3://my-bucket/new"}})
-    assert load_global_config(cfg).projects["retail"].sync_root == "s3://my-bucket/new"
-    assert _dataset_name(team) == "retail-shelves"
-
-
-def test_override_does_not_trip_the_conflict_check(tmp_path: Path) -> None:
-    cfg, team = _overridden(tmp_path)
-    roots = SyncRootsConfig.load(cfg)
-
-    write_shared_project_fields(cfg, {"retail": {"ignore": [{"id": 5, "name": "five"}]}})
-    roots.projects["retail"] = "s3://my-bucket/moved"
-    roots.save(cfg)
-
-    document = yaml.safe_load(team.read_text(encoding="utf-8"))["projects"]["retail"]
-    assert document["sync_root"] == "s3://my-bucket/moved"
-    assert [entry["id"] for entry in document["ignore"]] == [5]
-    assert _dataset_name(team) == "retail-shelves"
-
 
 def test_team_write_adds_no_new_keys_to_an_untouched_file(tmp_path: Path) -> None:
     target = shared(tmp_path / "shared.yaml")
@@ -1067,52 +698,3 @@ def test_team_write_adds_no_new_keys_to_an_untouched_file(tmp_path: Path) -> Non
     document = yaml.safe_load(target.read_text(encoding="utf-8"))
     assert {"schema_version", "cvat", "projects"} >= set(document)
     assert all("publication" not in project for project in document["projects"].values())
-
-
-def _duplicate_destination(path: Path) -> Path:
-    """Write a file whose project publications share one ClearML pair."""
-    publication = {
-        "clearml": {"project": "CV/main", "dataset": "annotations"},
-        "api_url": "https://classes.example/api",
-    }
-    return write(
-        path,
-        {
-            "schema_version": 1,
-            "cvat": {"host": "https://cvat.example", "organization": "team"},
-            "projects": {"main": {"id": 7, "publication": publication}, "other": {"id": 8, "publication": publication}},
-        },
-    )
-
-
-def test_attaching_a_shared_file_names_the_whole_file_rule_that_failed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    team = _duplicate_destination(tmp_path / "team.yaml")
-    cfg = write(tmp_path / "personal.yaml", {"network": {"s3_workers": 2}})
-    before = cfg.read_bytes()
-    monkeypatch.setenv("CVETA2_NO_INTERACTIVE", "true")
-
-    with pytest.raises(SystemExit) as exited:
-        main(["setup", "--config", str(cfg), "--global-config", str(team)])
-
-    # A string exit status is printed to stderr and exits with code 1.
-    message = exited.value.code
-    assert isinstance(message, str)
-    assert message.startswith(f"Invalid shared project configuration {team.resolve()}: ")
-    assert "ClearML destination pairs must be unique" in message
-    assert cfg.read_bytes() == before
-
-
-def test_attaching_a_shared_file_lists_the_invalid_fields(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    team = shared(tmp_path / "team.yaml")
-    document = yaml.safe_load(team.read_text(encoding="utf-8"))
-    document["projects"]["main"]["id"] = "seven"
-    write(team, document)
-    cfg = write(tmp_path / "personal.yaml", {"network": {"s3_workers": 2}})
-    monkeypatch.setenv("CVETA2_NO_INTERACTIVE", "true")
-
-    with pytest.raises(SystemExit) as exited:
-        main(["setup", "--config", str(cfg), "--global-config", str(team)])
-
-    assert exited.value.code == f"Invalid shared project configuration {team.resolve()}; fields: projects.main.id"

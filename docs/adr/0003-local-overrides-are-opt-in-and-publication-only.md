@@ -1,12 +1,5 @@
-# Limit local overrides to publication settings
+# The team owns project publication settings
 
-Pinned source references use `BuckanovNikita/cveta2@8bf1e29ad4176e47419c87797b554315798051b3`.
+The team requires CLI and Python fetches of a project to produce the same publication draft. Each reader uses the project definition in the selected global file. Team edits update only the requested fields and preserve unrelated project definitions and retired global metadata.
 
-The global configuration owns the team’s CVAT server, project identities, storage policy and ignore lists. A personal configuration may override a project’s publication settings only when the global file opts in with `local_overrides: true`. Omitting that switch preserves the default for existing configurations.
-
-| Local override of publication settings | Values |
-| --- | --- |
-| ClearML destination | Project, dataset name, output URI |
-| Training inputs | Class API URL, excluded classes, S3 image roots |
-
-A user can publish a trial dataset to a personal destination. The shared identity and source rules keep two users working with the same team data. A write to the global configuration starts from the raw global file so a local override cannot leak into it. config overrides tests (`tests/test_config_overrides.py`)
+This supersedes the opt-in publication overrides from ADR 0003 at `82339b4`. Old versions allowed a personal trial publication destination with `local_overrides: true`. A current client accepts the historical switch as inert. Verified setup drops old personal overrides and keeps the original bytes in the migration backup. See ADR 0005.

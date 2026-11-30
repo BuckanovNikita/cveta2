@@ -301,7 +301,7 @@ layers = [
     "composition",
     "adapters",
     "application",
-    "domain | presets",
+    "domain",
 ]
 
 [[tool.importlinter.contracts]]

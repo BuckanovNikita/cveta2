@@ -243,7 +243,7 @@ def main() -> None:  # noqa: C901, PLR0915
     cfg = CvatConfig.load()
     resolved = cfg.require_credentials()
     if not resolved.host:
-        logger.error("CVAT host not set. Run cveta2 setup or set CVAT_HOST.")
+        logger.error("CVAT host not set. Run cveta2 setup and configure cvat.host.")
         raise SystemExit(1)
 
     kwargs: dict[str, Any] = {"host": resolved.host}

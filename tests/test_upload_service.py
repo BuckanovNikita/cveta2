@@ -527,7 +527,6 @@ class TestUploadDataset:
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
-        isolated_config_path: Path,
     ) -> None:
         """The upload must drop the cache entry for *this* project and task.
 
@@ -537,15 +536,7 @@ class TestUploadDataset:
         to the same path however it was spelled.
         """
         make_s3(monkeypatch, _ListCountingS3())
-        tasks_root = tmp_path / "per-project"
-        isolated_config_path.write_text(
-            "cache:\n"
-            f"  tasks_root: {tmp_path / 'global'}\n"
-            "  projects:\n"
-            f"    {PROJECT_NAME}:\n"
-            f"      tasks_root: {tasks_root}\n",
-            encoding="utf-8",
-        )
+        tasks_root = get_task_cache_dir(PROJECT_ID).parent
         cache_dir = get_task_cache_dir(PROJECT_ID, root=tasks_root)
         cache_dir.mkdir(parents=True)
         entry = cache_dir / f"task_{NEW_TASK_ID}.json"

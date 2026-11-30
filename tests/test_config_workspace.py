@@ -5,12 +5,12 @@ from pathlib import Path
 import pytest
 import yaml
 
-from cveta2.adapters.config.project import load_project_config
+from cveta2.adapters.config.project import load_global_config
 from cveta2.adapters.config.settings import CvatConfig
 from cveta2.domain.configuration.models import ConfigurationError, CvatIdentity
 
 
-def test_blank_shared_organization_allows_credential_save(tmp_path: Path) -> None:
+def test_blank_shared_organization_resolves_to_the_personal_workspace(tmp_path: Path) -> None:
     """Loading then saving credentials cannot reject an unchanged workspace."""
     shared = tmp_path / "shared.yaml"
     shared.write_text(
@@ -25,7 +25,7 @@ def test_blank_shared_organization_allows_credential_save(tmp_path: Path) -> Non
     personal.write_text(
         yaml.safe_dump(
             {
-                "schema_version": 1,
+                "schema_version": 2,
                 "global_config": str(shared),
                 "cvat": {"username": "alice", "password": "old"},
             }
@@ -34,9 +34,10 @@ def test_blank_shared_organization_allows_credential_save(tmp_path: Path) -> Non
     original_shared = shared.read_bytes()
     config = CvatConfig.load(personal)
     assert config.organization is None
-    assert load_project_config(personal).cvat.organization is None
-    config.model_copy(update={"password": "new"}).save_to_file(personal)
-    assert CvatConfig.load(personal).password == "new"
+    assert load_global_config(personal).cvat.organization is None
+    with pytest.raises(ConfigurationError, match="cveta2 setup"):
+        config.model_copy(update={"password": "new"}).save_to_file(personal)
+    assert CvatConfig.load(personal).password == "old"
     assert shared.read_bytes() == original_shared
     assert "organization" not in yaml.safe_load(personal.read_bytes())["cvat"]
 
@@ -61,9 +62,8 @@ def test_empty_environment_organization_does_not_override_shared_policy(
         )
     )
     personal = tmp_path / "personal.yaml"
-    personal.write_text(yaml.safe_dump({"schema_version": 1, "global_config": str(shared)}))
+    personal.write_text(yaml.safe_dump({"schema_version": 2, "cvat": {}, "global_config": str(shared)}))
     monkeypatch.setenv("CVAT_ORGANIZATION", "")
     assert CvatConfig.load(personal).organization == "team"
     monkeypatch.setenv("CVAT_ORGANIZATION", "other")
-    with pytest.raises(ConfigurationError, match="conflict"):
-        CvatConfig.load(personal)
+    assert CvatConfig.load(personal).organization == "team"

@@ -106,11 +106,9 @@ def build_search_dirs(
         dirs.append(cache_dir)
     elif cache_dir is not None:
         dirs.extend(cache_dir)
-    # The hint names the personal settings, so it is for a caller that has no cache directory at all.
     if not dirs and cache_dir is None:
         logger.warning(
-            "Не указан --image-dir и не настроены ни image_cache, "
-            f"ни cache.images_root для проекта {project_name!r}. "
+            f"Не указан --image-dir и не настроены общие каталоги кэша для проекта {project_name!r}. "
             "Будут загружены только изображения, уже находящиеся на S3.",
         )
     return dirs

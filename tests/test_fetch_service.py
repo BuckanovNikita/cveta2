@@ -1125,7 +1125,6 @@ def _one_frame_connection(
         )
     )
     config = tmp_path / "config.yaml"
-    config.write_text(f"cache:\n  tasks_root: {tmp_path / 'cache'}\n", encoding="utf-8")
     return cveta2.Connection(client=CvatClient(CvatConfig(), api=api), config_path=config), api
 
 
@@ -1372,7 +1371,7 @@ def test_fetch_project_writes_draft_next_to_partition_csvs(
         "clearml": {"output_uri": "s3://bkt/.clearml"},
         "images": {"s3_root": ["s3://bkt/data"]},
     }
-    assert any("cveta2 setup --global --project" in message for message in capture_logs)
+    assert any("publication" in message for message in capture_logs)
 
 
 def test_fetch_selected_tasks_writes_no_draft(normal_fake: LoadedFixtures, tmp_path: Path) -> None:
@@ -1415,7 +1414,6 @@ class TestTaskWithoutData:
             no_data_task_ids={2},
         )
         config = tmp_path / "config.yaml"
-        config.write_text(f"cache:\n  tasks_root: {tmp_path / 'cache'}\n", encoding="utf-8")
         return cveta2.Connection(client=CvatClient(CvatConfig(), api=api), config_path=config), api
 
     def test_fetch_skips_it_with_a_notice_and_counts_it_apart(
@@ -1443,7 +1441,7 @@ class TestTaskWithoutData:
         """Nothing of the skipped task is cached, even with its update time unchanged."""
         connection, api = self._connection(tmp_path, monkeypatch)
         cveta2.fetch("audit-project", tmp_path / "first", connection=connection, download_images=False)
-        cached = {path.parent.name for path in (tmp_path / "cache").rglob("*.json")}
+        cached = {path.parent.name for path in (tmp_path / "xdg-cache").rglob("*.json")}
         assert "task_1" in cached  # the cache is live in this run
         assert "task_2" not in cached
 

@@ -25,15 +25,13 @@ import threading
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager, suppress
 from pathlib import Path, PurePosixPath
-from tempfile import mkstemp
+from tempfile import NamedTemporaryFile, mkstemp
 from typing import Final, Literal
 
 from loguru import logger
 
 from cveta2.application.ports.cache_folders import CacheFolders
-from cveta2.domain.cache_folders import validate_cache_folders
-from cveta2.domain.configuration.models import ConfigurationError
-from cveta2.domain.errors import CacheFoldersUnavailableError, Cveta2Error
+from cveta2.domain.errors import CacheFoldersUnavailableError
 
 FolderState = Literal["ok", "read_only", "missing", "not_a_directory", "unreadable"]
 
@@ -81,6 +79,19 @@ def folder_state(root: Path) -> FolderState:
     if not os.access(root, os.W_OK | os.X_OK):
         return "read_only"
     return "ok"
+
+
+def probe_cache_folder(root: Path) -> None:
+    """Create, read back and remove a private test file in an existing shared folder."""
+    if not os.access(root, os.R_OK) and root.is_dir():
+        raise PermissionError(errno.EACCES, "нет прав на чтение каталога", root)
+    marker = secrets.token_bytes(16)
+    with NamedTemporaryFile(prefix=".cveta2-setup-", dir=root) as probe:
+        probe.write(marker)
+        probe.flush()
+        probe.seek(0)
+        if probe.read() != marker:
+            raise OSError(errno.EIO, "содержимое пробного файла изменилось", root)
 
 
 def is_folder_error(root: Path, error: OSError) -> bool:
@@ -659,91 +670,3 @@ def open_directory_below(root: Path, directory: Path) -> Iterator[int | None]:
         yield descriptor
     finally:
         os.close(descriptor)
-
-
-class CacheFolderRootError(ConfigurationError):
-    """The root of a shared cache folder cannot be created by ``setup``."""
-
-
-def cache_folder_entries(paths: Sequence[Path]) -> list[str]:
-    """Return *paths* as the ``cache_folders`` entries ``setup`` stores.
-
-    Each path is made absolute from the home and the current directory.
-    Symlinks are not resolved, so a folder keeps the spelling the team
-    configured, and a trailing slash is dropped. An invalid list raises
-    ``Cveta2Error`` that names the flag and no value.
-    """
-    try:
-        if any(not path.parts for path in paths):
-            # An empty value or "." would silently become the current directory.
-            raise ValueError("empty cache folder")  # noqa: TRY301 - reported as the one list error below
-        return validate_cache_folders([str(path.expanduser().absolute()) for path in paths])
-    except (ValueError, RuntimeError):
-        # RuntimeError: a "~user" whose home directory is unknown.
-        raise Cveta2Error(
-            "Invalid --cache-folder list: folders must be absolute paths without '~', '.' or '..' components, "
-            "distinct, and not inside one another"
-        ) from None
-
-
-def check_cache_folder_root(root: Path) -> None:
-    """Refuse a shared cache folder root that ``setup`` could not use or create; write nothing.
-
-    An existing directory, or a symlink to one, passes; so does a missing
-    root whose parent directory exists. ``setup`` runs this for every folder
-    before its first write, so a refusal leaves no file and no earlier root
-    behind. A parent that exists but cannot be written is found only by the
-    creation itself.
-    """
-    try:
-        if root.is_dir():
-            return
-        if root.exists() or root.is_symlink():
-            raise CacheFolderRootError(f"Shared cache folder {root} exists and is not a directory")
-        if not root.parent.is_dir():
-            raise CacheFolderRootError(f"Cannot create shared cache folder {root}: its parent directory does not exist")
-    except OSError as error:
-        # A parent that cannot be searched: the checks fail like the creation itself would.
-        raise CacheFolderRootError(f"Cannot create shared cache folder {root}: {type(error).__name__}") from error
-
-
-def create_cache_folder_root(root: Path) -> None:
-    """Create the root of a shared cache folder that ``setup`` was asked to configure.
-
-    This is the one place that creates a root, and only its last component:
-    a missing parent usually means the disk is not mounted. An existing
-    directory, or a symlink to one, is accepted as it is, also when another
-    process creates it first. A new root gets ``0o2775`` so every user of the
-    folder can write beside the others; a mode that cannot be set is reported
-    with a warning and the root is kept. Where the platform has directory
-    descriptors the mode is set on a descriptor opened without following a
-    link, so a root swapped for a link right after its creation is reported
-    the same way and what the link names keeps its mode.
-    """
-    check_cache_folder_root(root)
-    try:
-        if root.is_dir():
-            return
-        try:
-            root.mkdir()
-        except FileExistsError:
-            # Another process made the entry after the check.
-            if root.is_dir():
-                return
-            raise CacheFolderRootError(f"Shared cache folder {root} exists and is not a directory") from None
-    except OSError as error:
-        raise CacheFolderRootError(f"Cannot create shared cache folder {root}: {type(error).__name__}") from error
-    try:
-        if _walks_by_descriptor() and hasattr(os, "fchmod"):
-            # By descriptor and never through a link: a user who can write the parent directory
-            # could swap the new root for a link to another directory before the mode is set.
-            descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-            try:
-                os.fchmod(descriptor, _DIR_MODE)
-            finally:
-                os.close(descriptor)
-        else:
-            root.chmod(_DIR_MODE)
-    except OSError as error:
-        logger.warning(f"Не удалось выставить права 2775 на общий каталог кэша {root}: {type(error).__name__}")
-    logger.info(f"Создан общий каталог кэша {root}")

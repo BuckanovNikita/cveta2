@@ -77,13 +77,23 @@ def live_run(request: pytest.FixtureRequest) -> Iterator[lifecycle.Session]:
 
 
 def _live_session(request: pytest.FixtureRequest, saved: dict[str, str]) -> Iterator[lifecycle.Session]:
+    # Session credentials and endpoints must never be mixed with the caller's SDK environment.
+    for name in tuple(os.environ):
+        if name.startswith(("CVAT_", "AWS_", "CLEARML_", "MINIO_")) or name == "CLASS_API_URL":
+            del os.environ[name]
     try:
         run = lifecycle.prepare(REPO_ROOT, notify=lambda m: _notify(request, m))
     except lifecycle.LifecycleError as error:
         refusal = "\n".join(error.lines)
+    except BaseException:
+        os.environ.clear()
+        os.environ.update(saved)
+        raise
     else:
         refusal = ""
     if refusal:
+        os.environ.clear()
+        os.environ.update(saved)
         pytest.fail(refusal, pytrace=False)
     os.environ[LIVE_EXPORTED_VARIABLE] = json.dumps(sorted(set(os.environ) - set(saved) | set(run.exported)))
     _notify(request, f"live session {run.namespace} is ready (run {run.run_id})")
