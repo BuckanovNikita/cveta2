@@ -8,6 +8,7 @@ import math
 import os
 import secrets
 import subprocess
+import threading
 import time
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -179,11 +180,19 @@ def reconcile(runs: Runs, namespaces: list[Document]) -> None:
     for run in runs.values():
         run_id = run["run_id"]
         if run["state"] == "queued":
-            deadline = min(run["deadline"] or math.inf, run.get("queue_expires", math.inf))
+            deadline = min(
+                run["deadline"] if run["deadline"] is not None else math.inf,
+                run.get("queue_expires", run["arrival"] + QUEUE_TTL),
+            )
             if now >= deadline:
                 run["state"] = "expired"
-        if run["state"] in ACTIVE and run_id in live:
-            meta = live[run_id]
+        meta = live.get(run_id)
+        matches = meta is not None and (
+            (run.get("namespace_uid") or run.get("token")) is not None
+            and (not run.get("namespace_uid") or run["namespace_uid"] == meta["uid"])
+            and (not run.get("token") or run["token"] == meta["labels"].get(lc.SESSION_TOKEN_LABEL))
+        )
+        if run["state"] in ACTIVE and matches and meta is not None:
             namespace_owner = meta["labels"][OWNER]
             if run["owner"] != namespace_owner:
                 run["default"] = False
@@ -191,7 +200,7 @@ def reconcile(runs: Runs, namespaces: list[Document]) -> None:
             run["retention"] = meta.get("annotations", {}).get(RETAIN)
             if meta.get("deletionTimestamp"):
                 run["health"] = "terminating"
-        if run["state"] in ACTIVE and run_id not in live and (run["namespace"] or now >= run["expires"]):
+        if run["state"] in ACTIVE and not matches and (run["namespace"] or now >= run["expires"]):
             run["state"] = "released" if run["namespace"] else "expired"
 
 
@@ -221,27 +230,70 @@ def try_admit(root: Path, run_id: str, runs: Runs, limit: int) -> tuple[str, str
     elif reason is None:
         quota = lc.quota_requests(root, time.monotonic() + 10)
         run.update(state="reserved", expires=time.time() + TTL, quota=quota)
-    elif run.get("queue_expires", 0) - time.time() < QUEUE_TTL - INTERVAL:
-        run["queue_expires"] = time.time() + QUEUE_TTL
     return str(run["state"]), reason
 
 
+@contextmanager
+def queue_heartbeat(root: Path, run_id: str) -> Iterator[None]:
+    stopped = threading.Event()
+
+    def renew(runs: Runs, _limit: int) -> bool:
+        run = runs.get(run_id)
+        owned(run, root)
+        assert run is not None
+        if run["state"] != "queued":
+            return False
+        reconcile({run_id: run}, [])
+        if run["state"] != "queued":
+            return False
+        run["queue_expires"] = time.time() + QUEUE_TTL
+        return True
+
+    def heartbeat() -> None:
+        while not stopped.wait(INTERVAL):
+            try:
+                if not change(renew):
+                    return
+            except lc.LifecycleError as error:
+                lc.warn(f"{run_id}: queue renewal failed: {error}")
+
+    threading.Thread(target=heartbeat, daemon=True).start()
+    try:
+        yield
+    finally:
+        stopped.set()
+
+
 def admit(root: Path, run_id: str, notify: Callable[[str], None]) -> None:
+    _, runs, _ = snapshot(time.monotonic() + 10)
+    run = runs.get(run_id)
+    owned(run, root)
+    assert run is not None
+    if run["state"] == "reserved" and time.time() < run["expires"]:
+        return
+    deadline = run["deadline"] if run["deadline"] is not None else math.inf
     previous = None
-    while True:
-        with admission_lease() as fence:
-            if fence is not None:
-                state, reason = change(lambda runs, limit: try_admit(root, run_id, runs, limit), before_write=fence)
-            else:
-                state, reason = "queued", "admission Lease is held"
-        if state == "reserved":
-            return
-        if state != "queued":
-            raise lc.InfrastructureUnavailableError(f"{run_id}: {state}")
-        if reason != previous:
-            notify(f"{run_id}: queued ({reason})")
-            previous = reason
-        time.sleep(lc.POLL_SECONDS)
+    with queue_heartbeat(root, run_id):
+        while time.time() < deadline:
+            try:
+                with admission_lease() as fence:
+                    if fence is not None:
+                        state, reason = change(
+                            lambda runs, limit: try_admit(root, run_id, runs, limit), before_write=fence
+                        )
+                    else:
+                        state, reason = "queued", "admission Lease is held"
+            except lc.InfrastructureUnavailableError as error:
+                state, reason = "queued", str(error)
+            if state == "reserved":
+                return
+            if state != "queued":
+                raise lc.InfrastructureUnavailableError(f"{run_id}: {state}")
+            if reason != previous:
+                notify(f"{run_id}: queued ({reason})")
+                previous = reason
+            time.sleep(min(lc.POLL_SECONDS, max(0, deadline - time.time())))
+    raise lc.InfrastructureUnavailableError(f"{run_id}: admission deadline expired")
 
 
 def transition(root: Path, run_id: str, expected: set[str], **fields: Any) -> Document:
@@ -258,8 +310,8 @@ def transition(root: Path, run_id: str, expected: set[str], **fields: Any) -> Do
     return change(update)
 
 
-def metadata(namespace: str) -> Document | None:
-    result = lc.kubectl("get", "namespace", namespace, "--ignore-not-found", "-o", "json")
+def metadata(namespace: str, *, deadline: float | None = None) -> Document | None:
+    result = lc.kubectl("get", "namespace", namespace, "--ignore-not-found", "-o", "json", deadline=deadline)
     if result.returncode == 0 and not result.stdout.strip():
         return None
     return cast("Document", lc._json_output(result, f"reading namespace {namespace}")["metadata"])

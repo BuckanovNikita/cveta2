@@ -116,11 +116,12 @@ tasks:
       - task: build
       - python3 scripts/acceptance.py stage properties
       - task: properties
-      - |
-        if [ -z "${CVETA2_ACCEPTANCE_RUN_DIR:-}" ]; then
-          {{.RUN}} uv run --locked python -m tests.integration.lifecycle check
-        fi
       - python3 scripts/acceptance.py stage live-tests
+      - |
+        if [ -n "${CVETA2_ACCEPTANCE_RUN_DIR:-}" ]; then
+          {{.RUN}} uv run --locked python -m tests.integration.lifecycle admit "$CVETA2_ACCEPTANCE_RUN_ID" --timeout 600 || exit "$?"
+        fi
+        {{.RUN}} uv run --locked python -m tests.integration.lifecycle check
       - "CVETA2_TASK_VERIFICATION=1 {{.RUN}} bash scripts/acceptance_tests.sh -n {{.TEST_WORKERS}} --dist loadgroup"
       - task: _clean-tip
 

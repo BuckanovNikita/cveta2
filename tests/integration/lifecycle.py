@@ -581,7 +581,7 @@ def probe(root: Path, *, deadline: float | None = None) -> str | None:
         reg = registry()
         _, runs, limit = reg.snapshot(deadline)
         reg.reconcile(runs, reg.inventory(deadline))
-        run_id = os.environ.get(reg.RUN_VARIABLE) or os.environ.get("CVETA2_ACCEPTANCE_RUN_ID")
+        run_id = os.environ.get("CVETA2_ACCEPTANCE_RUN_ID") or os.environ.get(reg.RUN_VARIABLE)
         if run_id and run_id in runs:
             reg.owned(runs[run_id], root)
         return cast("str | None", reg.availability(root, runs, limit, deadline, run_id))
@@ -654,9 +654,12 @@ def wait_timeout() -> float | None:
     if not raw:
         return None
     try:
-        return max(float(raw), 0.0)
+        timeout = float(raw)
     except ValueError:
-        fail(f"{WAIT_TIMEOUT_VARIABLE}={raw} is not a number of seconds.")
+        timeout = math.nan
+    if not math.isfinite(timeout) or timeout < 0:
+        fail(f"{WAIT_TIMEOUT_VARIABLE} must be a nonnegative finite number of seconds")
+    return timeout
 
 
 def _positive_seconds(variable: str, default: float) -> float:
@@ -1110,6 +1113,9 @@ class Session:
         self.created = True
         if self.run_id:
             meta = reg.metadata(self.namespace)
+            if meta is None:
+                fail(f"{self.namespace} disappeared before its ownership could be recorded")
+            reg.verify(self.root, meta, self.token)
             reg.transition(
                 self.root, self.run_id, {"provisioning"}, namespace=self.namespace, namespace_uid=meta["uid"]
             )
@@ -1137,7 +1143,8 @@ class Session:
         reg = registry()
         while not self.heartbeat_stop.wait(reg.INTERVAL):
             try:
-                meta = reg.metadata(self.namespace)
+                deadline = time.monotonic() + reg.INTERVAL / 2
+                meta = reg.metadata(self.namespace, deadline=deadline)
                 if meta is None or meta.get("deletionTimestamp"):
                     return
                 reg.verify(self.root, meta, self.token)
@@ -1147,15 +1154,18 @@ class Session:
                         "annotations": {reg.EXPIRY: str(time.time() + reg.TTL)},
                     }
                 }
-                kubectl_ok(
+                result = kubectl(
                     "patch",
                     "namespace",
                     self.namespace,
                     "--type=merge",
                     "-p",
                     json.dumps(patch),
-                    what="renewing session",
+                    "-o",
+                    "json",
+                    deadline=deadline,
                 )
+                _probe_json(result, "renewing session")
             except LifecycleError as error:
                 warn(str(error))
 
@@ -1496,7 +1506,7 @@ def prepare(root: Path, *, notify: Callable[[str], None], runner: Artifact | Non
     if keep_data() and runner is None:
         refuse_kept_session(root)
         runner = runner_artifact(root, None, env=child_env())
-    run_id = os.environ.get(reg.RUN_VARIABLE) or os.environ.get("CVETA2_ACCEPTANCE_RUN_ID") or secrets.token_hex(12)
+    run_id = os.environ.get("CVETA2_ACCEPTANCE_RUN_ID") or os.environ.get(reg.RUN_VARIABLE) or secrets.token_hex(12)
     timeout = check_timeout() if task_driven else wait_timeout()
     accepted_id = reg.submit(root, run_id, timeout, default=keep_data())
     if accepted_id != run_id:
@@ -1504,15 +1514,16 @@ def prepare(root: Path, *, notify: Callable[[str], None], runner: Artifact | Non
     notify(f"live run {run_id}")
     reg.admit(root, run_id, notify)
     namespace = require_session_name(PREFIX + run_id)
+    session = Session(root, namespace, runner=runner, run_id=run_id)
     reg.transition(
         root,
         run_id,
         {"reserved"},
         state="provisioning",
         expires=time.time() + reg.TTL,
+        token=session.token,
         supervisor=os.environ.get("INVOCATION_ID") or f"{reg.owner(root)}:{os.getpid()}",
     )
-    session = Session(root, namespace, runner=runner, run_id=run_id)
     try:
         session.up()
     except BaseException as setup_error:
@@ -1548,8 +1559,9 @@ def keep(session: Session, *, ready: bool = True) -> None:
     ports = session.ports()
     session.stop_forwards()
     write_session_record(session.root, session.namespace, ports)
-    if session.run_id and ready:
-        registry().transition(session.root, session.run_id, {"provisioning", "ready"}, state="ready", health="ready")
+    if session.run_id:
+        state, health = ("ready", "ready") if ready else ("failed_retained", "failed")
+        registry().transition(session.root, session.run_id, {"provisioning", "ready"}, state=state, health=health)
     log(f"Keeping session {session.namespace} for inspection; its credentials stay in its Secrets.")
     log(f'    variables and port-forwards: eval "$({MODULE} env)"')
     log(f"    remove it:                   {MODULE} stop {session.namespace}")
@@ -1609,7 +1621,11 @@ def run_status(root: Path, run_id: str | None = None, *, deadline: float = math.
     namespaces = reg.inventory(min(deadline, time.monotonic() + 10))
     reg.reconcile(runs, namespaces)
     if run_id is None:
-        local = [r for r in runs.values() if r["owner"] == reg.owner(root) and r["default"]]
+        local = [
+            r
+            for r in runs.values()
+            if r["owner"] == reg.owner(root) and r["default"] and r["state"] not in reg.TERMINAL
+        ]
         if local:
             run_id = max(local, key=lambda r: r["arrival"])["run_id"]
     result = runs.get(run_id, {"state": "idle"}).copy()
@@ -1674,7 +1690,7 @@ def command_up(root: Path, artifact: str | None) -> int:
     reg = registry()
     refuse_kept_session(root)
     run_id = reg.submit(root, secrets.token_hex(12), wait_timeout(), default=True)
-    sys.stdout.write(run_id + "\n")
+    print(run_id, flush=True)
     state_root = stand_state_dir()
     command = [sys.executable, "-m", "tests.integration.lifecycle", "--repo-root", str(root), "_start", run_id]
     if artifact:
@@ -1704,7 +1720,9 @@ def start_worker(root: Path, run_id: str, artifact: str | None) -> int:
         os.environ["INTEGRATION_KEEP_DATA"] = "1"
         try:
             refuse_kept_session(root)
-            session = prepare(root, notify=warn, runner=runner_artifact(root, artifact, env=child_env()))
+            with reg.queue_heartbeat(root, run_id):
+                runner = runner_artifact(root, artifact, env=child_env())
+            session = prepare(root, notify=warn, runner=runner)
             keep(session)
         except BaseException as error:
             status = UNAVAILABLE_EXIT if isinstance(error, InfrastructureUnavailableError) else 1
