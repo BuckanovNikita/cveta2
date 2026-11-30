@@ -1,5 +1,7 @@
 # Restore live-stack testing
 
+[Acceptance evidence for runtime `2ad8433873e172057f5dd46f37cffb976ed94757`](../../evidence/2026-11-30-live-stack-recovery-acceptance.md)
+
 **Goal.** Two agents on different commits can simultaneously build, seed, use and tear down independent live stacks. An additional agent can see why it is waiting, continue offline work, cancel, or acquire capacity when a session finishes. Each agent can retrieve the acceptance result for its exact commit after a client restart. The cveta2 repository owns the operational commands, manifests, cleanup policy and verification procedure.
 
 **Baseline, November 30, 2026.** At `b9123c6`, the kept-runner build rejected a Git requirement in hash-checking mode. Three fresh pytest sessions timed out waiting for the class registry and the two ClearML servers. Kubernetes reported pod-slot exhaustion. Reusing a previous namespace produced connection settings for an unhealthy CVAT backend. A separate final acceptance run lost its completion record after the session host restarted.
