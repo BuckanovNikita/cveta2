@@ -66,3 +66,26 @@ Read status again after a host restart to reconcile a stranded run. Inspect
 the live stand inventory for abandoned resources before retrying. Submit the
 same full SHA to retry with a new run ID. The foreground
 `uv run --locked task acceptance` remains available.
+
+## Verify managed dataset fetch
+
+Run the focused product gate from the clean candidate worktree after the stand
+is available. Pytest provisions one fresh seeded session for these cases and
+tears it down when they finish. Leave `INTEGRATION_KEEP_DATA` unset for this run.
+
+```bash
+uv run --locked pytest -o addopts='' -vv \
+  tests/integration/test_managed_dataset.py::test_live_packaged_dataset_fetch
+```
+
+The three cases build and install the candidate wheel in a temporary directory
+and call its `cveta2` console script with separate configurations and output
+directories. Check that all three pass. The first checks JSON, seeded task
+records and stderr progress. The second checks visible and silent ignore
+entries and their effect on saved records. The third requests a missing MinIO
+object after reading CVAT and checks for a nonzero exit without saved output or
+completion messages.
+
+The full supervised acceptance run requires all three individual case outcomes
+in its receipt. Record the candidate SHA and the acceptance run ID alongside
+the result in dated evidence.
