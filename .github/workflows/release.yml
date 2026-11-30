@@ -32,7 +32,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install release tooling
-        run: python -m pip install 'python-semantic-release==10.7.0'
+        run: python -m pip install --upgrade --upgrade-strategy eager 'python-semantic-release==10.7.0'
       # semantic-release sets author, committer and tagger from commit_author in
       # pyproject.toml; the push uses the deploy key actions/checkout stored.
       - name: Version, changelog and tag
