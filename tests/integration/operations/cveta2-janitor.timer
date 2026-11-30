@@ -1,0 +1,9 @@
+[Unit]
+Description=Check for expired cveta2 live sessions twice an hour
+
+[Timer]
+OnCalendar=*:0/30
+Persistent=true
+
+[Install]
+WantedBy=timers.target

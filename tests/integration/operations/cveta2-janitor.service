@@ -1,0 +1,7 @@
+[Unit]
+Description=Report expired cveta2 live sessions
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/cveta2/janitor.env
+ExecStart=/bin/sh -ec 'cd "$$CVETA2_JANITOR_CHECKOUT" && exec "$$CVETA2_JANITOR_UV" run --locked python -m tests.integration.lifecycle janitor $${CVETA2_JANITOR_APPLY:+--apply}'

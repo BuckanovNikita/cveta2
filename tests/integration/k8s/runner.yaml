@@ -2,6 +2,8 @@ apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: runner-workspace
+  labels:
+    cveta2-integration/run: STAND_RUN_ID
 spec:
   storageClassName: hostpath
   accessModes: [ReadWriteOnce]

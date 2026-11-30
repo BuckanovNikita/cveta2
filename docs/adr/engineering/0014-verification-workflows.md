@@ -17,3 +17,8 @@ teardown and cleanup evidence in durable host state. The supervisor publishes a
 pass only after the required cases pass, live teardown completes, and the
 checkout is verified and removed. An absent service and an absent terminal
 receipt are reconciled as an interruption.
+Live-session admission records FIFO requests and quota claims in the coordinator. A short Lease serializes admission.
+The version of the registry object fences concurrent updates. An assigned pod
+consumes its part of the claim as it starts. The live fixture transitions the
+same run ID supplied to acceptance preflight. Automatic sessions renew their
+expiry while alive. Kept sessions persist until the owner releases them.

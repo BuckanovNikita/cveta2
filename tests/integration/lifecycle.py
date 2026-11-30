@@ -50,6 +50,7 @@ module restores it for every child (kubectl and uv need the real HOME).
 
 import argparse
 import base64
+import fcntl
 import io
 import json
 import math
@@ -73,8 +74,8 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from types import FrameType
-from typing import Any, NoReturn
+from types import FrameType, ModuleType
+from typing import Any, NoReturn, cast
 
 from tests.integration.session_artifact import Artifact, ArtifactError, runner_artifact
 
@@ -380,6 +381,12 @@ def _json_output(result: subprocess.CompletedProcess[str], what: str) -> dict[st
     return loaded
 
 
+def registry() -> ModuleType:
+    from tests.integration import stand_registry
+
+    return stand_registry
+
+
 def quota_requests(root: Path, deadline: float) -> dict[str, float]:
     """``requests.cpu`` and ``requests.memory`` of the session quota, read client-side."""
     manifest = root / "tests" / "integration" / "k8s" / QUOTA_MANIFEST
@@ -400,7 +407,10 @@ def quota_requests(root: Path, deadline: float) -> dict[str, float]:
     for item in items:
         if item.get("kind") == "ResourceQuota":
             hard = item.get("spec", {}).get("hard", {})
-            return {name: quantity(hard.get(f"requests.{name}", "0")) for name in ("cpu", "memory")}
+            return {
+                name: quantity(hard.get(key, "0"))
+                for name, key in (("cpu", "requests.cpu"), ("memory", "requests.memory"), ("pods", "pods"))
+            }
     fail(f"{manifest} holds no ResourceQuota")
 
 
@@ -424,7 +434,7 @@ def _unschedulable(node: dict[str, Any]) -> list[str]:
     return reasons
 
 
-def node_admission(root: Path, deadline: float) -> str | None:
+def node_admission(root: Path, deadline: float, *, claims: Sequence[dict[str, Any]] = ()) -> str | None:
     """None when a schedulable node can admit the session quota's requests; else the reason."""
     need = quota_requests(root, deadline)
     nodes = _probe_json(kubectl("get", "nodes", "-o", "json", deadline=deadline), "listing nodes")
@@ -441,14 +451,18 @@ def node_admission(root: Path, deadline: float) -> str | None:
         "listing pods",
     )
     used: dict[str, dict[str, float]] = {}
+    consumed: dict[tuple[str, str], dict[str, float]] = {}
     for pod in pods.get("items", []):
         node = pod.get("spec", {}).get("nodeName")
         if not node:
             continue
         requests = _pod_requests(pod.get("spec", {}))
-        bucket = used.setdefault(node, {"cpu": 0.0, "memory": 0.0})
+        requests["pods"] = 1
+        footprint = consumed.setdefault((node, pod["metadata"]["namespace"]), dict.fromkeys(need, 0.0))
+        bucket = used.setdefault(node, dict.fromkeys(need, 0.0))
         for name, value in requests.items():
             bucket[name] += value
+            footprint[name] += value
     shortfalls = []
     for node in nodes.get("items", []):
         name = node.get("metadata", {}).get("name", "?")
@@ -459,13 +473,18 @@ def node_admission(root: Path, deadline: float) -> str | None:
         allocatable = node.get("status", {}).get("allocatable", {})
         free = {
             resource: quantity(allocatable.get(resource, "0")) - used.get(name, {}).get(resource, 0.0)
-            for resource in ("cpu", "memory")
+            for resource in need
         }
+        for claim in claims:
+            footprint = consumed.get((name, str(claim.get("namespace"))), {})
+            for resource in need:
+                free[resource] -= max(0, claim.get("quota", need)[resource] - footprint.get(resource, 0))
         if all(free[resource] >= need[resource] for resource in need):
             return None
         shortfalls.append(
             f"{name} has {free['cpu']:.2f} CPU and {free['memory'] / 2**30:.1f} GiB unrequested, "
-            f"the session quota requests {need['cpu']:.2f} CPU and {need['memory'] / 2**30:.1f} GiB"
+            f"and {free['pods']:.0f} pod slots; the session quota requests {need['cpu']:.2f} CPU, "
+            f"{need['memory'] / 2**30:.1f} GiB and {need['pods']:.0f} pod slots"
         )
     return "; ".join(shortfalls) or "the cluster reports no node"
 
@@ -559,7 +578,13 @@ def probe(root: Path, *, deadline: float | None = None) -> str | None:
         return reason
     try:
         _namespace_rights(deadline)
-        return node_admission(root, deadline)
+        reg = registry()
+        _, runs, limit = reg.snapshot(deadline)
+        reg.reconcile(runs, reg.inventory(deadline))
+        run_id = os.environ.get(reg.RUN_VARIABLE) or os.environ.get("CVETA2_ACCEPTANCE_RUN_ID")
+        if run_id and run_id in runs:
+            reg.owned(runs[run_id], root)
+        return cast("str | None", reg.availability(root, runs, limit, deadline, run_id))
     except InfrastructureUnavailableError as error:
         return str(error)
 
@@ -954,7 +979,15 @@ def read_session_record(root: Path) -> tuple[str, dict[str, int]] | None:
 
 
 def write_session_record(root: Path, namespace: str, ports: dict[str, int]) -> None:
-    session_file(root).write_text(json.dumps({"namespace": namespace, "ports": ports}) + "\n", encoding="utf-8")
+    reg = registry()
+    meta = reg.metadata(namespace)
+    if meta is None:
+        fail(f"{namespace} disappeared before recording the session")
+    reg.verify(root, meta)
+    record = {"namespace": namespace, "ports": ports, "namespace_uid": meta["uid"], "run_id": meta["labels"][reg.LABEL]}
+    with tempfile.NamedTemporaryFile(mode="w", dir=session_file(root).parent, delete=False) as output:
+        json.dump(record, output)
+    Path(output.name).replace(session_file(root))
 
 
 def forget_session_record(root: Path, namespace: str) -> None:
@@ -978,6 +1011,8 @@ class Session:
     created: bool = False
     token: str = field(default_factory=lambda: secrets.token_hex(8))
     runner: Artifact | None = None
+    run_id: str | None = None
+    heartbeat_stop: threading.Event = field(default_factory=threading.Event)
 
     # -- environment ------------------------------------------------------
 
@@ -1047,7 +1082,7 @@ class Session:
 
     def create(self) -> None:
         """Create the namespace, then its quota, then its Secrets: before any workload."""
-        namespace = {
+        namespace: dict[str, Any] = {
             "apiVersion": "v1",
             "kind": "Namespace",
             "metadata": {
@@ -1055,6 +1090,16 @@ class Session:
                 "labels": {PART_OF[0]: PART_OF[1], SESSION_TOKEN_LABEL: self.token},
             },
         }
+        if self.run_id:
+            reg = registry()
+            run = reg.transition(self.root, self.run_id, {"provisioning"}, expires=time.time() + reg.TTL)
+            namespace["metadata"]["labels"].update({reg.LABEL: self.run_id, reg.OWNER: run["owner"]})
+            namespace["metadata"]["annotations"] = {
+                reg.SCOPE: reg.COORDINATOR,
+                reg.EXPIRY: str(run["expires"]),
+                reg.RETAIN: "kept" if keep_data() else "automatic",
+                "cveta2-integration/git-sha": run["git_sha"],
+            }
         try:
             kubectl_ok("create", "-f", "-", stdin=json.dumps(namespace), what=f"creating namespace {self.namespace}")
         except BaseException:
@@ -1063,6 +1108,12 @@ class Session:
             self.created = self._carries_token()
             raise
         self.created = True
+        if self.run_id:
+            meta = reg.metadata(self.namespace)
+            reg.transition(
+                self.root, self.run_id, {"provisioning"}, namespace=self.namespace, namespace_uid=meta["uid"]
+            )
+            threading.Thread(target=self.renew, daemon=True).start()
         log(f"Session namespace {self.namespace} created")
         kubectl_ok(
             "-n",
@@ -1081,6 +1132,32 @@ class Session:
             stdin=json.dumps({"apiVersion": "v1", "kind": "List", "items": generated_secrets()}),
             what="storing the session credentials",
         )
+
+    def renew(self) -> None:
+        reg = registry()
+        while not self.heartbeat_stop.wait(reg.INTERVAL):
+            try:
+                meta = reg.metadata(self.namespace)
+                if meta is None or meta.get("deletionTimestamp"):
+                    return
+                reg.verify(self.root, meta, self.token)
+                patch = {
+                    "metadata": {
+                        "resourceVersion": meta["resourceVersion"],
+                        "annotations": {reg.EXPIRY: str(time.time() + reg.TTL)},
+                    }
+                }
+                kubectl_ok(
+                    "patch",
+                    "namespace",
+                    self.namespace,
+                    "--type=merge",
+                    "-p",
+                    json.dumps(patch),
+                    what="renewing session",
+                )
+            except LifecycleError as error:
+                warn(str(error))
 
     def _carries_token(self) -> bool:
         """Whether the namespace exists and carries this session's token label."""
@@ -1203,6 +1280,7 @@ class Session:
                 .replace("WHEEL_SHA256", self.runner.wheel_sha256)
                 .replace("ARTIFACT_ID", self.runner.key)
                 .replace("RUNNER_IMAGE", self.runner.image)
+                .replace("STAND_RUN_ID", self.run_id or self.namespace)
             )
             kubectl_ok(
                 "-n", self.namespace, "apply", "-f", "-", stdin=manifest, what="creating the runner and workspace"
@@ -1298,7 +1376,8 @@ except (TimeoutError, urllib.error.URLError) as error:
         force-exited before the rest of teardown finishes.
         """
         dead = [name for name, forward in self.forwards.items() if not forward.alive()]
-        requested = request_deletion(self.namespace) if self.created else True
+        self.heartbeat_stop.set()
+        requested = request_deletion(self.namespace, self.root, self.token) if self.created else True
         self.stop_forwards()
         for name in dead:
             warn(f"WARNING: the port-forward to {FORWARDS[name][0]} had stopped before teardown;")
@@ -1311,21 +1390,26 @@ except (TimeoutError, urllib.error.URLError) as error:
         return await_deletion(self.root, self.namespace)
 
 
-def request_deletion(namespace: str) -> bool:
-    """Ask the API server to delete one session namespace by exact name; do not wait."""
+def verify_namespace(root: Path, namespace: str) -> None:
+    reg = registry()
+    meta = reg.metadata(namespace)
+    if meta is not None:
+        reg.verify(root, meta)
+        path = session_file(root)
+        if path.is_file():
+            record = json.loads(path.read_text())
+            if record.get("namespace") == namespace and record.get("namespace_uid", meta["uid"]) != meta["uid"]:
+                fail(f"{namespace}: recorded namespace UID has changed")
+
+
+def request_deletion(namespace: str, root: Path, token: str | None = None) -> bool:
     require_session_name(namespace)
-    log(f"Deleting session namespace {namespace}")
-    try:
-        result = kubectl("delete", "namespace", namespace, "--ignore-not-found", "--wait=false")
-    except LifecycleError as error:
-        report(error)
-        result = None
-    if result is None or result.returncode != 0:
-        status = "no answer" if result is None else f"kubectl exit {result.returncode}"
-        warn(f"ERROR: deleting namespace {namespace} failed ({status}).")
-        warn(f"       Retry: {MODULE} stop {namespace}")
-        return False
-    return True
+    reg = registry()
+    meta = reg.metadata(namespace)
+    if meta is None:
+        return True
+    reg.verify(root, meta, token)
+    return bool(meta.get("deletionTimestamp")) or reg.delete(meta)
 
 
 def await_deletion(root: Path, namespace: str) -> int:
@@ -1339,16 +1423,17 @@ def await_deletion(root: Path, namespace: str) -> int:
             return 1
         time.sleep(POLL_SECONDS)
     forget_session_record(root, namespace)
+    registry().release(root, namespace)
     log(f"Session namespace {namespace} is gone ({time.monotonic() - started:.0f} s)")
     return 0
 
 
 def delete_session(root: Path, namespace: str) -> int:
     """Delete one session namespace by exact name, stop its port-forwards, wait until it is gone."""
-    requested = request_deletion(namespace)
-    stop_session_forwards(namespace)
+    requested = request_deletion(namespace, root)
     if not requested:
         return 1
+    stop_session_forwards(namespace)
     return await_deletion(root, namespace)
 
 
@@ -1374,8 +1459,8 @@ def _teardown_after(session: Session, *, delete: bool) -> None:
     try:
         if delete:
             session.stop()
-        else:
-            finish(session)
+        elif session.created:
+            keep(session, ready=False)
     except LifecycleError as error:
         report(error)
         warn(f"       Retry: {MODULE} stop {session.namespace}")
@@ -1407,22 +1492,25 @@ def prepare(root: Path, *, notify: Callable[[str], None], runner: Artifact | Non
     session that is not ready in time is always deleted.
     """
     task_driven = os.environ.get("CVETA2_TASK_VERIFICATION") == "1"
-    if task_driven:
-        try:
-            check_infrastructure(root)
-        except InfrastructureUnavailableError as error:
-            raise InfrastructureUnavailableError(f"UNAVAILABLE: live setup blocked: {error}") from error
-    else:
-        wait_for_cluster(lambda: probe(root), notify=notify, timeout=wait_timeout())
-    if keep_data():
+    reg = registry()
+    if keep_data() and runner is None:
         refuse_kept_session(root)
-    if runner is None and keep_data():
         runner = runner_artifact(root, None, env=child_env())
-    session = Session(root, new_session_name(), runner=runner)
+    run_id = os.environ.get(reg.RUN_VARIABLE) or os.environ.get("CVETA2_ACCEPTANCE_RUN_ID") or secrets.token_hex(12)
+    timeout = check_timeout() if task_driven else wait_timeout()
+    run_id = reg.submit(root, run_id, timeout, default=keep_data())
+    notify(f"live run {run_id}")
+    reg.admit(root, run_id, notify)
+    namespace = require_session_name(PREFIX + run_id)
+    reg.transition(root, run_id, {"reserved"}, state="provisioning", expires=time.time() + reg.TTL)
+    session = Session(root, namespace, runner=runner, run_id=run_id)
     try:
         session.up()
     except BaseException as setup_error:
         unavailable: InfrastructureUnavailableError | None = None
+        if not session.created:
+            with suppress(LifecycleError):
+                reg.transition(root, run_id, {"provisioning"}, state="failed", health="failed")
         if task_driven and not isinstance(setup_error, SetupBlockedError) and isinstance(setup_error, LifecycleError):
             unavailable = _outage_after(root)
         _teardown_after(
@@ -1436,14 +1524,23 @@ def prepare(root: Path, *, notify: Callable[[str], None], runner: Artifact | Non
                 f"UNAVAILABLE: live setup blocked: {unavailable}; original setup failure: {setup_error}"
             ) from setup_error
         raise
+    if not keep_data():
+        try:
+            reg.transition(root, run_id, {"provisioning"}, state="ready", health="ready")
+        except LifecycleError:
+            _teardown_after(session, delete=True)
+            raise
     return session
 
 
-def keep(session: Session) -> None:
+def keep(session: Session, *, ready: bool = True) -> None:
     """Record a kept session and release this process's port-forwards."""
+    session.heartbeat_stop.set()
     ports = session.ports()
     session.stop_forwards()
     write_session_record(session.root, session.namespace, ports)
+    if session.run_id and ready:
+        registry().transition(session.root, session.run_id, {"provisioning", "ready"}, state="ready", health="ready")
     log(f"Keeping session {session.namespace} for inspection; its credentials stay in its Secrets.")
     log(f'    variables and port-forwards: eval "$({MODULE} env)"')
     log(f"    remove it:                   {MODULE} stop {session.namespace}")
@@ -1488,17 +1585,113 @@ def _recorded_or_given(root: Path, given: str | None) -> tuple[str, dict[str, in
         record = None
         with suppress(LifecycleError):
             record = read_session_record(root)
+        verify_namespace(root, namespace)
         return namespace, record[1] if record and record[0] == namespace else {}
     record = read_session_record(root)
     if record is None:
         fail(f"no kept session in this checkout; start one with {MODULE} up or name the namespace.")
+    verify_namespace(root, record[0])
     return record
 
 
+def run_status(root: Path, run_id: str | None = None, *, deadline: float = math.inf) -> dict[str, Any]:
+    reg = registry()
+    _, runs, limit = reg.snapshot(min(deadline, time.monotonic() + 10))
+    namespaces = reg.inventory(min(deadline, time.monotonic() + 10))
+    reg.reconcile(runs, namespaces)
+    if run_id is None:
+        local = [r for r in runs.values() if r["owner"] == reg.owner(root) and r["default"]]
+        if local:
+            run_id = max(local, key=lambda r: r["arrival"])["run_id"]
+    result = runs.get(run_id, {"state": "idle"}).copy()
+    result["capacity"] = {"limit": limit, "in_use": sum(r["state"] in reg.ACTIVE for r in runs.values())}
+    for position, run in enumerate(reg.queue(runs), 1):
+        if run["run_id"] == run_id:
+            result["queue"] = {
+                "position": position,
+                "reason": reg.availability(root, runs, limit, min(deadline, time.monotonic() + 10), run_id),
+            }
+    return cast("dict[str, Any]", result)
+
+
+def observe(root: Path, run_id: str, timeout: float | None) -> int:
+    deadline = time.monotonic() + timeout if timeout is not None else math.inf
+    previous = None
+    while True:
+        if time.monotonic() >= deadline:
+            return UNAVAILABLE_EXIT
+        try:
+            result = run_status(root, run_id, deadline=deadline)
+        except InfrastructureUnavailableError:
+            if time.monotonic() >= deadline:
+                return UNAVAILABLE_EXIT
+            raise
+        state = result["state"]
+        detail = (state, result.get("queue"))
+        if detail != previous:
+            warn(f"{run_id}: {state} {result.get('queue', '')}")
+            previous = detail
+        if state == "ready":
+            return 0
+        if state in {"failed", "failed_retained"}:
+            return int(result.get("exit_status", 1))
+        if state == "idle":
+            fail(f"unknown run {run_id}")
+        if state in registry().TERMINAL or time.monotonic() >= deadline:
+            return UNAVAILABLE_EXIT
+        time.sleep(min(POLL_SECONDS, max(0, deadline - time.monotonic())))
+
+
 def command_up(root: Path, artifact: str | None) -> int:
+    reg = registry()
     refuse_kept_session(root)
-    session = prepare(root, notify=warn, runner=runner_artifact(root, artifact, env=child_env()))
-    keep(session)
+    run_id = reg.submit(root, secrets.token_hex(12), wait_timeout(), default=True)
+    sys.stdout.write(run_id + "\n")
+    state_root = Path(os.environ.get("CVETA2_STAND_STATE_DIR", Path.home() / ".local/state/cveta2"))
+    state_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    command = [sys.executable, "-m", "tests.integration.lifecycle", "--repo-root", str(root), "_start", run_id]
+    if artifact:
+        command.extend(("--artifact", artifact))
+    with (state_root / f"{run_id}.log").open("a") as output:
+        subprocess.Popen(  # noqa: S603 - fixed local command
+            command,
+            cwd=root,
+            stdin=subprocess.DEVNULL,
+            stdout=output,
+            stderr=output,
+            start_new_session=True,
+        )
+    return observe(root, run_id, None)
+
+
+def start_worker(root: Path, run_id: str, artifact: str | None) -> int:
+    reg = registry()
+    with session_file(root).with_suffix(".session-lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return 0
+        if run_status(root, run_id)["state"] != "queued":
+            return 0
+        os.environ[reg.RUN_VARIABLE] = run_id
+        os.environ["INTEGRATION_KEEP_DATA"] = "1"
+        try:
+            refuse_kept_session(root)
+            session = prepare(root, notify=warn, runner=runner_artifact(root, artifact, env=child_env()))
+            keep(session)
+        except BaseException as error:
+            status = UNAVAILABLE_EXIT if isinstance(error, InfrastructureUnavailableError) else 1
+            with suppress(LifecycleError):
+                run = run_status(root, run_id)
+                reg.transition(
+                    root,
+                    run_id,
+                    {"queued", "reserved", "provisioning", "released", "failed"},
+                    state="failed_retained" if run.get("namespace") and run["state"] != "released" else "failed",
+                    exit_status=status,
+                    health="failed",
+                )
+            raise
     return 0
 
 
@@ -1557,6 +1750,9 @@ def command_run(root: Path, given: str | None, argv: list[str], receipt: Path | 
     if not argv:
         fail(f"supply an executable and arguments: {MODULE} run -- cveta2 --help")
     namespace = _runner_namespace(root, given)
+    meta = registry().metadata(namespace)
+    if meta is None:
+        fail(f"{namespace} disappeared before command launch")
     pod = _runner_pod(namespace)
     identity = pod["annotations"]
     run_id = secrets.token_hex(16)
@@ -1605,6 +1801,8 @@ def command_run(root: Path, given: str | None, argv: list[str], receipt: Path | 
             json.dump(
                 {
                     "namespace": namespace,
+                    "namespace_uid": meta["uid"],
+                    "stand_run_id": meta["labels"][registry().LABEL],
                     "git": identity["cveta2-integration/git-revision"],
                     "wheel_sha256": identity["cveta2-integration/wheel-sha256"],
                     "artifact": identity["cveta2-integration/artifact"],
@@ -1696,14 +1894,78 @@ def command_stop(root: Path, given: str | None) -> int:
         return 0
     namespace, _ = _recorded_or_given(root, given)
     if not namespace_exists(namespace):
-        stop_session_forwards(namespace)
+        registry().release(root, namespace)
         forget_session_record(root, namespace)
         log(f"Session namespace {namespace} is already gone")
         return 0
     return delete_session(root, namespace)
 
 
-def _dispatch(args: argparse.Namespace, root: Path) -> int:
+def command_inventory() -> int:
+    reg = registry()
+    sessions = {meta["name"]: meta for meta in reg.inventory()}
+    pods = _probe_json(
+        kubectl("get", "pods", "-A", "--field-selector=status.phase!=Succeeded,status.phase!=Failed", "-o", "json"),
+        "reading pod footprint",
+    )
+    for meta in sessions.values():
+        meta["pod_footprint"] = {"assigned": 0, "pending": 0, "ready": 0, "terminating": 0}
+        meta["retention"] = meta.get("annotations", {}).get(reg.RETAIN, "unknown")
+        meta.pop("managedFields", None)
+    for pod in pods["items"]:
+        meta = sessions.get(pod["metadata"]["namespace"])
+        if meta is None:
+            continue
+        footprint = meta["pod_footprint"]
+        footprint["assigned" if pod["spec"].get("nodeName") else "pending"] += 1
+        if pod["metadata"].get("deletionTimestamp"):
+            footprint["terminating"] += 1
+        elif any(c["type"] == "Ready" and c["status"] == "True" for c in pod["status"].get("conditions", [])):
+            footprint["ready"] += 1
+    sys.stdout.write(json.dumps(list(sessions.values())) + "\n")
+    return 0
+
+
+def _dispatch_registry(args: argparse.Namespace, root: Path) -> int:  # noqa: C901, PLR0911
+    reg = registry()
+    if args.command == "status":
+        try:
+            sys.stdout.write(json.dumps(run_status(root, args.run_id)) + "\n")
+        except LifecycleError as error:
+            sys.stdout.write(json.dumps({"state": "unknown", "capacity": None, "diagnostic": str(error)}) + "\n")
+            return UNAVAILABLE_EXIT
+        return 0
+    if args.command == "handoff":
+        namespace, _ = _recorded_or_given(root, args.namespace)
+        reg.handoff(root, namespace, args.checkout.resolve())
+        forget_session_record(root, namespace)
+        log(f"{namespace}: transferred; use the explicit namespace from the destination checkout")
+        return 0
+    if args.command == "inventory":
+        return command_inventory()
+    if args.command == "janitor":
+        reg.sweep(apply=args.apply)
+        return 0
+    if args.command == "wait":
+        return observe(root, args.run_id, args.timeout)
+    if args.command == "cancel":
+        current = run_status(root, args.run_id)
+        reg.owned(current if current["state"] != "idle" else None, root)
+        if current["state"] != "queued":
+            fail(f"{args.run_id}: {current['state']}; use stop after namespace creation")
+        reg.transition(root, args.run_id, {"queued"}, state="cancelled")
+        return 0
+    if args.command == "admit":
+        run_id = reg.submit(root, args.run_id, args.timeout)
+        reg.admit(root, run_id, warn)
+        sys.stdout.write(run_id + "\n")
+        return 0
+    if args.command == "_start":
+        return start_worker(root, args.run_id, args.artifact)
+    fail(f"unknown registry command {args.command}")
+
+
+def _dispatch(args: argparse.Namespace, root: Path) -> int:  # noqa: PLR0911
     if args.command == "check":
         check_infrastructure(root)
         log("AVAILABLE: infrastructure preflight passed; no resources created")
@@ -1716,10 +1978,12 @@ def _dispatch(args: argparse.Namespace, root: Path) -> int:
         return command_run(root, args.namespace, args.argv, args.receipt)
     if args.command == "refresh":
         return command_refresh(root, args.namespace, args.artifact)
-    return command_stop(root, args.namespace)
+    if args.command == "stop":
+        return command_stop(root, args.namespace)
+    return _dispatch_registry(args, root)
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0915
     parser = argparse.ArgumentParser(prog=MODULE, description="Live-test sessions in their own namespaces.")
     parser.add_argument(
         "--repo-root",
@@ -1729,6 +1993,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("check", help="read-only bounded availability check (0 available, 3 unavailable, 1 error)")
+    status = commands.add_parser("status")
+    status.add_argument("--json", action="store_true")
+    status.add_argument("run_id", nargs="?")
+    commands.add_parser("inventory")
+    handoff = commands.add_parser("handoff")
+    handoff.add_argument("namespace")
+    handoff.add_argument("checkout", type=Path)
+    commands.add_parser("janitor").add_argument("--apply", action="store_true")
+    for name in ("wait", "admit", "cancel", "_start"):
+        command = commands.add_parser(name)
+        command.add_argument("run_id")
+        if name in ("wait", "admit"):
+            command.add_argument("--timeout", type=float, default=600.0 if name == "admit" else None)
+        if name == "_start":
+            command.add_argument("--artifact")
     up = commands.add_parser("up", help="start, seed and keep a session")
     up.add_argument("--artifact", help="replay an archived runner artifact ID")
     run = commands.add_parser("run", help="execute a command in the kept session workspace")
@@ -1745,6 +2024,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         sub = commands.add_parser(name, help=text)
         sub.add_argument("namespace", nargs="?", help="session namespace (default: the one kept in this checkout)")
     args = parser.parse_args(argv)
+    timeout = getattr(args, "timeout", None)
+    if timeout is not None and (not math.isfinite(timeout) or timeout <= 0):
+        parser.error("--timeout must be a positive finite number of seconds")
 
     if isinstance(sys.stdout, io.TextIOWrapper):
         # Our lines must interleave with the children's in captured output.
@@ -1775,4 +2057,5 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    sys.modules["tests.integration.lifecycle"] = sys.modules[__name__]
     sys.exit(main())

@@ -89,3 +89,65 @@ completion messages.
 The full supervised acceptance run requires all three individual case outcomes
 in its receipt. Record the candidate SHA and the acceptance run ID alongside
 the result in dated evidence.
+## Find, wait for, or release a stand
+
+```bash
+session status --json
+session inventory
+session up
+session wait RUN_ID --timeout 60
+session status --json RUN_ID
+session cancel RUN_ID
+session handoff NAMESPACE /absolute/path/to/another/checkout
+session stop NAMESPACE
+```
+
+`up` prints a run ID and starts a local background worker. Its log is
+`$CVETA2_STAND_STATE_DIR/RUN_ID.log`, with `~/.local/state/cveta2` as the
+default directory. Another `up` from the same checkout joins its pending
+default start. A timed-out observer exits 3 and preserves the queued request.
+Set `CVETA2_STAND_WAIT_TIMEOUT` to limit the admission request itself.
+Cancellation is restricted to the requesting checkout and to queued runs.
+
+Run admission at the live stage of a supervised acceptance checkout before
+invoking a Task that checks infrastructure. The fixture and preflight recognize
+`CVETA2_ACCEPTANCE_RUN_ID` or `CVETA2_STAND_RUN_ID` and reuse that reservation.
+
+```bash
+export CVETA2_STAND_RUN_ID="$RUN_ID"
+session admit "$RUN_ID" --timeout 600
+uv run --locked task acceptance
+```
+
+After handoff, use the explicit namespace from the destination checkout. Use
+the runner's `--namespace` option before `--`. Legacy records remain available
+for inspection. Verify their live UID and retention intent with the stand
+operator before reconciling them.
+
+## Set up and inspect coordination and cleanup
+
+From a checkout controlled by the stand operator, create the stable coordinator
+once with `kubectl --context docker-desktop create -f tests/integration/operations/coordinator.yaml`.
+Bind the named Role to the stand operator identities in that namespace. They
+also need the existing provisioner permissions for namespaces and workloads,
+and read access to nodes and pods. Set the limit by patching only `data.limit`
+on the registry ConfigMap. Reapplying the initial registry contents would
+overwrite the active queue. Use `CVETA2_STAND_COORDINATOR` for isolated drills.
+
+Inspect cleanup with `session janitor`. The policy renews automatic sessions every
+20 seconds with a 180-second expiry. A kept session is eligible for manual
+release through `session stop`. The cleanup request includes the namespace UID
+and resource version. A renewal or handoff committed after the janitor read
+causes its deletion request to fail. Terminating namespaces remain visible in
+inventory.
+
+To schedule reporting, install the two `cveta2-janitor` units from
+`tests/integration/operations/` into `~/.config/systemd/user/`. In
+`~/.config/cveta2/janitor.env`, set `CVETA2_JANITOR_CHECKOUT` to the operator's
+checkout and `CVETA2_JANITOR_UV` to the full path to `uv`. Then run
+`systemctl --user daemon-reload` and
+`systemctl --user enable --now cveta2-janitor.timer`. Inspect runs with
+`journalctl --user -u cveta2-janitor.service`. Compare report-only selections
+with the cluster's existing janitor policy and arrange a single collector for
+the selector before setting `CVETA2_JANITOR_APPLY=1`. Remove that variable from
+the environment file to return the next invocation to report-only.
