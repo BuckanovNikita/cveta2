@@ -9,3 +9,11 @@ Task runs isolate tool caches by worktree. Affected-unit runs use testmon histor
 ## Live checks and acceptance
 
 Preflight checks Kubernetes availability before running CVAT, MinIO and ClearML in a dedicated session. A kept session can be inspected and stopped later. Cloning and seeding provide live fixtures. Clean-tip acceptance checks the worktree before and after static checks, a temporary build, property tests and the live coverage run. A distinct preflight outcome identifies infrastructure unavailability. Integration lifecycle (`tests/integration/lifecycle.py`) · Acceptance sequence (`Taskfile.yml`) · Live fixtures (`tests/integration/conftest.py`)
+
+Supervised acceptance delegates stand admission to the live fixture. The
+read-only availability probe remains part of foreground acceptance. Each
+supervised attempt records its pinned SHA, pytest exit and live-case outcomes,
+teardown and cleanup evidence in durable host state. The supervisor publishes a
+pass only after the required cases pass, live teardown completes, and the
+checkout is verified and removed. An absent service and an absent terminal
+receipt are reconciled as an interruption.

@@ -43,3 +43,26 @@ session stop
 ```
 
 Retrieve the files you need before `stop`. Stopping deletes the session's workspace volume together with its namespace. The local receipts and archived artifacts remain available for replay.
+
+## Supervised clean-tip acceptance
+
+A host with user-systemd can accept a committed ref in a dedicated checkout.
+Use the same absolute `CVETA2_STAND_STATE_DIR` from every observer checkout.
+It defaults to `${XDG_STATE_HOME:-$HOME/.local/state}/cveta2`.
+Submit a revision containing the supervised acceptance task and save the printed run ID.
+
+```bash
+uv run --locked task acceptance-submit -- HEAD
+uv run --locked task acceptance-status -- RUN_ID
+uv run --locked task acceptance-logs -- RUN_ID
+uv run --locked task acceptance-cancel -- RUN_ID
+```
+
+The service owns a detached checkout separate from the team's registered Git
+worktrees and survives client disconnection while the user-systemd manager is
+running. The log, live pytest outcomes, coverage data when available and
+terminal receipt are stored under `acceptance/RUN_ID/` in the state directory.
+Read status again after a host restart to reconcile a stranded run. Inspect
+the live stand inventory for abandoned resources before retrying. Submit the
+same full SHA to retry with a new run ID. The foreground
+`uv run --locked task acceptance` remains available.

@@ -35,4 +35,6 @@ fi
 if [ -s tests/integration/.session ]; then
     echo "  kept live session: $(sed -n 's/.*"namespace": *"\([^"]*\)".*/\1/p' tests/integration/.session) (lifecycle stop when it is yours and done)"
 fi
+python3 scripts/acceptance.py active 2>/dev/null || true
+echo "  live stand inventory: uv run --locked python -m tests.integration.lifecycle inventory"
 exit 0
