@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 
 # The package version. hatchling reads it at build time and semantic-release
 # rewrites it in the release commit.
-__version__ = "0.24.0"
+__version__ = "0.25.0"
 
 __all__ = [
     "CSV_COLUMNS",

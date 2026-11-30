@@ -2,6 +2,96 @@
 
 <!-- version list -->
 
+## v0.25.0 (2026-11-30)
+
+### Bug Fixes
+
+- Fence active stand operations during handoff
+  ([#217](https://github.com/BuckanovNikita/cveta2/pull/217),
+  [`23463db`](https://github.com/BuckanovNikita/cveta2/commit/23463db390708bdd2dad0efb12f40d11ed8848cc))
+
+- **integration**: Archive the locked runner dependency wheel
+  ([#217](https://github.com/BuckanovNikita/cveta2/pull/217),
+  [`23463db`](https://github.com/BuckanovNikita/cveta2/commit/23463db390708bdd2dad0efb12f40d11ed8848cc))
+
+- **integration**: Correlate acceptance admission and renew queued work
+  ([#217](https://github.com/BuckanovNikita/cveta2/pull/217),
+  [`23463db`](https://github.com/BuckanovNikita/cveta2/commit/23463db390708bdd2dad0efb12f40d11ed8848cc))
+
+- **integration**: Fence retention publication and stale transitions
+  ([#217](https://github.com/BuckanovNikita/cveta2/pull/217),
+  [`23463db`](https://github.com/BuckanovNikita/cveta2/commit/23463db390708bdd2dad0efb12f40d11ed8848cc))
+
+- **integration**: Keep partial stand startup collectible
+  ([#217](https://github.com/BuckanovNikita/cveta2/pull/217),
+  [`23463db`](https://github.com/BuckanovNikita/cveta2/commit/23463db390708bdd2dad0efb12f40d11ed8848cc))
+
+- **integration**: Preserve acceptance evidence and bound stand history
+  ([#217](https://github.com/BuckanovNikita/cveta2/pull/217),
+  [`23463db`](https://github.com/BuckanovNikita/cveta2/commit/23463db390708bdd2dad0efb12f40d11ed8848cc))
+
+- **integration**: Scope detached worker locks to requests
+  ([#217](https://github.com/BuckanovNikita/cveta2/pull/217),
+  [`23463db`](https://github.com/BuckanovNikita/cveta2/commit/23463db390708bdd2dad0efb12f40d11ed8848cc))
+
+- **integration**: Validate kept sessions and persist CVAT Redis state
+  ([#217](https://github.com/BuckanovNikita/cveta2/pull/217),
+  [`23463db`](https://github.com/BuckanovNikita/cveta2/commit/23463db390708bdd2dad0efb12f40d11ed8848cc))
+
+- **ops**: Isolate cveta2 cleanup from the shared janitor
+  ([#217](https://github.com/BuckanovNikita/cveta2/pull/217),
+  [`23463db`](https://github.com/BuckanovNikita/cveta2/commit/23463db390708bdd2dad0efb12f40d11ed8848cc))
+
+### Continuous Integration
+
+- Keep only the semantic-release workflow
+  ([#206](https://github.com/BuckanovNikita/cveta2/pull/206),
+  [`629943b`](https://github.com/BuckanovNikita/cveta2/commit/629943b9ae599184a006966295a299d7237c3334))
+
+### Documentation
+
+- Record namespace cleanup cutover and rollback
+  ([#217](https://github.com/BuckanovNikita/cveta2/pull/217),
+  [`23463db`](https://github.com/BuckanovNikita/cveta2/commit/23463db390708bdd2dad0efb12f40d11ed8848cc))
+
+- Record the live stack recovery plan ([#217](https://github.com/BuckanovNikita/cveta2/pull/217),
+  [`23463db`](https://github.com/BuckanovNikita/cveta2/commit/23463db390708bdd2dad0efb12f40d11ed8848cc))
+
+- Use the shared template for feature issues
+  ([#209](https://github.com/BuckanovNikita/cveta2/pull/209),
+  [`0af870d`](https://github.com/BuckanovNikita/cveta2/commit/0af870df815410129965972f9e6da3f1c6243318))
+
+- **integration**: Record live stack recovery acceptance
+  ([#217](https://github.com/BuckanovNikita/cveta2/pull/217),
+  [`23463db`](https://github.com/BuckanovNikita/cveta2/commit/23463db390708bdd2dad0efb12f40d11ed8848cc))
+
+### Features
+
+- Coordinate live stand admission and retention
+  ([#217](https://github.com/BuckanovNikita/cveta2/pull/217),
+  [`23463db`](https://github.com/BuckanovNikita/cveta2/commit/23463db390708bdd2dad0efb12f40d11ed8848cc))
+
+- Supervise clean-tip acceptance with durable run receipts
+  ([#217](https://github.com/BuckanovNikita/cveta2/pull/217),
+  [`23463db`](https://github.com/BuckanovNikita/cveta2/commit/23463db390708bdd2dad0efb12f40d11ed8848cc))
+
+- **integration**: Support parallel live stands and recoverable acceptance runs
+  ([#217](https://github.com/BuckanovNikita/cveta2/pull/217),
+  [`23463db`](https://github.com/BuckanovNikita/cveta2/commit/23463db390708bdd2dad0efb12f40d11ed8848cc))
+
+### Refactoring
+
+- Isolate admission decisions from polling
+  ([#217](https://github.com/BuckanovNikita/cveta2/pull/217),
+  [`23463db`](https://github.com/BuckanovNikita/cveta2/commit/23463db390708bdd2dad0efb12f40d11ed8848cc))
+
+### Testing
+
+- **integration**: Cover packaged managed fetch outcomes
+  ([#217](https://github.com/BuckanovNikita/cveta2/pull/217),
+  [`23463db`](https://github.com/BuckanovNikita/cveta2/commit/23463db390708bdd2dad0efb12f40d11ed8848cc))
+
+
 ## v0.24.0 (2026-11-30)
 
 ### Bug Fixes
