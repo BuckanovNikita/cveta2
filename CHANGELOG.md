@@ -2,6 +2,35 @@
 
 <!-- version list -->
 
+## v0.22.0 (2026-11-30)
+
+### Documentation
+
+- Consolidate user and agent guides ([#200](https://github.com/BuckanovNikita/cveta2/pull/200),
+  [`9eb41cf`](https://github.com/BuckanovNikita/cveta2/commit/9eb41cffe4a3c67386e38f46b22a1451b32b01e1))
+
+- Consolidate user guides and agent instructions
+  ([#200](https://github.com/BuckanovNikita/cveta2/pull/200),
+  [`9eb41cf`](https://github.com/BuckanovNikita/cveta2/commit/9eb41cffe4a3c67386e38f46b22a1451b32b01e1))
+
+- Record documentation conventions for agents
+  ([#200](https://github.com/BuckanovNikita/cveta2/pull/200),
+  [`9eb41cf`](https://github.com/BuckanovNikita/cveta2/commit/9eb41cffe4a3c67386e38f46b22a1451b32b01e1))
+
+### Features
+
+- **dataset**: Resolve source overlaps by task ID, then by source order
+  ([#201](https://github.com/BuckanovNikita/cveta2/pull/201),
+  [`4b9c119`](https://github.com/BuckanovNikita/cveta2/commit/4b9c119c8770cdcea1749300691de500055f9c92))
+
+### Breaking Changes
+
+- **dataset**: Datasets.<name>.overlaps is removed from the global configuration. A shared file that
+  still has it fails with "Invalid shared project configuration <path>; fields:
+  datasets.<name>.overlaps"; delete the key. The order of datasets.<name>.sources now decides
+  overlaps without task IDs.
+
+
 ## v0.21.0 (2026-11-29)
 
 ### Bug Fixes
