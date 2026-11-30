@@ -12,7 +12,7 @@ if TYPE_CHECKING:
     import pytest
 
 REQUIRED = (
-    "tests/integration/test_live_from_cvat.py",
+    "tests/integration/test_live_setup_attachment.py",
     "tests/integration/test_live_shared_cache.py",
 )
 _reports: dict[str, dict[str, str]] = {}
