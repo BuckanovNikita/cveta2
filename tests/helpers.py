@@ -155,10 +155,14 @@ def recording_factory(api: Any, seen: list[CvatConfig]) -> Callable[[CvatConfig]
     """Build a ``CvatClient`` constructor for ``patch_cli_client(factory=...)``.
 
     It appends each configuration it is given to *seen*, then returns a client backed by *api*.
+    A :class:`FakeCvatApi` starts with the header a session opened with *cfg*
+    sends: the configured organization's slug, or none without one.
     """
 
     def factory(cfg: CvatConfig) -> CvatClient:
         seen.append(cfg)
+        if isinstance(api, FakeCvatApi):
+            api.organization_header = cfg.organization or None
         return CvatClient(cfg, api=api)
 
     return factory

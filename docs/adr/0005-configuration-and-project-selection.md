@@ -8,7 +8,7 @@ At the snapshot, select a project by numeric ID or name. Configuration commands 
 
 ## Configuration writes
 
-`setup --global` writes team settings. Attaching a global file changes the personal reference. `--unset` removes a setting from its owning file, and `--list` shows its effective value and origin. An older personal configuration is migrated one way before the first command: connection and machine settings are kept, per-project entries are dropped without a preview, the original stays in a private backup, and no global file is written. Setup options (`tests/test_setup_options.py`) · Listing behavior (`tests/test_setup_list.py`)
+`setup --global` writes team settings. Attaching a global file changes the personal reference. `--unset` removes a setting from its owning file, and `--list` shows its effective value and origin. An older personal configuration is migrated one way before the first command: connection and machine settings are kept, per-project entries are dropped without a preview, the original stays in a private backup, and no global file is written. `setup --global --from-cvat` defines the projects that commands through the resulting file will list: with an organization, that organization's projects; without one, it selects none and defines every project the user can reach in CVAT, the personal workspace and the user's organizations alike. The owner chose this on 2026-11-29 over selecting the personal workspace, so that commands without an organization keep their behaviour and the file never defines fewer projects than they see. Setup options (`tests/test_setup_options.py`) · Listing behavior (`tests/test_setup_list.py`) · Global file from CVAT (`tests/test_setup_from_cvat.py`)
 
 ## Diagnostics
 

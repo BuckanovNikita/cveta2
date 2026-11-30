@@ -109,6 +109,18 @@ class FakeCvatApi:
     :class:`TaskDataNotUploadedError`, which is what the SDK adapter turns
     CVAT's 400 into. Removing an id "uploads" the task's fixture data.
 
+    The organization context follows CVAT's ``X-Organization`` header, which
+    ``organization_header`` mirrors: ``None`` until ``set_organization`` is
+    called (no header, as for a session opened without an organization),
+    ``""`` after ``set_organization(None)`` (the personal workspace), else
+    the slug. The fixture project and ``other_projects`` are not filtered by
+    organization: they are listed in every context, unlike on CVAT, which
+    lists only that organization under a slug and only the personal
+    workspace under an empty header. ``organization_projects`` holds
+    projects that belong to an organization, by slug: CVAT lists them with
+    no header and with their own slug, never with an empty header or
+    another slug.
+
     *flaky* makes any method fail its first N calls and then succeed, which
     is what a retry policy has to be tested against: ``call_counts`` then
     says how many attempts it actually took.  Mutations are guarded by a
@@ -152,7 +164,9 @@ class FakeCvatApi:
         self.organizations: list[OrganizationInfo] = []
         self.organization: str | None = None
         self.organization_calls: list[str | None] = []
+        self.organization_header: str | None = None
         self.other_projects: list[ProjectInfo] = []
+        self.organization_projects: dict[str, list[ProjectInfo]] = {}
 
     @classmethod
     def from_tasks(
@@ -209,14 +223,22 @@ class FakeCvatApi:
         return list(self.organizations)
 
     def set_organization(self, org: str | None) -> None:
-        """Record the org switch and remember the current org."""
+        """Record the org switch; ``None`` sends an empty header, as the SDK adapter does."""
         self.organization = org
+        self.organization_header = "" if org is None else org
         self.organization_calls.append(org)
 
     def list_projects(self) -> list[ProjectInfo]:
-        """Return the fixture project plus any extra ones the test configured."""
+        """Return the fixture project, the extras and the organization projects the current context lists."""
         self._enter("list_projects")
-        return [self._project, *self.other_projects]
+        header = self.organization_header
+        owned = [
+            project
+            for slug, projects in self.organization_projects.items()
+            if header is None or header == slug
+            for project in projects
+        ]
+        return [self._project, *self.other_projects, *owned]
 
     def get_project(self, project_id: int) -> ProjectInfo:
         """Return one project by id from the fixture project and the extras."""

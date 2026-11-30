@@ -5,7 +5,6 @@ from collections.abc import Mapping
 from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any, cast
-from unittest.mock import call
 
 import pytest
 
@@ -159,6 +158,20 @@ def test_from_cvat_writes_nothing_when_listing_fails(tmp_path: Path) -> None:
     assert output_tree(tmp_path) == before
 
 
+_ELSEWHERE = ProjectInfo(id=21, name="elsewhere")  # a project of another organization the user belongs to
+
+
+def reaching_api() -> Any:
+    """Return a fake CVAT that lists the listing projects in every context plus one project of another organization.
+
+    Like CVAT, it lists that project when no organization is selected and
+    with its own slug, never for the personal workspace or for ``_ORG``.
+    """
+    api = listing_api(*_LISTING)
+    api.organization_projects = {"elsewhere-team": [_ELSEWHERE]}
+    return api
+
+
 def test_from_cvat_sets_the_organization_before_listing(tmp_path: Path) -> None:
     api = listing_api(*_LISTING)
     _, patch = connected(api)
@@ -170,9 +183,33 @@ def test_from_cvat_sets_the_organization_before_listing(tmp_path: Path) -> None:
     with patch_cli_client(client):
         from_cvat(standalone(tmp_path), tmp_path / "b.yaml", "--host", _HOST)
     names = [entry[0] for entry in client.mock_calls if entry[0] in {"set_organization", "list_projects"}]
-    assert names == ["set_organization", "list_projects"]
-    assert client.set_organization.call_args == call(None)
+    assert names == ["list_projects"]
     assert cvat_section(tmp_path / "b.yaml")["organization"] is None
+
+
+def test_from_cvat_without_organization_defines_every_reachable_project(tmp_path: Path) -> None:
+    """No organization selects none: the listing is the one commands through the new file get."""
+    cfg = standalone(tmp_path, organization="personal-org")  # a personal organization is not this run's address
+    target = tmp_path / "team.yaml"
+    api = reaching_api()
+    seen, patch = connected(api)
+    with patch:
+        from_cvat(cfg, target, "--host", _HOST)
+    assert project_ids(target) == {"retail": 3, "project-7": 7, "project-9": 9, "elsewhere": 21}
+    assert [entry.organization for entry in seen] == [None]
+    assert api.organization_calls == []
+    assert cvat_section(target)["organization"] is None
+    assert load_projects_cache(get_projects_cache_path(cfg), org="") == []
+
+
+def test_from_cvat_with_organization_defines_only_its_projects(tmp_path: Path) -> None:
+    target = tmp_path / "team.yaml"
+    api = reaching_api()
+    _, patch = connected(api)
+    with patch:
+        from_cvat(standalone(tmp_path), target, "--host", _HOST, "--organization", _ORG)
+    assert api.organization_calls == [_ORG]
+    assert project_ids(target) == {"retail": 3, "project-7": 7, "project-9": 9}
 
 
 def test_from_cvat_refreshes_projects_yaml(tmp_path: Path) -> None:

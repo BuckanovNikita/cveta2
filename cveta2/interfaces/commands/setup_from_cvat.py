@@ -1,6 +1,8 @@
 """`cveta2 setup --global --from-cvat`: create or extend the global configuration.
 
-The project definitions come from the projects of a CVAT organization.
+The project definitions come from the projects of a CVAT organization or,
+without one, from every project the user can reach in CVAT: exactly what
+other commands list through a configuration without an organization.
 """
 
 import os
@@ -13,8 +15,6 @@ from loguru import logger
 from pydantic import ValidationError
 
 from cveta2.composition.configuration import (
-    PERSONAL_WORKSPACE_SLUG,
-    PERSONAL_WORKSPACE_TITLE,
     GlobalConfigExistsError,
     add_discovered_projects,
     attach_existing_project_config,
@@ -48,7 +48,7 @@ class AddressSources:
     personal_path: Path
     target: CvatIdentity | None = None  # the existing target's own cvat block
     host: str | None = None  # --host as typed
-    organization: str | None = None  # --organization as typed ("" = personal workspace)
+    organization: str | None = None  # --organization as typed ("" = none: every reachable project)
     env_host: str | None = None  # CVAT_HOST without a trailing slash; empty is unset
     env_organization: str | None = None  # CVAT_ORGANIZATION; empty is unset
     personal_host: str | None = None  # personal cvat.host: a string only, without a trailing slash
@@ -165,9 +165,17 @@ def from_cvat_target(args: "argparse.Namespace") -> Path:
 
 
 def _list_projects(config_path: Path, identity: CvatIdentity) -> "list[ProjectInfo]":
-    """Log in at *identity*, select its organization explicitly and list every project."""
+    """Log in at *identity* and list every project a command through the resulting file would list.
+
+    An organization is selected explicitly. Without one the session is
+    listed as it was opened, with no organization selected: CVAT then
+    answers with every project this user can reach, the personal workspace
+    and the user's organizations alike. Selecting the personal workspace
+    instead would define fewer projects than other commands see.
+    """
     with open_client_at(config_path, identity) as client:
-        client.set_organization(identity.organization)
+        if identity.organization:
+            client.set_organization(identity.organization)
         return client.list_projects()
 
 
@@ -198,10 +206,14 @@ def _stray_override_keys(config_path: Path, target: Path) -> int:
 def _after_attach(
     config_path: Path, target: Path, sources: AddressSources, identity: CvatIdentity, listed: "list[ProjectInfo]"
 ) -> None:
-    """Report what the attached personal file no longer fits, then refresh the organization's ``projects.yaml`` list.
+    """Report what the attached personal file no longer fits, then refresh the organization in ``projects.yaml``.
 
     That is a dropped personal address that differed, and local overrides
-    of projects the global file does not define.
+    of projects the global file does not define. The list is stored under
+    the organization only. Without one nothing is stored: the listing holds
+    every project the user can reach, while the interactive project picker
+    reads the ``""`` entry as the personal workspace and selects it before
+    reading a project.
     """
     if _personal_address_differs(sources, identity):
         logger.warning(
@@ -214,12 +226,8 @@ def _after_attach(
             f"в общей конфигурации {target} ({stray}); пока они есть, команды останавливаются. "
             "Удалите их для каждого такого проекта: cveta2 setup --project P --unset publication"
         )
-    update_org_projects(
-        identity.organization or PERSONAL_WORKSPACE_SLUG,
-        identity.organization or PERSONAL_WORKSPACE_TITLE,
-        listed,
-        get_projects_cache_path(config_path),
-    )
+    if identity.organization:
+        update_org_projects(identity.organization, identity.organization, listed, get_projects_cache_path(config_path))
 
 
 def _log_summary(path: Path, *, added: int, present: int, folders: int | None) -> None:
@@ -258,7 +266,7 @@ def _extend(  # noqa: PLR0913, PLR0917 - the run on an existing file needs every
 
 
 def run_from_cvat(args: "argparse.Namespace") -> None:
-    """Create or extend the global configuration from the projects of a CVAT organization and attach it.
+    """Create or extend the global configuration from the projects CVAT lists and attach it.
 
     The target, the address and the ``--cache-folder`` list are checked before
     the login, so a refusal writes nothing. A failed login or listing writes
