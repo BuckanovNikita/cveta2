@@ -1842,7 +1842,8 @@ def command_up(root: Path, artifact: str | None) -> int:
 
 def start_worker(root: Path, run_id: str, artifact: str | None) -> int:
     reg = registry()
-    with session_file(root).with_suffix(".session-lock").open("a") as lock:
+    namespace = require_session_name(PREFIX + run_id)
+    with (stand_state_dir() / f"{namespace}.worker").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
