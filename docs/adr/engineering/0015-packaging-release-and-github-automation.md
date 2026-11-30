@@ -8,12 +8,8 @@ The package supplies the version and CLI entry point. The wheel ships the packag
 
 ## Release trigger
 
-Closing a merged PR into main triggers a serialized job on main with full history. Semantic-release uses Conventional Commits to determine the package version, changelog and Git tag. The workflow runs with `--no-vcs-release` and ends without publishing a wheel to a registry. Release workflow (`.github/workflows/release.yml`) · Versioning rules (`pyproject.toml`)
+Semantic-release is the repository’s only GitHub Actions job. Closing a merged PR into main triggers a serialized job on main with full history. Semantic-release uses Conventional Commits to determine the package version, changelog and Git tag. The workflow runs with `--no-vcs-release` and ends without publishing a wheel to a registry. Release workflow (`.github/workflows/release.yml`) · Versioning rules (`pyproject.toml`)
 
 ## Main protection
 
 A repository ruleset on `main` blocks deletion and force pushes and requires changes to arrive through a pull request, with no required approvals or status checks. The release job pushes the release commit and tag straight to `main`. `GITHUB_TOKEN` cannot be a ruleset bypass actor on a user-owned repository, so the job checks out with a write deploy key (secret `RELEASE_DEPLOY_KEY`) that the ruleset lists as a bypass actor. Do not add required signatures, required linear history or a required status check without changing the release job: the release commit is unsigned and is pushed without a pull request.
-
-## GitHub triggers
-
-PR open, synchronize, ready-for-review and reopen events trigger automated review. Eligible issue and review events mentioning `@claude` invoke a separate workflow. The original rationale for these triggers is unknown. PR review (`.github/workflows/claude-code-review.yml`) · Mention workflow (`.github/workflows/claude.yml`)
