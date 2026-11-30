@@ -150,9 +150,12 @@ checkout and `CVETA2_JANITOR_UV` to the full path to `uv`. Then run
 `systemctl --user daemon-reload` and
 `systemctl --user enable --now cveta2-janitor.timer`. Inspect runs with
 `journalctl --user -u cveta2-janitor.service`. Compare report-only selections
-with the cluster's existing janitor policy and arrange a single collector for
-the selector before setting `CVETA2_JANITOR_APPLY=1`. Remove that variable from
-the environment file to return the next invocation to report-only.
+with the shared janitor report. On the shared scanner covered by
+`tests/integration/operations/shared_janitor_cutover_v1.py`, run its `verify`
+command to confirm that the shared scanner excludes cveta2 stands before setting
+`CVETA2_JANITOR_APPLY=1`. Remove that variable from the environment file to return
+to report-only. For shared scanner migration and rollback, see
+`docs/evidence/2026-11-30-janitor-cutover.md`.
 
 ## Attach from the host and recover a failed startup
 
