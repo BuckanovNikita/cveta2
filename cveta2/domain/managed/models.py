@@ -200,6 +200,11 @@ class ProjectDefinition(StrictModel):
         """Task ids excluded from every source; the validator guarantees integers."""
         return frozenset(cast("int", entry["id"]) for entry in self.ignore)
 
+    @property
+    def silent_task_ids(self) -> frozenset[int]:
+        """Ignored task ids whose ``silent: true`` suppresses the per-task warning."""
+        return frozenset(cast("int", entry["id"]) for entry in self.ignore if entry.get("silent") is True)
+
 
 class SourceDefinition(StrictModel):
     """A safe local source name and exactly one remote source reference."""

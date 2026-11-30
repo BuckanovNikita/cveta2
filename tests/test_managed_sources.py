@@ -101,6 +101,7 @@ class _Cvat:
             [task.model_copy(update={"tables": {}}) for task in self.projects[project_id]],
             labels_fingerprint(self.labels[project_id]),
             self.labels[project_id],
+            task_names={task.id: f"task {task.id}" for task in self.projects[project_id]},
         )
 
     def read_task(self, project_id: int, task: TaskSnapshot) -> TaskSnapshot:
@@ -248,6 +249,21 @@ def _supplemental_with_ignored_task() -> tuple[ProjectConfig, DatasetDefinition]
     raw["projects"]["p"]["ignore"] = [{"id": 50, "description": "broken"}]
     edited = ProjectConfig.model_validate(raw)
     return edited, edited.datasets["combined"]
+
+
+def test_ignored_tasks_are_listed_like_plain_fetch_except_silent_ones(capture_logs: list[str]) -> None:
+    config, _ = _config()
+    raw = config.model_dump(mode="json")
+    raw["projects"]["p"]["ignore"] = [{"id": 50, "description": "broken"}, {"id": 51, "silent": True}]
+    edited = ProjectConfig.model_validate(raw)
+    reader = _Cvat({12: [_task(1), _task(50, "fifty.jpg"), _task(51, "fifty-one.jpg")]})
+
+    _fetch(edited, edited.datasets["combined"], reader)
+
+    assert "Пропускаем 1 задач(а) из ignore-списка:" in capture_logs
+    assert "  - #50 'task 50' (обновлена: 2026-11-02)" in capture_logs
+    assert not any("#51" in message for message in capture_logs)
+    assert reader.downloads == [(12, 1)]
 
 
 @pytest.mark.parametrize("edit", ["ignored-description", "source-order"])

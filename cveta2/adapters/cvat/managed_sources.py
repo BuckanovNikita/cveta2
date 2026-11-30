@@ -48,6 +48,7 @@ class CvatSources:
             tasks=snapshots,
             labels_fingerprint=labels_fingerprint(labels),
             labels=sorted(labels, key=lambda label: label.id),
+            task_names={task.id: task.name for task in tasks},
         )
 
     def read_task(self, project_id: int, task: TaskSnapshot) -> TaskSnapshot | None:

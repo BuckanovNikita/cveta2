@@ -1,6 +1,7 @@
 """Assemble complete managed candidates while reusing unchanged task records."""
 
 import pandas as pd
+from loguru import logger
 
 from cveta2.application.ports.managed_sources import (
     CvatSourceReader,
@@ -21,6 +22,7 @@ from cveta2.domain.managed.models import (
     TaskSnapshot,
     source_fingerprint,
 )
+from cveta2.domain.output import ignored_tasks_notice
 
 
 def _cvat_source(  # noqa: PLR0913
@@ -51,6 +53,11 @@ def _cvat_source(  # noqa: PLR0913
     inventory = sorted(state.tasks, key=lambda task: task.id)
     if len({task.id for task in inventory}) != len(inventory):
         raise ManagedError(f"Duplicate task ids in source {source.name}")
+    listed = ignored - project.silent_task_ids
+    for line in ignored_tasks_notice(
+        [(task.id, state.task_names.get(task.id, ""), task.updated_date) for task in inventory if task.id in listed]
+    ):
+        logger.warning(line)
     for live in inventory:
         if live.id in ignored:
             continue
