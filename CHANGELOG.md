@@ -2,6 +2,37 @@
 
 <!-- version list -->
 
+## v0.24.0 (2026-11-30)
+
+### Bug Fixes
+
+- **setup**: Apply the review of the reachable-projects rule
+  ([#204](https://github.com/BuckanovNikita/cveta2/pull/204),
+  [`c5d70f4`](https://github.com/BuckanovNikita/cveta2/commit/c5d70f499cc7700879ee74d998658da5018347a3))
+
+- **setup**: Define every reachable project with --from-cvat when no organization is given
+  ([#204](https://github.com/BuckanovNikita/cveta2/pull/204),
+  [`c5d70f4`](https://github.com/BuckanovNikita/cveta2/commit/c5d70f499cc7700879ee74d998658da5018347a3))
+
+- **setup**: Include all reachable CVAT projects when no organization is selected
+  ([#204](https://github.com/BuckanovNikita/cveta2/pull/204),
+  [`c5d70f4`](https://github.com/BuckanovNikita/cveta2/commit/c5d70f499cc7700879ee74d998658da5018347a3))
+
+### Testing
+
+- **integration**: Apply the review of the new live tests
+  ([#204](https://github.com/BuckanovNikita/cveta2/pull/204),
+  [`c5d70f4`](https://github.com/BuckanovNikita/cveta2/commit/c5d70f499cc7700879ee74d998658da5018347a3))
+
+- **integration**: Cover setup --from-cvat against a live CVAT
+  ([#204](https://github.com/BuckanovNikita/cveta2/pull/204),
+  [`c5d70f4`](https://github.com/BuckanovNikita/cveta2/commit/c5d70f499cc7700879ee74d998658da5018347a3))
+
+- **integration**: Cover shared cache folders against live CVAT and S3
+  ([#204](https://github.com/BuckanovNikita/cveta2/pull/204),
+  [`c5d70f4`](https://github.com/BuckanovNikita/cveta2/commit/c5d70f499cc7700879ee74d998658da5018347a3))
+
+
 ## v0.23.0 (2026-11-30)
 
 ### Documentation
