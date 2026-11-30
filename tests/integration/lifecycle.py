@@ -1211,7 +1211,7 @@ class Session:
             namespace["metadata"]["annotations"] = {
                 reg.SCOPE: reg.COORDINATOR,
                 reg.EXPIRY: str(run["expires"]),
-                reg.RETAIN: "kept" if keep_data() else "automatic",
+                reg.RETAIN: "automatic",
                 "cveta2-integration/git-sha": run["git_sha"],
             }
         try:
@@ -1693,7 +1693,9 @@ def keep(session: Session, *, ready: bool = True) -> None:
     write_session_record(session.root, session.namespace, ports)
     if session.run_id:
         state, health = ("ready", "ready") if ready else ("failed_retained", "failed")
-        registry().transition(session.root, session.run_id, {"provisioning", "ready"}, state=state, health=health)
+        reg = registry()
+        run = reg.transition(session.root, session.run_id, {"provisioning", "ready"}, state=state, health=health)
+        reg.retain(session.root, session.namespace, session.token, run["namespace_uid"])
     log(f"Keeping session {session.namespace} for inspection; its credentials stay in its Secrets.")
     log(f'    variables and port-forwards: exports=$({MODULE} env) && eval "$exports"')
     log(f"    remove it:                   {MODULE} stop {session.namespace}")

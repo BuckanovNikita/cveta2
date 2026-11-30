@@ -327,6 +327,22 @@ def verify(root: Path, meta: Document, token: str | None = None) -> None:
         lc.fail(f"{meta['name']}: foreign namespace identity")
 
 
+def retain(root: Path, namespace: str, token: str, uid: str) -> None:
+    """Publish explicit retention against the namespace observed by this owner."""
+    for _ in range(3):
+        meta = metadata(namespace)
+        if meta is None or meta["uid"] != uid or meta.get("deletionTimestamp"):
+            lc.fail(f"{namespace}: namespace changed before retention could be recorded")
+        verify(root, meta, token)
+        patch = {"metadata": {"resourceVersion": meta["resourceVersion"], "annotations": {RETAIN: "kept"}}}
+        result = lc.kubectl("patch", "namespace", namespace, "--type=merge", "-p", json.dumps(patch))
+        if result.returncode == 0:
+            return
+        if "(Conflict)" not in result.stderr:
+            lc.fail(f"{namespace}: could not record explicit retention")
+    lc.fail(f"{namespace}: namespace remained busy while recording retention")
+
+
 def delete(meta: Document) -> bool:
     preconditions = {key: meta[key] for key in ("uid", "resourceVersion")}
     return (
