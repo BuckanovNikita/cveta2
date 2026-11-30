@@ -3,7 +3,9 @@
 import pandas as pd
 from loguru import logger
 
+from cveta2.adapters.execution.concurrency import run_concurrent
 from cveta2.application.ports.cvat import CvatApiPort
+from cveta2.application.ports.execution import ConcurrentRunner
 from cveta2.application.ports.managed_sources import ProjectState, TaskAssembler
 from cveta2.domain.errors import TaskDataNotUploadedError, no_data_skip_notice
 from cveta2.domain.managed.evidence import labels_fingerprint
@@ -14,10 +16,13 @@ from cveta2.domain.models import CSV_COLUMNS, LabelInfo, TaskInfo
 class CvatSources:
     """Read existing API DTOs without leaking SDK types into managed workflows."""
 
-    def __init__(self, api: CvatApiPort, assembler: TaskAssembler) -> None:
+    def __init__(
+        self, api: CvatApiPort, assembler: TaskAssembler, *, runner: ConcurrentRunner = run_concurrent
+    ) -> None:
         """Receive an already scoped API connection from composition."""
         self._api = api
         self._assembler = assembler
+        self._runner = runner
         self._labels: dict[int, list[LabelInfo]] = {}
         self._tasks: dict[tuple[int, int], TaskInfo] = {}
 
@@ -26,24 +31,22 @@ class CvatSources:
         labels = self._api.get_project_labels(project_id)
         tasks = self._api.get_project_tasks(project_id)
         self._labels[project_id] = labels
-        snapshots = []
         for task in tasks:
             if task.project_id != project_id:
                 raise ManagedError(f"CVAT returned task {task.id} outside project {project_id}")
             self._tasks[project_id, task.id] = task
+
+        def inspect(task: TaskInfo) -> TaskSnapshot:
             jobs = self._api.get_task_jobs(task.id)
             completed = (
                 task.status == "completed"
                 and bool(jobs)
                 and all(job.stage == "acceptance" and job.state == "completed" for job in jobs)
             )
-            snapshots.append(
-                TaskSnapshot(
-                    id=task.id,
-                    updated_date=task.updated_date,
-                    completed=completed,
-                )
-            )
+            return TaskSnapshot(id=task.id, updated_date=task.updated_date, completed=completed)
+
+        outcomes = self._runner(tasks, inspect, max_workers=1, catch=(), desc="Inspecting tasks", unit="task")
+        snapshots = [outcome for outcome in outcomes if isinstance(outcome, TaskSnapshot)]
         return ProjectState(
             tasks=snapshots,
             labels_fingerprint=labels_fingerprint(labels),

@@ -1,10 +1,14 @@
 """Assemble complete managed candidates while reusing unchanged task records."""
 
+from collections.abc import Callable
+
 import pandas as pd
 from loguru import logger
 
+from cveta2.application.ports.execution import ConcurrentRunner
 from cveta2.application.ports.managed_sources import (
     CvatSourceReader,
+    ProjectState,
     S3CsvReader,
     SourceFiles,
 )
@@ -25,6 +29,38 @@ from cveta2.domain.managed.models import (
 from cveta2.domain.output import ignored_tasks_notice
 
 
+def _warn_ignored(project: ProjectDefinition, state: ProjectState, inventory: list[TaskSnapshot]) -> None:
+    """List live ignore-list tasks the way plain fetch does, leaving out ``silent`` entries."""
+    listed = project.ignored_task_ids - project.silent_task_ids
+    for line in ignored_tasks_notice(
+        [(task.id, state.task_names.get(task.id, ""), task.updated_date) for task in inventory if task.id in listed]
+    ):
+        logger.warning(line)
+
+
+def _select(
+    inventory: list[TaskSnapshot], ignored: frozenset[int], reusable: dict[str, TaskSnapshot]
+) -> tuple[dict[int, TaskSnapshot], list[TaskSnapshot]]:
+    """Split live tasks into previous records kept unchanged and tasks to read from CVAT."""
+    kept: dict[int, TaskSnapshot] = {}
+    to_read: list[TaskSnapshot] = []
+    for live in inventory:
+        if live.id in ignored:
+            continue
+        old = reusable.get(str(live.id))
+        if (
+            old is not None
+            and old.completed
+            and live.completed
+            and old.updated_date == live.updated_date
+            and bool(old.tables)
+        ):
+            kept[live.id] = old
+        else:
+            to_read.append(live)
+    return kept, to_read
+
+
 def _cvat_source(  # noqa: PLR0913
     source: SourceDefinition,
     project: ProjectDefinition,
@@ -33,9 +69,13 @@ def _cvat_source(  # noqa: PLR0913
     reader: CvatSourceReader,
     files: SourceFiles,
     refresh: bool,
+    runner: ConcurrentRunner,
+    clock: Callable[[], float],
 ) -> SourceSnapshot:
+    logger.info(f"Источник '{source.name}': CVAT, проект #{project.id}")
+    started = clock()
     state = reader.inspect_project(project.id)
-    previous_tasks = (
+    reusable = (
         previous.tasks
         if previous is not None
         and previous.labels is not None
@@ -45,42 +85,43 @@ def _cvat_source(  # noqa: PLR0913
         and not refresh
         else {}
     )
-    ignored = project.ignored_task_ids
+    inventory = sorted(state.tasks, key=lambda task: task.id)
+    if len({task.id for task in inventory}) != len(inventory):
+        raise ManagedError(f"Duplicate task ids in source {source.name}")
+    _warn_ignored(project, state, inventory)
+    kept, to_read = _select(inventory, project.ignored_task_ids, reusable)
+    logger.info(
+        f"Отбор задач: {len(to_read)} к чтению, {len(kept)} из прошлой версии; прошло {clock() - started:.1f} с"
+    )
+
+    def read(live: TaskSnapshot) -> TaskSnapshot | None:
+        captured = reader.read_task(project.id, live)
+        if captured is not None and (captured.id != live.id or captured.updated_date != live.updated_date):
+            raise ManagedError(f"Task changed during fetch: {source.name}/{live.id}")
+        return captured
+
+    started = clock()
+    outcomes = runner(to_read, read, max_workers=1, catch=(), desc="Reading tasks", unit="task")
+    read_tasks = {live.id: outcome for live, outcome in zip(to_read, outcomes, strict=True)}
     tasks: dict[str, TaskSnapshot] = {}
     fetched: list[int] = []
     reused: list[int] = []
     skipped: list[int] = []
-    inventory = sorted(state.tasks, key=lambda task: task.id)
-    if len({task.id for task in inventory}) != len(inventory):
-        raise ManagedError(f"Duplicate task ids in source {source.name}")
-    listed = ignored - project.silent_task_ids
-    for line in ignored_tasks_notice(
-        [(task.id, state.task_names.get(task.id, ""), task.updated_date) for task in inventory if task.id in listed]
-    ):
-        logger.warning(line)
     for live in inventory:
-        if live.id in ignored:
-            continue
-        old = previous_tasks.get(str(live.id))
-        if (
-            old is not None
-            and old.completed
-            and live.completed
-            and old.updated_date == live.updated_date
-            and bool(old.tables)
-        ):
-            captured = old
+        if live.id in kept:
+            tasks[str(live.id)] = kept[live.id]
             reused.append(live.id)
-        else:
-            read = reader.read_task(project.id, live)
-            if read is None:
+        elif live.id in read_tasks:
+            outcome = read_tasks[live.id]
+            if outcome is None:
                 skipped.append(live.id)
-                continue
-            if read.id != live.id or read.updated_date != live.updated_date:
-                raise ManagedError(f"Task changed during fetch: {source.name}/{live.id}")
-            captured = read
-            fetched.append(live.id)
-        tasks[str(live.id)] = captured
+            elif isinstance(outcome, TaskSnapshot):
+                tasks[str(live.id)] = outcome
+                fetched.append(live.id)
+    logger.info(
+        f"Обработка задач: прошло {clock() - started:.1f} с; из прошлой версии: {len(reused)}, "
+        f"загружено с CVAT: {len(fetched)}, без данных: {len(skipped)}"
+    )
     return SourceSnapshot(
         name=source.name,
         type="cvat",
@@ -103,6 +144,8 @@ def fetch_sources(  # noqa: PLR0913
     cvat: CvatSourceReader,
     s3: S3CsvReader,
     files: SourceFiles,
+    runner: ConcurrentRunner,
+    clock: Callable[[], float],
     previous: ManagedSnapshot | None = None,
     previous_cvat: CvatIdentity | None = None,
     parent_id: str | None = None,
@@ -147,11 +190,16 @@ def fetch_sources(  # noqa: PLR0913
                 reader=cvat,
                 files=files,
                 refresh=invalidated,
+                runner=runner,
+                clock=clock,
             )
         else:
             if source.uri is None:
                 raise ManagedError(f"Missing S3 object for source {source.name}")
+            logger.info(f"Источник '{source.name}': S3 CSV")
+            started = clock()
             captured = s3.read_object(source.uri)
+            logger.info(f"S3 CSV прочитан: прошло {clock() - started:.1f} с")
             snapshot = SourceSnapshot(
                 name=source.name,
                 type="s3-csv",
