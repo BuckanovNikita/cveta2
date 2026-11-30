@@ -202,16 +202,23 @@ def write_test_config(
     image_cache: dict[str, str] | None = None,
 ) -> None:
     """Write a minimal config YAML for testing."""
-    data: dict[str, object] = {
-        "cvat": {
-            "host": "http://localhost:8080",
-            "username": "test-user",
-            "password": "test-password",
-        },
+    shared_path = path.with_name(path.stem + "-projects.yaml")
+    shared: dict[str, object] = {
+        "schema_version": 1,
+        "cvat": {"host": "http://localhost:8080"},
+        "projects": {},
     }
     if image_cache:
-        data["image_cache"] = image_cache
-    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+        root = path.parent / "shared-cache"
+        root.mkdir(parents=True, exist_ok=True)
+        shared["cache_folders"] = [str(root)]
+    write_config_yaml(shared_path, **shared)
+    write_config_yaml(
+        path,
+        schema_version=2,
+        global_config=str(shared_path),
+        cvat={"username": "test-user", "password": "test-password"},
+    )
 
 
 def write_config_yaml(path: Path, **sections: object) -> Path:
@@ -263,8 +270,7 @@ def write_split_config_yaml(
     }
     shared.update(global_sections or {})
     write_config_yaml(shared_path, **shared)
-    personal.update(schema_version=1, global_config=str(shared_path), cvat=cvat)
-    return write_config_yaml(path, **personal)
+    return write_config_yaml(path, schema_version=2, global_config=str(shared_path), cvat=cvat)
 
 
 def add_cache_folders(global_path: Path, folders: Sequence[Path]) -> None:
@@ -272,21 +278,6 @@ def add_cache_folders(global_path: Path, folders: Sequence[Path]) -> None:
     data = yaml.safe_load(global_path.read_text(encoding="utf-8"))
     data["cache_folders"] = [str(folder) for folder in folders]
     write_config_yaml(global_path, **data)
-
-
-def detach_to_environment(personal: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Select the global file of *personal* by ``CVETA2_GLOBAL_CONFIG`` instead of its own key.
-
-    *personal* is a file written by ``write_split_config_yaml``; it is rewritten without
-    ``schema_version`` and ``global_config``, so the pre-flight never removes its cache paths.
-    Returns the global file.
-    """
-    raw = yaml.safe_load(personal.read_text(encoding="utf-8"))
-    del raw["schema_version"]
-    shared: Path = personal.parent / raw.pop("global_config")
-    write_config_yaml(personal, **raw)
-    monkeypatch.setenv("CVETA2_GLOBAL_CONFIG", str(shared))
-    return shared
 
 
 def make_image(path: Path, width: int = 640, height: int = 480) -> Path:

@@ -16,11 +16,15 @@ if TYPE_CHECKING:
 
 
 def cvat() -> None:
-    prefix = "CVAT_" if os.getenv("CVETA2_SESSION_PROBE_RUNNER") else "CVAT_INTEGRATION_"
-    runner = prefix == "CVAT_"
-    with Client(os.environ[prefix + "HOST"], check_server_version=False) as client:
-        client.login((os.environ[prefix + ("USERNAME" if runner else "USER")], os.environ[prefix + "PASSWORD"]))
-        client.organization_slug = os.environ[prefix + ("ORGANIZATION" if runner else "ORG")]
+    if os.getenv("CVETA2_SESSION_PROBE_RUNNER"):
+        host, organization = os.environ["INTEGRATION_CVAT_HOST"], os.environ["INTEGRATION_CVAT_ORGANIZATION"]
+        login = (os.environ["CVAT_USERNAME"], os.environ["CVAT_PASSWORD"])
+    else:
+        host, organization = os.environ["CVAT_INTEGRATION_HOST"], os.environ["CVAT_INTEGRATION_ORG"]
+        login = (os.environ["CVAT_INTEGRATION_USER"], os.environ["CVAT_INTEGRATION_PASSWORD"])
+    with Client(host, check_server_version=False) as client:
+        client.login(login)
+        client.organization_slug = organization
         name = os.environ["INTEGRATION_RUN_TAG"] + " coco8-dev"
         (_project,) = [project for project in client.projects.list() if project.name == name]
 

@@ -30,7 +30,15 @@ _EMITTERS = {
     "credentials.prompt_credentials": _NETWORK,
     "primitives.prompt_password": _NETWORK,
 }
-_COMMAND_MODULES = {"ignore": "ignore", "labels": "labels", "setup": "setup", "upload": "upload", "wizard": "setup"}
+_COMMAND_MODULES = {
+    "ignore": "ignore",
+    "labels": "labels",
+    "setup": "setup",
+    "upload": "upload",
+    "wizard": "setup",
+    "setup_attachment": "setup",
+    "setup_upgrade": "setup",
+}
 _OPTION = re.compile(r"--[\w][\w-]*")
 
 

@@ -24,7 +24,7 @@ class ConfigurationError(Cveta2Error):
 
 
 class MigrationRequired(ConfigurationError):  # noqa: N818 - actionable migration contract.
-    """The personal configuration has an older layout; ``cveta2 setup --migrate-config`` migrates it."""
+    """The personal configuration has an older layout; ``cveta2 setup`` migrates it."""
 
 
 class StrictModel(BaseModel):
@@ -196,23 +196,21 @@ class ProjectConfig(StrictModel):
     """The global file: authoritative team policy without credentials.
 
     Its only local paths are the shared cache folders (``cache_folders``).
-    Readers see it merged with the user's local overrides of publication
-    settings (see ``cveta2.domain.configuration.overrides``) when ``local_overrides``
-    allows them; no other personal value is ever merged into it.
     """
 
     schema_version: Literal[1] = 1
-    local_overrides: bool = Field(default=False, exclude_if=lambda value: not value)
     cvat: CvatIdentity
     cache_folders: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     projects: dict[str, ProjectDefinition] = Field(default_factory=dict)
 
     @model_validator(mode="before")
     @classmethod
-    def ignore_retired_datasets(cls, value: object) -> object:
-        """Older global files carry a datasets mapping that no longer configures any command."""
-        if isinstance(value, dict) and isinstance(value.get("datasets"), dict):
-            return {key: item for key, item in value.items() if key != "datasets"}
+    def ignore_retired_settings(cls, value: object) -> object:
+        """Historical datasets and the override switch no longer configure any command."""
+        if isinstance(value, dict):
+            value = {key: item for key, item in value.items() if key != "local_overrides"}
+            if isinstance(value.get("datasets"), dict):
+                value.pop("datasets")
         return value
 
     @field_validator("cache_folders", mode="before")

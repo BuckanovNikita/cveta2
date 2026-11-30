@@ -153,17 +153,10 @@ Unknown shared projects: ['Retail shelves']
 
 Проекта нет в разделе `projects` общей конфигурации. Список не сохранён. Попросите того, кто ведёт общую конфигурацию, добавить описание проекта.
 
-```text
-В личном файле schema_version: 1, но общая конфигурация не выбрана (ключ global_config); подключите её: cveta2 setup --global-config PATH или задайте CVETA2_GLOBAL_CONFIG
-```
+**Общий файл не выбран или требуется перенос личной конфигурации.**
 
-В личной конфигурации стоит `schema_version: 1`, а общая конфигурация не подключена. Команда останавливается до подключения к CVAT, с `--list` тоже. Подключите общий файл через `cveta2 setup --global-config` (`docs/commands/setup.md`).
+Список игнорируемых задач хранится в общем файле. Запустите [cveta2 setup](setup.md), чтобы выбрать его и проверить доступ.
 
-```text
-Project policy requires shared configuration; attach it with setup --global-config
-```
-
-Общая конфигурация не подключена, а в личной конфигурации нет `schema_version: 1`. Список не сохранён. Подключите общий файл через `cveta2 setup --global-config` (`docs/commands/setup.md`).
 
 ```text
 Configure a separate project key for CVAT ID <id> before saving its settings.

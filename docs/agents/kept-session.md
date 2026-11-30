@@ -5,7 +5,7 @@ From the checkout root, start a seeded Docker Desktop session. The Docker CLI mu
 ```bash
 session() { uv run --locked python -m tests.integration.lifecycle "$@"; }
 session up
-session run -- cveta2 setup --list
+session run -- cveta2 doctor
 ```
 
 Each invocation starts in `/workspace`. The session supplies the CVAT project `seeded`, writable personal and global configuration files, and access to the session's MinIO, class registry and ClearML services. Use `session env` for host-side port-forwards. Use `--namespace NAME` before `--` to target an explicitly named session.
@@ -38,7 +38,7 @@ session run --receipt refreshed.json -- cveta2 --help
 artifact=$(python3 -c 'import json; print(json.load(open("refreshed.json"))["artifact"])')
 session stop
 session up --artifact "$artifact"
-session run -- cveta2 setup --list
+session run -- cveta2 doctor
 session stop
 ```
 

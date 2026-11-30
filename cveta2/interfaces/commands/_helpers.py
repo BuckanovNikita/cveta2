@@ -34,8 +34,7 @@ if TYPE_CHECKING:
 _MISSING_HOST_MESSAGE = (
     "Ошибка: хост CVAT не настроен.\n"
     "Запустите setup для сохранения настроек:\n  cveta2 setup\n"
-    "Или задайте переменные окружения: CVAT_HOST и "
-    "(CVAT_USERNAME/CVAT_PASSWORD).\n"
+    "Учётные данные можно задать через CVAT_USERNAME и CVAT_PASSWORD.\n"
     "Файл конфигурации: {config_path}"
 )
 

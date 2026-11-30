@@ -4,13 +4,12 @@ import argparse
 import sys
 from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, version
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
 
 from cveta2.composition.runtime import cli_external_failures
 from cveta2.domain.errors import Cveta2Error
-from cveta2.interfaces.commands._preflight import migrate_before_command
 from cveta2.interfaces.commands.convert import configure_convert, run_convert
 from cveta2.interfaces.commands.doctor import configure_doctor, run_doctor
 from cveta2.interfaces.commands.fetch import (
@@ -49,19 +48,13 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, slots=True)
 class CommandSpec:
-    """One CLI subcommand: name, help, argument wiring, handler and pre-flight mode.
-
-    ``preflight`` says what a blocked migration of the personal file does before the handler:
-    ``"stop"`` ends the command as any other failure of it does, and ``"warn"`` (commands that
-    never read the personal file) only warns.
-    """
+    """One CLI command and its argument configuration and handler."""
 
     name: str
     help: str
     handler: "Callable[[argparse.Namespace], None] | None" = None
     configure: "Callable[[argparse.ArgumentParser], None] | None" = None
     subcommands: "tuple[CommandSpec, ...]" = ()
-    preflight: Literal["stop", "warn"] = "stop"
 
 
 def _command_specs() -> "tuple[CommandSpec, ...]":
@@ -76,14 +69,12 @@ def _command_specs() -> "tuple[CommandSpec, ...]":
             "Проверить CSV или подготовить набор.",
             run_verify,
             configure_verify,
-            preflight="warn",
         ),
         CommandSpec(
             "upload-dataset",
             "Опубликовать проверенный набор в ClearML.",
             run_upload_dataset,
             configure_upload_dataset,
-            preflight="warn",
         ),
         CommandSpec(
             "fetch",
@@ -99,14 +90,13 @@ def _command_specs() -> "tuple[CommandSpec, ...]":
         ),
         CommandSpec(
             "setup",
-            "Настроить личную и общую конфигурацию.",
+            "Подключить личную конфигурацию к общей и проверить доступ к CVAT и каталогам кэша.",
             run_setup,
             configure_setup,
         ),
         CommandSpec(
             "s3-sync",
-            "Sync images from S3 cloud storage to local cache for every "
-            "project configured under image_cache or cache.projects.",
+            "Sync one project’s S3 images to the shared cache folders.",
             run_s3_sync,
             configure_s3_sync,
         ),
@@ -121,7 +111,6 @@ def _command_specs() -> "tuple[CommandSpec, ...]":
             "Merge two dataset CSV files. For images in both, new annotations win.",
             run_merge,
             configure_merge,
-            preflight="warn",
         ),
         CommandSpec(
             "ignore",
@@ -199,7 +188,7 @@ def _register(
         for sub in spec.subcommands:
             _register(nested, sub)
     else:
-        parser.set_defaults(handler=spec.handler, preflight=spec.preflight)
+        parser.set_defaults(handler=spec.handler)
 
 
 class CliApp:
@@ -219,7 +208,6 @@ class CliApp:
             # A checkout can run with just the dependencies installed.
             installed_version = "cveta2 (uninstalled source tree)"
         parser.add_argument("--version", action="version", version=installed_version)
-        parser.set_defaults(personal_migration=None)
         subparsers = parser.add_subparsers(dest="command", required=True)
         for spec in _command_specs():
             _register(subparsers, spec)
@@ -233,14 +221,10 @@ class CliApp:
         here as a clean ``sys.exit`` message with status 1, so individual
         commands never embed exit plumbing. External SDK failures (S3) are translated to such
         errors first; the Python API keeps raising them unchanged.
-        An older personal file is migrated first (``args.personal_migration``);
-        a blocked migration ends the command like any other failure of it.
         """
         handler: Callable[[argparse.Namespace], None] = args.handler
         try:
             with cli_external_failures():
-                mode: Literal["stop", "warn"] = getattr(args, "preflight", "stop")
-                args.personal_migration = migrate_before_command(args, obstacle=mode)
                 handler(args)
         except (Cveta2Error, ValidationError, OSError) as error:
             if isinstance(error, Cveta2Error):

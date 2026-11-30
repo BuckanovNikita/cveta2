@@ -8,7 +8,6 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from cveta2.adapters.config.settings import cache_dir_for_project
 from cveta2.adapters.files.cache_folders import SharedCacheFolders
 from cveta2.adapters.files.dataset import enrich_dataframe_paths, populate_record_paths
 from cveta2.adapters.files.image_search import resolve_images
@@ -298,68 +297,12 @@ def test_enrich_paths_with_server_file_mapping() -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("image_dir", "config", "explicit_config_path", "expected", "warns"),
-    [
-        ("list", None, False, "imgs", False),
-        # A single ``str`` is wrapped, not discarded.
-        ("bare", None, False, "imgs", False),
-        (None, None, False, None, True),
-        ("none", "image_cache:\n  proj: {explicit}\n", False, "explicit", False),
-        # A project configured only through ``cache.images_root`` still resolves
-        # (upload used to read ``image_cache`` alone).
-        ("none", "cache:\n  images_root: {root}\n", False, "root", False),
-        # ``image_cache`` wins; the root is only a fallback.
-        (
-            "none",
-            "image_cache:\n  proj: {explicit}\ncache:\n  images_root: {root}\n",
-            False,
-            "explicit",
-            False,
-        ),
-        # ``config_path=`` beats the ambient ``CVETA2_CONFIG`` file.
-        ("none", "image_cache:\n  proj: {explicit}\n", True, "explicit", False),
-    ],
-    ids=[
-        "list_arg",
-        "bare_path_arg",
-        "nothing_warns",
-        "image_cache_entry",
-        "images_root_fallback",
-        "explicit_entry_beats_root",
-        "explicit_config_path",
-    ],
-)
-def test_build_search_dirs(  # noqa: PLR0913, PLR0917
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    capture_logs: list[str],
-    image_dir: str | None,
-    config: str | None,
-    explicit_config_path: bool,  # noqa: FBT001
-    expected: str | None,
-    warns: bool,  # noqa: FBT001
-) -> None:
-    dirs = {"imgs": tmp_path / "imgs", "explicit": tmp_path / "explicit"}
-    root = tmp_path / "datasets"
-    for path in (*dirs.values(), root):
-        path.mkdir()
-    dirs["root"] = cache_dir_for_project(root, "proj")
-    cfg_path = tmp_path / "config.yaml"
-    if config is not None:
-        cfg_path.write_text(config.format(explicit=dirs["explicit"], root=root), encoding="utf-8")
-    ambient = tmp_path / "nonexistent.yaml" if explicit_config_path else cfg_path
-    monkeypatch.setenv("CVETA2_CONFIG", str(ambient))
-    choices: dict[str, list[str] | str] = {
-        "list": [str(dirs["imgs"])],
-        "bare": str(dirs["imgs"]),
-    }
-    arg = choices.get(image_dir or "")
-
-    result = build_search_dirs(arg, "proj", config_path=cfg_path if explicit_config_path else None)
-
-    assert result == ([] if expected is None else [dirs[expected].resolve()])
-    assert any("Не указан --image-dir" in m for m in capture_logs) is warns
+@pytest.mark.parametrize("multiple", [False, True])
+def test_build_search_dirs(tmp_path: Path, *, multiple: bool) -> None:
+    image_dir = tmp_path / "images"
+    image_dir.mkdir()
+    paths = [str(image_dir)] if multiple else str(image_dir)
+    assert build_search_dirs(paths, "proj") == [image_dir]
 
 
 def test_upload_searches_image_dir_then_every_readable_folder(tmp_path: Path) -> None:

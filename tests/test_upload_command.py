@@ -29,7 +29,6 @@ from tests.helpers import (
     assert_clean_s3_exit,
     client_with_api,
     make_cs_info,
-    write_config_yaml,
     write_split_config_yaml,
 )
 
@@ -336,9 +335,8 @@ def test_run_upload_assembles_the_whole_request(tmp_path: Path, isolated_config_
     the project fields.  ``b.jpg`` carries only ``person`` and ``e.jpg`` is
     listed in ``--in-progress``, so the label filter, the sentinel and the
     exclusions each change the image list.  Search dirs combine
-    ``--image-dir`` with the project's ``image_cache`` entry (keyed by the
-    project *name*), and segmentation and quality come from the config,
-    which uses non-default values.
+    ``--image-dir`` with the image directory under the shared cache folder.
+    Segmentation and quality use the upload defaults.
     """
     csv = tmp_path / "dataset.csv"
     csv.write_text(_RICH_DATASET, encoding="utf-8")
@@ -348,10 +346,8 @@ def test_run_upload_assembles_the_whole_request(tmp_path: Path, isolated_config_
     image_dir.mkdir()
     cache_dir = tmp_path / "cache"
     cache_dir.mkdir()
-    write_config_yaml(
-        isolated_config_path,
-        upload={"images_per_job": 7, "image_quality": 42},
-        image_cache={"proj": str(cache_dir)},
+    write_split_config_yaml(
+        isolated_config_path, project_ids={"proj": 7}, global_sections={"cache_folders": [str(cache_dir)]}
     )
     args = _upload_args(
         csv,
@@ -371,9 +367,9 @@ def test_run_upload_assembles_the_whole_request(tmp_path: Path, isolated_config_
     assert request.task_name == "t1"
     assert request.plan.image_names == ["a.jpg", "c.jpg"]
     assert request.plan.deleted_names == ["d.jpg"]
-    assert request.options.search_dirs == [image_dir.resolve(), cache_dir]
-    assert request.options.segment_size == 7
-    assert request.options.image_quality == 42
+    assert request.options.search_dirs == [image_dir.resolve(), cache_dir / "images" / "%empty" / "proj.7"]
+    assert request.options.segment_size == 100
+    assert request.options.image_quality == 100
     assert request.options.mark_all_deleted is True
     assert request.options.complete is True
     # Resuming is keyed on the dataset and the labels; a plain upload must

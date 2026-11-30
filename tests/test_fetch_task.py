@@ -16,7 +16,6 @@ from cveta2.adapters.config.settings import (
     CvatConfig,
     IgnoreConfig,
     IgnoredTask,
-    ImageCacheConfig,
     _parse_ignore_entry,
 )
 from cveta2.adapters.execution.concurrency import run_concurrent
@@ -538,21 +537,15 @@ class TestResolveImagesDir:
         images_dir = tmp_path / "images"
         args = argparse.Namespace(no_images=False, images_dir=str(images_dir))
 
-        with patch(f"{_MODULE}.ImageCacheConfig.load"):
-            result = _resolve_images_dir(args, "project-x")
+        result = _resolve_images_dir(args, "project-x")
 
         assert result == images_dir.resolve()
 
     def test_cached_dir_from_config(self) -> None:
         """Returns cached directory from image cache config."""
         cached_path = Path("/data/images/project-x")
-        ic_cfg = ImageCacheConfig(projects={"project-x": cached_path})
         args = argparse.Namespace(no_images=False, images_dir=None)
-
-        with patch(
-            f"{_MODULE}.ImageCacheConfig.load",
-            return_value=ic_cfg,
-        ):
+        with patch(f"{_MODULE}.resolve_images_cache_dir", return_value=cached_path):
             result = _resolve_images_dir(args, "project-x")
 
         assert result == cached_path
@@ -562,10 +555,6 @@ class TestResolveImagesDir:
         args = argparse.Namespace(no_images=False, images_dir=None)
 
         with (
-            patch(
-                f"{_MODULE}.ImageCacheConfig.load",
-                return_value=ImageCacheConfig(),
-            ),
             patch(f"{_MODULE}.prompts_available", return_value=False),
             pytest.raises(Cveta2Error),
         ):
@@ -576,10 +565,6 @@ class TestResolveImagesDir:
         args = argparse.Namespace(no_images=False, images_dir=None)
 
         with (
-            patch(
-                f"{_MODULE}.ImageCacheConfig.load",
-                return_value=ImageCacheConfig(),
-            ),
             patch(f"{_MODULE}.prompts_available", return_value=True),
             patch(f"{_MODULE}.interactive.path", return_value=None),
         ):
@@ -587,29 +572,22 @@ class TestResolveImagesDir:
 
         assert result is None
 
-    def test_interactive_prompt_saves_config(self, tmp_path: Path) -> None:
-        """Interactive mode saves the entered path to image cache config."""
+    def test_interactive_prompt_is_for_one_run(self, tmp_path: Path, isolated_config_path: Path) -> None:
+        """Interactive mode uses the entered path for this run."""
         entered_path = str(tmp_path / "entered")
         args = argparse.Namespace(no_images=False, images_dir=None)
-        ic_cfg = ImageCacheConfig()
 
         with (
-            patch(
-                f"{_MODULE}.ImageCacheConfig.load",
-                return_value=ic_cfg,
-            ),
             patch(f"{_MODULE}.prompts_available", return_value=True),
             patch(
                 f"{_MODULE}.interactive.path",
                 return_value=Path(entered_path).resolve(),
             ),
-            patch(f"{_MODULE}.ImageCacheConfig.save") as mock_save,
         ):
             result = _resolve_images_dir(args, "project-x")
 
         assert result == Path(entered_path).resolve()
-        mock_save.assert_called_once_with()
-        assert ic_cfg.get_cache_dir("project-x") == Path(entered_path).resolve()
+        assert not isolated_config_path.exists()
 
 
 # ---------------------------------------------------------------------------

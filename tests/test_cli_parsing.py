@@ -251,11 +251,7 @@ _PARSE_CASES: list[tuple[list[str], dict[str, object]]] = [
     ),
     (["doctor"], {"command": "doctor", "cache": False}),
     (["doctor", "--cache"], {"command": "doctor", "cache": True}),
-    (
-        ["setup", "--global", "-p", "retail", "--empty-class", "1", "--empty-class", "2"],
-        {"global_scope": True, "project": "retail", "empty_classes": [1, 2]},
-    ),
-    (["setup", "--unset", "sync-root", "s3-root"], {"unset": ["sync-root", "s3-root"]}),
+    (["setup"], {"command": "setup"}),
     (
         ["verify", "in", "--clearml-project", "P"],
         {"input": "in", "clearml_project": "P", "clean": False, "no_clean": False},

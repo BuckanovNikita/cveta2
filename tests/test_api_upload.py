@@ -20,7 +20,6 @@ from tests.helpers import (
     csv_row,
     fake_connection,
     make_cs_info,
-    write_config_yaml,
     write_dataset_csv,
     write_split_config_yaml,
 )
@@ -134,10 +133,7 @@ class TestUploadApi:
         and jobs are left alone.
         """
         fake = normal_fake
-        config = write_config_yaml(
-            tmp_path / "upload.yaml",
-            upload={"images_per_job": 3, "image_quality": 55},
-        )
+        config = tmp_path / "absent.yaml"
         api, connection = _scoped(
             fake,
             cloud_storage=make_cs_info(cs_id=7, bucket="b", prefix="images"),
@@ -155,8 +151,8 @@ class TestUploadApi:
         assert spec.project_id == fake.project.id
         assert spec.name == "api-upload"
         assert spec.cloud_storage_id == 7
-        assert spec.segment_size == 3
-        assert spec.image_quality == 55
+        assert spec.segment_size == 100
+        assert spec.image_quality == 100
         assert spec.server_files == [
             "images/a.jpg",
             "images/b.jpg",
@@ -244,25 +240,6 @@ class TestUploadApi:
         assert api.writes.job_updates == [
             (result.task_id, "acceptance", "completed"),
         ]
-
-    def test_api_upload_warns_once_for_ignored_personal_paths(
-        self, normal_fake: "LoadedFixtures", tmp_path: "Path", isolated_config_path: "Path", capture_logs: list[str]
-    ) -> None:
-        a = tmp_path / "a"
-        a.mkdir()
-        write_split_config_yaml(
-            isolated_config_path,
-            project_ids={normal_fake.project.name: normal_fake.project.id},
-            cache={"images_root": "/sentinel-root/images"},
-            global_sections={"cache_folders": [str(a)]},
-        )
-        _api, connection = _scoped(normal_fake, cloud_storage=make_cs_info(cs_id=7, bucket="b", prefix="images"))
-
-        cveta2.upload(self._dataset(tmp_path), project=normal_fake.project.id, name="t", connection=connection)
-
-        leftovers = [m for m in capture_logs if "(cache_folders):" in m]
-        assert len(leftovers) == 1
-        assert "/sentinel-root" not in leftovers[0]
 
     def test_api_upload_searches_the_project_directory_of_a_shared_cache_folder(
         self, normal_fake: "LoadedFixtures", tmp_path: "Path", isolated_config_path: "Path"
@@ -387,10 +364,12 @@ class TestUploadApi:
         if ``Connection.config_path`` reaches the lookup.
         """
         fake = normal_fake
-        cached = tmp_path / "cached"
-        cached.mkdir()
+        cached = tmp_path / "images" / "%empty" / f"{fake.project.name}.{fake.project.id}"
+        cached.mkdir(parents=True)
         (cached / "b.jpg").write_bytes(b"jpeg")
-        config = write_config_yaml(tmp_path / "images.yaml", image_cache={fake.project.name: str(cached)})
+        config = write_split_config_yaml(
+            tmp_path / "images.yaml", project_ids={}, global_sections={"cache_folders": [str(tmp_path)]}
+        )
         _api, connection = _scoped(
             fake,
             cloud_storage=make_cs_info(cs_id=7, bucket="b", prefix="images"),

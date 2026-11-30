@@ -7,7 +7,6 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any
 
 import pytest
-import yaml
 
 from cveta2.adapters.config.settings import CvatConfig, NetworkConfig
 from cveta2.adapters.execution.concurrency import Workers, configure_workers
@@ -17,7 +16,6 @@ from cveta2.composition.runtime import configure_data_timeout, configure_network
 
 if TYPE_CHECKING:
     from collections.abc import Generator
-    from pathlib import Path
 
 
 # ---------------------------------------------------------------------------
@@ -93,37 +91,6 @@ def test_host_trailing_slash_stripped(raw_host: str, expected: str) -> None:
 # ---------------------------------------------------------------------------
 # save_to_file persistence
 # ---------------------------------------------------------------------------
-
-
-def test_save_to_file_persists_timeout(tmp_path: Path) -> None:
-    cfg = CvatConfig(host="https://x.example", request_timeout=45.0)
-    path = cfg.save_to_file(tmp_path / "config.yaml")
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    assert data["cvat"]["request_timeout"] == 45.0
-
-
-def test_save_to_file_omits_unset_timeout(tmp_path: Path) -> None:
-    cfg = CvatConfig(host="https://x.example")
-    path = cfg.save_to_file(tmp_path / "config.yaml")
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    assert "request_timeout" not in data["cvat"]
-
-
-def test_saved_timeout_roundtrips_through_load(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    for var in (
-        "CVAT_HOST",
-        "CVAT_ORGANIZATION",
-        "CVAT_USERNAME",
-        "CVAT_PASSWORD",
-        "CVETA2_DATA_TIMEOUT",
-    ):
-        monkeypatch.delenv(var, raising=False)
-    cfg_path = tmp_path / "config.yaml"
-    CvatConfig(host="https://x.example", request_timeout=45.0).save_to_file(cfg_path)
-    assert CvatConfig.load(config_path=cfg_path).request_timeout == 45.0
 
 
 # ---------------------------------------------------------------------------

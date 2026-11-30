@@ -30,7 +30,6 @@ from cveta2.adapters.files.dataset import read_text_utf8, write_text_utf8
 from cveta2.adapters.files.materialization import _link_or_copy
 from cveta2.application.use_cases.convert.common import _SizeCache
 from cveta2.composition.conversion import (
-    _build_search_dirs,
     _conversion_sources,
     convert_from_yolo,
     convert_to_coco,
@@ -287,41 +286,6 @@ class TestUtf8FileHelpers:
         write_text_utf8(path, text)
         assert path.read_bytes() == text.encode("utf-8")
         assert read_text_utf8(path) == text
-
-
-class TestBuildSearchDirs:
-    """Tests for combining --image-dir args with the image-cache config."""
-
-    @staticmethod
-    def _write_image_cache(config_path: Path, projects: dict[str, Path]) -> None:
-        config_path.write_text(
-            yaml.dump({"image_cache": {k: str(v) for k, v in projects.items()}}),
-            encoding="utf-8",
-        )
-
-    @pytest.mark.parametrize(
-        ("cache", "explicit_names", "expected"),
-        [
-            pytest.param(["c1", "c2"], ["given"], ["given", "c1", "c2"], id="append"),
-            pytest.param(["shared"], ["shared"], ["shared"], id="dedupe"),
-            pytest.param(["c1"], None, ["c1"], id="cache-only"),
-        ],
-    )
-    def test_cache_dirs_follow_the_explicit_ones(
-        self,
-        tmp_path: Path,
-        isolated_config_path: Path,
-        cache: list[str],
-        explicit_names: list[str] | None,
-        expected: list[str],
-    ) -> None:
-        """Configured cache dirs are appended after --image-dir, without repeats."""
-        self._write_image_cache(
-            isolated_config_path,
-            {f"p{i}": tmp_path / name for i, name in enumerate(cache)},
-        )
-        explicit = None if explicit_names is None else [tmp_path / name for name in explicit_names]
-        assert _build_search_dirs(explicit) == [tmp_path / name for name in expected]
 
 
 _NOT_ROOT = pytest.mark.skipif(not hasattr(os, "getuid") or os.getuid() == 0, reason="root ignores permissions")
@@ -789,12 +753,12 @@ class TestSharedCacheFolderSearch:
         with pytest.raises(Cveta2Error, match="не найдено 1 изображений"):
             convert_to_yolo(csv, tmp_path / "out")
 
-    def test_global_file_without_folders_keeps_the_personal_search(
+    def test_global_file_without_folders_searches_explicit_directories(
         self, tmp_path: Path, isolated_config_path: Path
     ) -> None:
         legacy = tmp_path / "legacy"
         write_split_config_yaml(isolated_config_path, project_ids={"p": 1}, image_cache={"p": str(legacy)})
-        assert _conversion_sources([tmp_path / "d"]) == ([tmp_path / "d", legacy], [], False)
+        assert _conversion_sources([tmp_path / "d"]) == ([tmp_path / "d"], [], False)
 
 
 class TestFindImageByStem:

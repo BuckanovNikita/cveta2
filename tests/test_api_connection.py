@@ -40,7 +40,7 @@ class TestOpenConnection:
             lambda *_a, **_k: cveta2.CvatConfig(),
         )
         with (
-            pytest.raises(MissingHostError, match="CVAT_HOST"),
+            pytest.raises(MissingHostError, match=r"cvat.host"),
             _open(None),
         ):
             pytest.fail("must not yield")

@@ -5,8 +5,14 @@ project=$(cd "$(dirname "$0")/.." && pwd)
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 cd "$scratch"
-unset PYTHONPATH MYPYPATH CVETA2_GLOBAL_CONFIG CVAT_HOST CVAT_USERNAME CVAT_PASSWORD CVAT_ORGANIZATION
+unset PYTHONPATH MYPYPATH
 export CVETA2_CONFIG="$scratch/personal.yaml"
+export CVETA2_GLOBAL_CONFIG="$scratch/global.yaml"
+export CVAT_HOST="https://unreachable.invalid" CVAT_ORGANIZATION="obsolete"
+export CVETA2_PROJECT_CONFIG="$scratch/missing.yaml" CVETA2_CLEARML="obsolete"
+export CVAT_USERNAME="wheel-user" CVAT_PASSWORD="wheel-password"
+printf 'schema_version: 1\ncvat:\n  host: https://team.example\n  organization: team\nprojects: {}\n' > "$CVETA2_GLOBAL_CONFIG"
+
 
 # By default uv build creates the sdist first, then builds the wheel from it.
 uv build "$project" --out-dir "$scratch/dist"
@@ -20,6 +26,7 @@ for version in 3.12 3.13; do
     "$python" -Ic 'from importlib.metadata import requires; print(*requires("cveta2"), sep="\n")' > requirements.txt
     uv pip install --python "$python" --resolution lowest-direct -r requirements.txt
     uv pip check --python "$python"
+    venv/bin/cveta2 doctor >/dev/null
     venv/bin/cveta2 --help >/dev/null
     "$python" -Im cveta2 --help >/dev/null
     "$python" -Ic 'from importlib.metadata import version; print(version("cveta2"))' > expected-version
@@ -36,7 +43,9 @@ from PIL import Image
 import cveta2
 
 assert files("cveta2").joinpath("py.typed").is_file()
-assert cveta2.CvatConfig.load().host == "http://localhost:8080"
+config = cveta2.CvatConfig.load()
+assert (config.host, config.organization) == ("https://team.example", "team")
+assert (config.username, config.password) == ("wheel-user", "wheel-password")
 image = Path("frame.png")
 Image.new("RGB", (80, 40)).save(image)
 csv = Path("dataset.csv")

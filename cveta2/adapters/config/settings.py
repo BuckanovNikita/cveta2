@@ -1,23 +1,21 @@
 """Configuration loading with priority: env > config file > preset > defaults."""
 
-import importlib.resources
 import os
 import stat
 import sys
 from pathlib import Path
 from typing import ClassVar, NamedTuple, Self, override
 
-import yaml
 from loguru import logger
 from pydantic import BaseModel, Field, PrivateAttr, field_validator
 
 from cveta2.adapters.config.cache_locations import resolve_cache_locations
 from cveta2.adapters.config.project import (
-    config_yaml_bytes,
     optional_global_config,
-    optional_project_config,
-    require_current_layout,
-    write_personal_file,
+    read_global_file,
+    read_personal,
+    saved_reference,
+    selected_project_path,
     write_shared_project_fields,
 )
 from cveta2.adapters.files.cache_folders import folder_state
@@ -29,8 +27,6 @@ from cveta2.application.settings import (
 from cveta2.domain.cache_folders import encode_cache_component
 from cveta2.domain.configuration.models import (
     ConfigurationError,
-    CvatIdentity,
-    MigrationRequired,
     ProjectConfig,
     ProjectDefinition,
 )
@@ -42,8 +38,6 @@ from cveta2.domain.errors import (
 
 CONFIG_DIR = Path.home() / ".config" / "cveta2"
 CONFIG_PATH = CONFIG_DIR / "config.yaml"
-# Personal files whose leftover CVAT address was already reported in this process.
-_ADDRESS_WARNED: set[Path] = set()
 
 
 def _env_flag(name: str, expected: str) -> bool:
@@ -123,48 +117,11 @@ def get_projects_cache_path(config_path: Path | None = None) -> Path:
     return get_config_path(config_path).parent / "projects.yaml"
 
 
-def _load_preset_data() -> dict[str, object]:
-    """Load the bundled preset YAML and return raw dict."""
-    ref = importlib.resources.files("cveta2.presets").joinpath("default.yaml")
-    data = yaml.safe_load(ref.read_bytes())
-    if isinstance(data, dict):
-        return data
-    return {}
-
-
-def _load_raw_yaml(path: Path) -> dict[str, object]:
-    """Load a YAML file and return its top-level mapping (or empty dict)."""
+def _attached_to_host(reference: Path, host: str) -> bool:
     try:
-        if not path.is_file():
-            return {}
-        content = path.read_bytes()
-    except OSError as error:
-        raise Cveta2Error(f"Не удалось прочитать конфигурацию {path}: {type(error).__name__}.") from error
-    try:
-        data = yaml.safe_load(content) or {}
-    except yaml.YAMLError as e:
-        details = type(e).__name__
-        if isinstance(e, yaml.MarkedYAMLError):
-            mark = e.problem_mark or e.context_mark
-            if mark is not None:
-                details += f", строка {mark.line + 1}, столбец {mark.column + 1}"
-        raise Cveta2Error(f"Ошибка чтения YAML-конфигурации {path}: {details}.") from e
-    if not isinstance(data, dict):
-        logger.warning(f"Invalid config format in {path}; expected mapping.")
-        return {}
-    return data
-
-
-def _write_raw_yaml(path: Path, data: dict[str, object]) -> None:
-    """Atomically write *data* as owner-only UTF-8 YAML, creating the config directory.
-
-    The personal file holds the CVAT password, so it is never group- or
-    world-readable, and a failed write keeps the previous file intact.
-    """
-    try:
-        write_personal_file(path, config_yaml_bytes(data))
-    except OSError as error:
-        raise Cveta2Error(f"Не удалось записать конфигурацию {path}: {type(error).__name__}.") from error
+        return read_global_file(reference).cvat.host == host
+    except (ConfigurationError, OSError):
+        return False
 
 
 def _restrict_to_owner(path: Path) -> None:
@@ -243,6 +200,8 @@ def _split_cache_policy(
     values["projects"] = (
         {name: fields for name, fields in projects.items() if fields} if isinstance(projects, dict) else {}
     )
+    if any(values.values()):
+        raise ConfigurationError("Cache directories belong in the global cache_folders list.")
     return changes
 
 
@@ -267,7 +226,7 @@ def _snapshot_values(changes: dict[str, dict[str, object]], snapshot: ProjectCon
 class _SharedBaseline(NamedTuple):
     """What a section saw when it last loaded or saved shared policy."""
 
-    snapshot: ProjectConfig  # the raw global file: never carries a local override
+    snapshot: ProjectConfig
     section: object  # the section's own serialized form
 
 
@@ -323,7 +282,6 @@ class SectionConfig(BaseModel):
     """
 
     section_key: ClassVar[str]
-    save_log: ClassVar[str] = "Config saved to {path}"
     # Shared policy as of the last load/save, so a save writes only this
     # instance's edits (see ``_save_shared_section``).
     _shared_baseline: _SharedBaseline | None = PrivateAttr(default=None)
@@ -352,15 +310,11 @@ class SectionConfig(BaseModel):
     def load(cls, config_path: Path | None = None, *, project_path: Path | None = None) -> Self:
         """Load this section from the config YAML (defaults when absent)."""
         path = get_config_path(config_path)
-        personal = _load_raw_yaml(path)
-        effective = optional_project_config(path, project_path)
-        raw_global = optional_global_config(path, project_path)
-        raw = personal.get(cls.section_key)
-        if effective is not None:
-            raw = _shared_section(cls.section_key, raw, effective)
+        shared = optional_global_config(path, project_path)
+        raw = _shared_section(cls.section_key, None, shared) if shared is not None else None
         section = cls.model_validate(cls._wrap_raw(raw)) if isinstance(raw, dict) else cls()
-        if raw_global is not None:
-            section._remember_shared(raw_global)  # noqa: SLF001 - this factory owns the snapshot
+        if shared is not None:
+            section._remember_shared(shared)  # noqa: SLF001 - this factory owns the snapshot
         return section
 
     def project_keys(self, name: str, project_id: int | None) -> tuple[str, ...]:
@@ -381,40 +335,22 @@ class SectionConfig(BaseModel):
             )
         return keys[0]
 
-    def _remember_shared(self, raw: ProjectConfig) -> None:
-        """Keep the raw global file as the baseline of later team writes."""
-        self._shared_baseline = _SharedBaseline(raw, self._to_raw())
+    def _remember_shared(self, shared: ProjectConfig) -> None:
+        """Keep the loaded project policy as the baseline of later team writes."""
+        self._shared_baseline = _SharedBaseline(shared, self._to_raw())
 
     def save(self, config_path: Path | None = None) -> Path:
-        """Update only this section of the config YAML, keeping the rest."""
+        """Save explicit team-owned policy edits without writing a personal setting."""
         path = get_config_path(config_path)
-        existing = _load_raw_yaml(path)
-        serialized = self._to_raw()
-        shared = optional_project_config(path)
-        if shared is not None:
-            serialized = _save_shared_section(path, self.section_key, serialized, shared, self._shared_baseline)
-            refreshed = optional_global_config(path)
-            if refreshed is not None:
-                self._remember_shared(refreshed)
-            if self.section_key in {"sync_roots", "ignore"}:
-                return path
-        elif self.section_key in {"sync_roots", "ignore"} and serialized:
-            raise MigrationRequired(
-                "Project policy requires shared configuration; attach it with setup --global-config"
-            )
-        elif self.section_key == "cache" and isinstance(serialized, dict):
-            projects = serialized.get("projects", {})
-            if isinstance(projects, dict) and any(
-                isinstance(fields, dict) and set(fields) & {"ignored_prefix", "task_cache_s3"}
-                for fields in projects.values()
-            ):
-                raise MigrationRequired("Shared cache policy requires a shared project configuration")
-        if serialized is None:
-            existing.pop(self.section_key, None)
-        else:
-            existing[self.section_key] = serialized
-        _write_raw_yaml(path, existing)
-        logger.info(self.save_log.format(path=path))
+        if self.section_key not in {"ignore", "sync_roots", "cache"}:
+            raise ConfigurationError("Personal settings cannot be saved. Run cveta2 setup.")
+        shared = optional_global_config(path)
+        if shared is None:
+            raise ConfigurationError("Team project settings require a global file. Run cveta2 setup.")
+        _save_shared_section(path, self.section_key, self._to_raw(), shared, self._shared_baseline)
+        refreshed = optional_global_config(path)
+        if refreshed is not None:
+            self._remember_shared(refreshed)
         return path
 
 
@@ -478,8 +414,11 @@ class CvatConfig(BaseModel):
 
         An older personal layout raises :class:`MigrationRequired`; the file is not changed.
         """
-        require_current_layout(path)
-        cfg = cls._from_cvat_section(_load_raw_yaml(path))
+        return cls._from_personal(read_personal(path), path)
+
+    @classmethod
+    def _from_personal(cls, raw: dict[str, object], path: Path) -> Self:
+        cfg = cls._from_cvat_section(raw)
         cfg._source_path = path  # noqa: SLF001 - this factory owns the model source
         if cfg.password:
             _restrict_to_owner(path)
@@ -494,8 +433,6 @@ class CvatConfig(BaseModel):
     def from_env(cls) -> Self:
         """Build config from environment variables."""
         return cls(
-            host=os.environ.get("CVAT_HOST", ""),
-            organization=os.environ.get("CVAT_ORGANIZATION"),
             username=os.environ.get("CVAT_USERNAME"),
             password=os.environ.get("CVAT_PASSWORD"),
             request_timeout=_parse_timeout_env(os.environ.get("CVETA2_DATA_TIMEOUT")),
@@ -521,72 +458,22 @@ class CvatConfig(BaseModel):
 
     @classmethod
     def load(cls, config_path: Path | None = None, *, project_path: Path | None = None) -> "CvatConfig":
-        """Merge preset, file, and env: preset < file < env.
-
-        With a global file selected, its CVAT address wins; a leftover personal
-        address is reported once per personal file in a process.
-        """
-        preset_data = _load_preset_data()
-        preset_cfg = cls._from_cvat_section(preset_data)
+        """Load the selected identity and use saved credentials only for their attached server."""
         path = get_config_path(config_path)
-        file_cfg = cls.from_file(path)
-        env_cfg = cls.from_env()
-        shared = optional_project_config(path, project_path)
-        if shared is not None:
-            identity = shared.cvat
-            if (env_cfg.host and env_cfg.host != identity.host) or (
-                env_cfg.organization is not None and env_cfg.organization != identity.organization
-            ):
-                raise ConfigurationError(
-                    "CVAT identity environment overrides conflict with shared project configuration"
-                )
-            if (file_cfg.host or file_cfg.organization) and path not in _ADDRESS_WARNED:
-                _ADDRESS_WARNED.add(path)
-                logger.warning(
-                    f"В личном файле {path} задан адрес CVAT (cvat.host, cvat.organization), но выбрана общая "
-                    "конфигурация: используется её адрес. Убрать адрес из личного файла: "
-                    "cveta2 setup --global-config PATH, если адреса совпадают; "
-                    "иначе удалите ключи cvat.host и cvat.organization вручную."
-                )
-            file_cfg = file_cfg.model_copy(update={"host": identity.host, "organization": identity.organization})
-            env_cfg = env_cfg.model_copy(update={"host": "", "organization": None})
-        return preset_cfg.merge(file_cfg).merge(env_cfg)
-
-    @classmethod
-    def for_address(cls, config_path: Path | None, identity: CvatIdentity) -> "CvatConfig":
-        """Build the configuration of a login at the CVAT address *identity*.
-
-        Credentials and the timeout come from the personal file, then the
-        environment. Neither the bundled preset nor any global file is read,
-        so this works before the global file exists and while another one is
-        attached.
-        """
-        personal = cls.from_file(get_config_path(config_path)).merge(cls.from_env())
-        return personal.model_copy(update={"host": identity.host, "organization": identity.organization})
+        raw = read_personal(path)
+        saved = saved_reference(raw, path)
+        selected = selected_project_path(project_path, saved)
+        cfg = cls._from_personal(raw, path)
+        if selected is not None:
+            identity = read_global_file(selected).cvat
+            if saved is not None and saved.resolve() != selected and not _attached_to_host(saved, identity.host):
+                cfg = cfg.model_copy(update={"username": None, "password": None})
+            cfg = cfg.model_copy(update={"host": identity.host, "organization": identity.organization})
+        return cfg.merge(cls.from_env())
 
     def save_to_file(self, path: Path = CONFIG_PATH) -> Path:
-        """Write config to a YAML file, preserving all non-``cvat`` sections."""
-        existing_data = _load_raw_yaml(path)
-
-        shared = optional_project_config(path)
-        if shared is not None and (self.host != shared.cvat.host or self.organization != shared.cvat.organization):
-            raise ConfigurationError("CVAT identity must be changed in shared project configuration")
-        # An empty host is never written: readers treat it as absent, so the key would only add noise.
-        cvat_data: dict[str, str | float] = {"host": self.host} if shared is None and self.host else {}
-        if self.organization and shared is None:
-            cvat_data["organization"] = self.organization
-        if self.username:
-            cvat_data["username"] = self.username
-        if self.password:
-            cvat_data["password"] = self.password
-        if self.request_timeout is not None:
-            cvat_data["request_timeout"] = self.request_timeout
-
-        output: dict[str, object] = {"cvat": cvat_data}
-        output.update((key, value) for key, value in existing_data.items() if key != "cvat")
-        _write_raw_yaml(path, output)
-        logger.info(f"Config saved to {path}")
-        return path
+        """Direct callers to the verified credential writer."""
+        raise ConfigurationError(f"To update credentials in {path}, run cveta2 setup.")
 
     def require_credentials(self) -> Self:
         """Return self when credentials are present; raise otherwise.
@@ -602,9 +489,7 @@ class CvatConfig(BaseModel):
         if self.username and self.password:
             return self
         raise MissingCredentialsError(
-            f"Учётные данные CVAT не настроены. Задайте CVAT_USERNAME и "
-            f"CVAT_PASSWORD или заполните cvat.username/password в "
-            f"{self._source_path or get_config_path()}."
+            "Учётные данные CVAT не настроены. Задайте CVAT_USERNAME и CVAT_PASSWORD или запустите cveta2 setup."
         )
 
 
@@ -628,7 +513,6 @@ class ImageCacheConfig(_ProjectsSection):
     """
 
     section_key: ClassVar[str] = "image_cache"
-    save_log: ClassVar[str] = "Image cache config saved to {path}"
 
     projects: dict[str, Path] = Field(default_factory=dict)
 
@@ -654,7 +538,6 @@ class CacheConfig(SectionConfig):
     """
 
     section_key: ClassVar[str] = "cache"
-    save_log: ClassVar[str] = "Cache config saved to {path}"
 
     images_root: Path | None = None
     tasks_root: Path | None = None
@@ -803,7 +686,6 @@ class SyncRootsConfig(_ProjectsSection):
     """
 
     section_key: ClassVar[str] = "sync_roots"
-    save_log: ClassVar[str] = "Sync roots config saved to {path}"
 
     projects: dict[str, str] = Field(default_factory=dict)
 
@@ -827,7 +709,6 @@ class IgnoreConfig(_ProjectsSection):
     """
 
     section_key: ClassVar[str] = "ignore"
-    save_log: ClassVar[str] = "Ignore config saved to {path}"
 
     projects: dict[str, list[IgnoredTask]] = Field(default_factory=dict)
 
@@ -945,28 +826,18 @@ class NetworkConfig(SectionConfig):
     retry_max_wait: float = Field(default=30.0, gt=0)
 
     @classmethod
-    def resolve(
-        cls, config_path: Path | None = None, *, project_path: Path | None = None, personal_only: bool = False
-    ) -> Self:
-        """Load the section, then let environment variables override it.
+    def resolve(cls, config_path: Path | None = None, *, project_path: Path | None = None) -> Self:
+        """Resolve per-run network controls over the validated defaults."""
+        return cls.load(config_path, project_path=project_path).with_environment()
 
-        ``SectionConfig.load`` reads the config file only; these knobs are
-        the ones an operator wants to change for a single run on a slow or
-        rate-limited link, so they get an env override too.
-
-        With *personal_only* the base is the personal file's own ``network``
-        section: no global file is read, selected or attached.
-        """
-        if personal_only:
-            section = _load_raw_yaml(get_config_path(config_path)).get(cls.section_key)
-            base = cls.model_validate(section) if isinstance(section, dict) else cls()
-        else:
-            base = cls.load(config_path, project_path=project_path)
-        return cls(
-            s3_workers=_parse_int_env("CVETA2_S3_WORKERS") or base.s3_workers,
-            cvat_workers=_parse_int_env("CVETA2_CVAT_WORKERS") or base.cvat_workers,
-            retry_attempts=_parse_int_env("CVETA2_RETRY_ATTEMPTS", minimum=2) or base.retry_attempts,
-            retry_max_wait=base.retry_max_wait,
+    def with_environment(self) -> Self:
+        """Apply the supported worker and retry controls to this baseline."""
+        return self.model_copy(
+            update={
+                "s3_workers": _parse_int_env("CVETA2_S3_WORKERS") or self.s3_workers,
+                "cvat_workers": _parse_int_env("CVETA2_CVAT_WORKERS") or self.cvat_workers,
+                "retry_attempts": _parse_int_env("CVETA2_RETRY_ATTEMPTS", minimum=2) or self.retry_attempts,
+            }
         )
 
 
