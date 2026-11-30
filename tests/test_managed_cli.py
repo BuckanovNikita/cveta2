@@ -263,3 +263,35 @@ def test_publish_passes_force_resplit(
     monkeypatch.setattr(managed_datasets, "publish_dataset", publish)
     main(["dataset", "publish", str(tmp_path), *flags])
     assert [call["force_resplit"] for call in calls] == [force_resplit]
+
+
+_PROGRESS_FETCH = """
+import sys
+from loguru import logger
+from cveta2.adapters.execution.concurrency import run_concurrent
+from cveta2.interfaces import managed_datasets
+from cveta2.interfaces.cli import main
+
+def noisy_fetch(*_args, **_options):
+    run_concurrent([1], lambda x: x, max_workers=1, catch=(), desc="Reading tasks", unit="task")
+    logger.info("progress-sentinel-7f3")
+    return {"directory": "d", "rows": 0}
+
+managed_datasets.fetch_dataset = noisy_fetch
+main(["dataset", "fetch", "combined", "--output-dir", sys.argv[1], "--json"])
+"""
+
+
+def test_dataset_fetch_json_keeps_progress_off_stdout(tmp_path: Path) -> None:
+    result = subprocess.run(  # noqa: S603 - run the local CLI with a fetch double that reports progress.
+        [sys.executable, "-c", _PROGRESS_FETCH, str(tmp_path / "out")],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {"directory": "d", "rows": 0}
+    assert "progress-sentinel-7f3" not in result.stdout
+    assert "Reading tasks" not in result.stdout
+    assert "progress-sentinel-7f3" in result.stderr

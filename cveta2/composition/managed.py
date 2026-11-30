@@ -238,6 +238,7 @@ def fetch_dataset(
     project_config: Path | None = None,
 ) -> dict[str, Any]:
     """Capture every source and preserve independent original evidence."""
+    started = time.monotonic()
     path, config = _selection(config_path, project_config)
     definition = dataset_definition(config, name)
     records = HttpClassApi().fetch(definition.api_url)
@@ -276,6 +277,7 @@ def fetch_dataset(
     # Only a managed latest version is read for classes, like for the lineage above.
     managed_metadata = metadata if metadata is not None and metadata.managed is not None else None
     excluded, missing = _warn_coverage(definition, records, managed_metadata, frame)
+    logger.info(f"Выгрузка завершена: прошло {time.monotonic() - started:.1f} с")
     return {
         "directory": str(output_dir),
         "rows": len(frame),

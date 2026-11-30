@@ -1933,3 +1933,33 @@ def test_prepared_metadata_with_credentials_is_refused_without_printing_them(
         api.publish_dataset(prepared, **workflow.options)
     assert "se/cret" not in str(caught.value)
     assert workflow.clearml.publications == []
+
+
+def test_fetch_reports_saved_files_and_total_time(
+    workflow: Workflow, tmp_path: Path, capture_info_logs: list[str]
+) -> None:
+    out = tmp_path / "out"
+    api.fetch_dataset("combined", output_dir=out, **workflow.options)
+    csv_prefix = f"Dataset CSV saved to {out / 'dataset.csv'} ("
+    snapshot_line = f"Source snapshot saved to {out / 'source-snapshot.yaml'}"
+    csv_saved = [i for i, line in enumerate(capture_info_logs) if line.startswith(csv_prefix)]
+    snapshot_saved = [i for i, line in enumerate(capture_info_logs) if line == snapshot_line]
+    finished = re.compile(r"Выгрузка завершена: прошло \d+\.\d с")
+    done = [i for i, line in enumerate(capture_info_logs) if finished.fullmatch(line)]
+    assert csv_saved
+    assert snapshot_saved
+    assert done
+    assert done[-1] > csv_saved[-1]
+    assert done[-1] > snapshot_saved[-1]
+
+
+def test_a_failed_fetch_reports_no_saved_files(
+    workflow: Workflow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_info_logs: list[str]
+) -> None:
+    def boom(_task_id: int) -> object:
+        raise ManagedError("boom")
+
+    monkeypatch.setattr(workflow.cvat, "get_task_annotations", boom)
+    with pytest.raises(ManagedError):
+        api.fetch_dataset("combined", output_dir=tmp_path / "out", **workflow.options)
+    assert not any("saved to" in line or "Выгрузка завершена" in line for line in capture_info_logs)

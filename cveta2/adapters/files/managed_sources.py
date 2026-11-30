@@ -9,9 +9,11 @@ from tempfile import TemporaryDirectory
 
 import pandas as pd
 import yaml
+from loguru import logger
 from pydantic import ValidationError
 
 from cveta2.adapters.files.bundle import _yaml
+from cveta2.adapters.files.dataset import log_saved_csv
 from cveta2.adapters.files.verification import read_csv_bytes
 from cveta2.domain.bundle.preparation import SOURCE_NAMES
 from cveta2.domain.managed.models import (
@@ -214,3 +216,5 @@ class LocalSourceFiles:
                 os.link(staged / "source-snapshot.yaml", directory / "source-snapshot.yaml")
         except OSError as error:
             raise ManagedError(f"Cannot export managed source candidate: {directory}") from error
+        log_saved_csv(frame, directory / "dataset.csv")
+        logger.info(f"Source snapshot saved to {directory / 'source-snapshot.yaml'}")

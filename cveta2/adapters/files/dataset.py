@@ -163,6 +163,11 @@ def save_csv(df: pd.DataFrame, path: Path) -> None:
     """Write *df* to *path* and log its ``CSV_LABELS`` name with row counts."""
     path.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(path, **CSV_WRITE_OPTIONS)
+    log_saved_csv(df, path)
+
+
+def log_saved_csv(df: pd.DataFrame, path: Path) -> None:
+    """Log that *df* is at *path*, under its ``CSV_LABELS`` name with row counts."""
     logger.info(f"{CSV_LABELS.get(path.name, path.name)} saved to {path} ({format_counts(df)})")
 
 
