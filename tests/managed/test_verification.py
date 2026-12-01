@@ -125,7 +125,9 @@ def test_preview_checks_current_draft_and_freezes_every_registry_number(
     assert result.errors_csv.is_file()
     assert result.preview_directory is not None
     inventory = yaml.safe_load((result.preview_directory / "tasks.yaml").read_bytes())
-    assert inventory["schema_version"] == 2
+    assert inventory["schema_version"] == 3
+    expected = json.loads((Path(__file__).parents[1] / "fixtures" / "class-api-sample.json").read_bytes())
+    assert inventory["classes"] == sorted(expected, key=lambda record: record["number"])
     assert "candidates" not in inventory
     preview = ManagedDataset.open(result.preview_directory)
     classes = preview.metadata.classes
@@ -363,3 +365,24 @@ def test_changed_source_order_requires_a_new_fetch_before_preview(draft: tuple[P
     assert not result.ready
     assert "dataset update --from-dir" in " ".join(result.blockers)
     assert not calls
+
+
+def test_publication_preview_reports_registry_rename_since_draft(draft: tuple[Path, list[str]]) -> None:
+    directory, _ = draft
+    dataset = ManagedDataset.open(directory)
+    first = dataset.verify(for_publish=True)
+    assert first.preview_directory is not None
+    snapshot = yaml.safe_load((first.preview_directory / "tasks.yaml").read_bytes())
+    record = next(entry for entry in snapshot["classes"] if entry["number"] == -1)
+    name = record["name"]
+    record["name"] = "Earlier name"
+    (directory / "tasks.yaml").write_text(yaml.safe_dump(snapshot, allow_unicode=True))
+
+    refreshed = dataset.verify(for_publish=True)
+
+    assert refreshed.ready
+    assert refreshed.preview_directory is not None
+    report = json.loads(refreshed.report_path.read_bytes())
+    assert report["changes"]["registry_changes"] == [f"#-1 name: 'Earlier name' → {name!r}"]
+    published = yaml.safe_load((refreshed.preview_directory / "tasks.yaml").read_bytes())
+    assert next(entry["name"] for entry in published["classes"] if entry["number"] == -1) == name

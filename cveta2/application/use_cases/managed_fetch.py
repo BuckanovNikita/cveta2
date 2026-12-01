@@ -16,6 +16,7 @@ from cveta2.domain.managed.merge import (
 )
 from cveta2.domain.managed.metadata import ManagedDefinition
 from cveta2.domain.managed.snapshot import (
+    REGISTRY_SNAPSHOT_VERSION,
     ExtendedTables,
     FetchSnapshot,
     ObservedObject,
@@ -56,6 +57,8 @@ def fetch_initial(
     definition: ManagedDefinition, reader: ManagedSourceReader, phase: Phase, options: FetchOptions, observed_at: str
 ) -> ManagedFetch:
     """Capture a complete inventory and merge its eligible source annotations."""
+    with phase("Чтение реестра классов"):
+        records = reader.fetch_registry(definition.api_url)
     inventory = []
     groups = []
     for index, selector in enumerate(definition.sources):
@@ -73,7 +76,8 @@ def fetch_initial(
         tables = extended_tables(groups, raw=options.raw)
         snapshot = FetchSnapshot(
             format="cveta2-managed-snapshot",
-            schema_version=2,
+            schema_version=REGISTRY_SNAPSHOT_VERSION,
+            classes=records,
             observed_at=observed_at,
             expected_parent=None,
             sources=inventory,

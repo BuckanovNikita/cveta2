@@ -6,6 +6,7 @@ from typing import Protocol
 
 import pandas as pd
 
+from cveta2.domain.class_registry import ApiClass
 from cveta2.domain.managed.metadata import ManagedSource
 from cveta2.domain.managed.snapshot import ObservedSource
 
@@ -16,6 +17,10 @@ class ManagedSourceReader(Protocol):
     @property
     def roots(self) -> Sequence[Sequence[Path]]:
         """Return ordered project cache directories inspected for this fetch."""
+        ...
+
+    def fetch_registry(self, url: str) -> list[ApiClass]:
+        """Fetch all current class records from the configured registry."""
         ...
 
     def inspect(self, source: ManagedSource) -> ObservedSource:

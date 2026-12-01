@@ -8,6 +8,7 @@ import pandas as pd
 from cveta2.application.ports.managed_progress import Phase
 from cveta2.application.ports.managed_sources import ManagedSourceReader
 from cveta2.application.use_cases.managed_fetch import extended_tables, fetch_source
+from cveta2.domain.class_registry import registry_differences
 from cveta2.domain.managed.merge import (
     FetchOptions,
     ManagedFetch,
@@ -18,6 +19,7 @@ from cveta2.domain.managed.merge import (
 )
 from cveta2.domain.managed.metadata import ManagedDatasetError, ManagedDefinition
 from cveta2.domain.managed.snapshot import (
+    REGISTRY_SNAPSHOT_VERSION,
     ExtendedTables,
     FetchSnapshot,
     ObservedObject,
@@ -60,7 +62,7 @@ class IncrementalFetch:
         old = self.prior.get(source.identity)
         if raw is None or not isinstance(source, ObservedProject) or not isinstance(old, ObservedProject):
             return fetch_source(self.reader, source, self.phase)
-        if (old.host, old.organization, old.labels_digest) != (source.host, source.organization, source.labels_digest):
+        if (old.host, old.organization) != (source.host, source.organization):
             return fetch_source(self.reader, source, self.phase)
         archived = {task.task_id: task for task in old.tasks}
         parts = []
@@ -96,14 +98,20 @@ class IncrementalFetch:
         self, sources: list[ObservedSource], rows: pd.DataFrame, tables: dict[str, pd.DataFrame]
     ) -> ManagedFetch:
         options = self.inputs.options
-        snapshot = FetchSnapshot(
-            format="cveta2-managed-snapshot",
-            schema_version=2,
-            observed_at=self.inputs.observed_at,
-            expected_parent=self.inputs.expected_parent,
-            sources=sources,
-            extended=ExtendedTables(raw=options.raw, save_tasks=options.save_tasks, archives=list(tables)),
-        )
+        with self.phase("Чтение реестра классов"):
+            records = self.reader.fetch_registry(self.inputs.definition.api_url)
+        changes = registry_differences(self.before.classes, records)
+        stage = "Снимок источников" + (" · " + "\n".join(changes) if changes else "")
+        with self.phase(stage):
+            snapshot = FetchSnapshot(
+                format="cveta2-managed-snapshot",
+                schema_version=REGISTRY_SNAPSHOT_VERSION,
+                classes=records,
+                observed_at=self.inputs.observed_at,
+                expected_parent=self.inputs.expected_parent,
+                sources=sources,
+                extended=ExtendedTables(raw=options.raw, save_tasks=options.save_tasks, archives=list(tables)),
+            )
         return ManagedFetch(rows, snapshot, tables)
 
     def run(self) -> ManagedFetch:

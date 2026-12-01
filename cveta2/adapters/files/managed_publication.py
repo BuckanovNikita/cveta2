@@ -58,7 +58,7 @@ def read_publication_parent(metadata: Path, annotations: Path) -> PublicationPar
 
 
 def _stage_payload(directory: Path, preview: Path, attempt: PublicationAttempt, phase: Phase) -> tuple[str, ...]:
-    if attempt.draft is None or attempt.definition is None or attempt.validation is None:
+    if attempt.draft is None or attempt.snapshot is None or attempt.definition is None or attempt.validation is None:
         return ("No verified publication payload is available.",)
     preview.mkdir()
     attempt.validation.clean.to_csv(preview / "dataset.csv", **CSV_WRITE_OPTIONS)
@@ -82,8 +82,8 @@ def _stage_payload(directory: Path, preview: Path, attempt: PublicationAttempt, 
                         issues = legacy_winner_findings(attempt.validation.clean, snapshot)
                         if issues:
                             return tuple(issue.message for issue in issues)
-                        inventory = snapshot.inventory().model_dump(mode="json", exclude_unset=True)
-                        content = yaml.safe_dump(inventory, sort_keys=False, allow_unicode=True).encode()
+                    inventory = attempt.snapshot.model_dump(mode="json", exclude_unset=True)
+                    content = yaml.safe_dump(inventory, sort_keys=False, allow_unicode=True).encode()
                 target.write_bytes(content)
     except ManagedDatasetError as error:
         return (str(error),)

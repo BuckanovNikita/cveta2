@@ -8,6 +8,7 @@ import pytest
 import yaml
 
 from cveta2 import ManagedDataset
+from cveta2.domain.class_registry import ApiClass
 from cveta2.domain.managed.metadata import CvatProjectSource, ManagedDatasetError, ManagedSource
 from cveta2.domain.managed.snapshot import ObservedObject, ObservedProject, ObservedSource
 from cveta2.domain.models import CSV_COLUMNS
@@ -53,6 +54,10 @@ class Sources:
         self.roots: list[tuple[Path, ...]] = []
         self.reads: list[int | str] = []
 
+    def fetch_registry(self, _url: str) -> list[ApiClass]:
+        """Return the registry independently of annotation transfers."""
+        return []
+
     def inspect(self, source: ManagedSource) -> ObservedSource:
         if isinstance(source, CvatProjectSource):
             tasks: list[dict[str, object]] = [
@@ -70,7 +75,6 @@ class Sources:
                     **source.model_dump(),
                     "host": "https://cvat.example",
                     "organization": None,
-                    "labels_digest": "labels",
                     "ignored_task_ids": [11],
                     "tasks": tasks,
                 }
@@ -122,7 +126,7 @@ def test_init_records_competing_sources_and_standalone_partitions(
     }
     assert rows.split.isna().all()
     snap = yaml.safe_load((output / "tasks.yaml").read_bytes())
-    assert snap["schema_version"] == 2
+    assert snap["schema_version"] == 3
     assert "candidates" not in snap
     assert all("frames" not in task for task in snap["sources"][1]["tasks"])
     assert {item["task_id"] for item in snap["sources"][1]["tasks"]} == {11, 12, 20, 21}

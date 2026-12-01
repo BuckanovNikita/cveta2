@@ -1,7 +1,5 @@
 """Bind managed source inventory and selective reads to CVAT and S3."""
 
-import hashlib
-import json
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, replace
@@ -10,6 +8,7 @@ from typing import TYPE_CHECKING
 
 import pandas as pd
 
+from cveta2.adapters.class_api.http import HttpClassApi
 from cveta2.adapters.config.cache_locations import resolve_cache_locations
 from cveta2.adapters.config.settings import CacheConfig, is_cache_disabled, resolve_images_cache_dirs
 from cveta2.adapters.execution.progress import phase
@@ -27,6 +26,7 @@ from cveta2.domain.managed.snapshot import ObservedJob, ObservedObject, Observed
 from cveta2.domain.models import CSV_COLUMNS, TaskInfo
 
 if TYPE_CHECKING:
+    from cveta2.domain.class_registry import ApiClass
     from cveta2.domain.storage import CloudStorageInfo
 
 
@@ -77,6 +77,11 @@ class ManagedSources:
         self.projects: dict[int, _Project] = {}
         self.roots: list[tuple[Path, ...]] = []
 
+    @staticmethod
+    def fetch_registry(url: str) -> list["ApiClass"]:
+        """Read the dataset's current class API response."""
+        return HttpClassApi().fetch(url)
+
     def inspect(self, source: ManagedSource) -> ObservedSource:
         """List source state including ignored tasks, without reading annotation bodies."""
         if isinstance(source, S3CsvSource):
@@ -95,7 +100,6 @@ class ManagedSources:
         ignored = ignored or set()
         tasks = {task.id: task for task in context.tasks}
         observed = [_task(client, tasks[number], ignored) for number in sorted(tasks)]
-        labels = json.dumps([context.label_names, context.attr_names], sort_keys=True).encode()
         roots = tuple(resolve_images_cache_dirs(name, project_id=project_id, organization=client.organization or ""))
         storage = client.detect_project_cloud_storage(project_id)
         settings = CacheConfig.load().for_project(name, project_id)
@@ -117,7 +121,6 @@ class ManagedSources:
             project_id=project_id,
             host=client.host,
             organization=client.organization,
-            labels_digest=hashlib.sha256(labels).hexdigest(),
             ignored_task_ids=sorted(ignored),
             tasks=observed,
         )

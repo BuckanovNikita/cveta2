@@ -339,3 +339,38 @@ def test_pinned_csv_keeps_review_edits_only_for_unchanged_source_rows(
     rows = pd.read_csv(updated.directory / "dataset.csv").set_index("image_name")
     assert rows.loc["reviewed.jpg", "instance_label"] == "curated"
     assert rows.loc["revised.jpg", "instance_label"] == "after"
+
+
+def test_snapshot_refreshes_full_class_api_response_on_unchanged_sources(
+    live: Sources, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from cveta2.domain.class_registry import ApiClass
+
+    entry = {"number": 42, "id": 91, "name": "Unused", "threshold": 0.75, "isCritical": True, "description": "extra"}
+    removed = {"number": -1, "id": 8, "name": "Removed", "threshold": 0.1}
+    added = {"number": 0, "id": 9, "name": "Added", "threshold": 0.5}
+    response = [entry, removed]
+    calls = []
+
+    def fetch(url: str) -> list[ApiClass]:
+        calls.append(url)
+        return [ApiClass.model_validate(record) for record in response]
+
+    monkeypatch.setattr(live, "fetch_registry", fetch)
+    parent = initialize(tmp_path / "initial")
+    first = yaml.safe_load((parent.directory / "tasks.yaml").read_bytes())
+    assert first["classes"] == [removed, entry]
+    assert "labels_digest" not in first["sources"][1]
+    entry["name"] = "Renamed"
+    response[:] = [added, entry]
+    live.reads.clear()
+    child = parent.update(output=tmp_path / "next")
+    updated = yaml.safe_load((child.directory / "tasks.yaml").read_bytes())
+    assert updated["classes"] == [added, entry]
+    assert live.reads == []
+    assert calls == ["https://registry.example/classes"] * 2
+    output = capsys.readouterr().err
+    assert "#42 name: 'Unused' → 'Renamed'" in output
+    assert "#-1 − Removed" in output
+    assert "#0 + Added" in output
+    assert first["classes"][1]["name"] == "Unused"

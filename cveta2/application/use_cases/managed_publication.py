@@ -6,6 +6,7 @@ import shlex
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from cveta2.domain.class_registry import registry_differences
 from cveta2.domain.errors import Cveta2Error
 from cveta2.domain.managed.classes import freeze_classes
 from cveta2.domain.managed.publication import ManagedPublicationError, PendingPublication, PublicationAttempt
@@ -32,12 +33,15 @@ def _validate(directory: Path, services: PublicationServices, *, force_resplit: 
         with services.phase("Проверка родительской версии ClearML"):
             parent = services.read_parent(draft.definition.clearml, draft.expected_parent)
         with services.phase("Чтение реестра классов"):
-            records = services.fetch_registry(draft.definition.api_url)
+            records = list(services.fetch_registry(draft.definition.api_url))
         with services.phase("Проверка изображений"):
             media = services.inspect_media(directory, draft)
         with services.phase("Валидация строк, исправления и фиксация классов"):
             validation = validate_annotations(draft, records, parent, media)
-            changes = publication_changes(draft, validation, parent)
+            changes = replace(
+                publication_changes(draft, validation, parent),
+                registry_changes=registry_differences(draft.snapshot.classes, records),
+            )
             attempt = replace(attempt, media=media.inspection, validation=validation, changes=changes)
             blockers = publication_blockers(draft, validation, changes, force_resplit=force_resplit)
             classes = freeze_classes(records, validation.clean)
@@ -48,7 +52,7 @@ def _validate(directory: Path, services: PublicationServices, *, force_resplit: 
             definition = draft.definition.model_copy(update={"classes": classes, "images": images})
     except Cveta2Error as error:
         return replace(attempt, blockers=(str(error),))
-    return replace(attempt, definition=definition, blockers=blockers)
+    return replace(attempt, snapshot=draft.snapshot.with_classes(records), definition=definition, blockers=blockers)
 
 
 def preview_publication(

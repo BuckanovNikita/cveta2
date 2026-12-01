@@ -4,8 +4,9 @@ from collections import defaultdict
 from datetime import datetime
 from typing import Annotated, Literal, Self
 
-from pydantic import BeforeValidator, Field, model_validator
+from pydantic import BeforeValidator, Field, field_validator, model_validator
 
+from cveta2.domain.class_registry import ApiClass
 from cveta2.domain.configuration.models import CvatIdentity
 from cveta2.domain.managed.metadata import (
     CvatProjectSource,
@@ -24,6 +25,8 @@ def _timestamp(value: object) -> str:
     datetime.fromisoformat(value)
     return value
 
+
+REGISTRY_SNAPSHOT_VERSION = 3
 
 type Timestamp = Annotated[str, BeforeValidator(_timestamp)]
 type Identifier = Annotated[int, Field(gt=0)]
@@ -84,7 +87,7 @@ class ObservedTask(ManagedRecord):
 class ObservedProject(CvatProjectSource, CvatIdentity):
     """Effective project policy and the state read from its CVAT server."""
 
-    labels_digest: Nonempty
+    labels_digest: Nonempty | None = None  # Only present in v1 and v2.
     ignored_task_ids: list[Identifier]
     tasks: list[ObservedTask]
 
@@ -167,13 +170,27 @@ class FetchSnapshot(ManagedRecord):
     """Versioned evidence of the inputs to one managed fetch."""
 
     format: Literal["cveta2-managed-snapshot"]
-    schema_version: Annotated[int, Field(ge=1, le=2)]
+    schema_version: Annotated[int, Field(ge=1, le=REGISTRY_SNAPSHOT_VERSION)]
     observed_at: Timestamp
     expected_parent: Nonempty | None
     sources: list[ObservedSource] = Field(min_length=1)
+    classes: list[ApiClass] | None = None
     # Only schema v1 persisted per-image evidence.
     candidates: list[ImageCandidate] = Field(default_factory=list)
     extended: ExtendedTables
+
+    @field_validator("classes")
+    @classmethod
+    def ordered_registry(cls, records: list[ApiClass] | None) -> list[ApiClass]:
+        """Keep diffs stable across response reordering and require distinct identities."""
+        if records is None or len({r.number for r in records}) != len(records):
+            raise ValueError("Expected a class list with unique registry numbers")
+        return sorted(records, key=lambda record: record.number)
+
+    def with_classes(self, records: list[ApiClass]) -> Self:
+        """Attach the current registry and omit historical CVAT digests and per-image records."""
+        data = self.inventory().model_dump(exclude_unset=True, exclude={"sources": {"__all__": {"labels_digest"}}})
+        return type(self).model_validate({**data, "schema_version": REGISTRY_SNAPSHOT_VERSION, "classes": records})
 
     @property
     def has_image_history(self) -> bool:
@@ -198,6 +215,7 @@ class FetchSnapshot(ManagedRecord):
     @model_validator(mode="after")
     def consistent_inventory(self) -> Self:
         """Resolve every candidate against the inventory and check the recorded winner."""
+        self._check_registry_format()
         require_unique_sources(self.sources)
         readable = _readable_tasks(self.sources)
         if not self.has_image_history:
@@ -207,12 +225,24 @@ class FetchSnapshot(ManagedRecord):
                 if isinstance(source, ObservedProject)
                 for task in source.tasks
             ):
-                raise ValueError("Snapshot v2 cannot contain candidates or task frames")
+                raise ValueError("Task inventories cannot contain candidates or task frames")
             return self
         if "candidates" not in self.model_fields_set:
             raise ValueError("Snapshot v1 requires candidates")
         self._check_legacy_candidates(readable)
         return self
+
+    def _check_registry_format(self) -> None:
+        current = self.schema_version == REGISTRY_SNAPSHOT_VERSION
+        if current != ("classes" in self.model_fields_set):
+            raise ValueError("Only snapshot v3 includes the required classes list")
+        for source in self.sources:
+            if not isinstance(source, ObservedProject):
+                continue
+            if current and "labels_digest" in source.model_fields_set:
+                raise ValueError("Snapshot v3 cannot contain a CVAT labels_digest")
+            if not current and source.labels_digest is None:
+                raise ValueError("Legacy CVAT source inventories require labels_digest")
 
     def _check_legacy_candidates(self, readable: dict[tuple[int, int | None], set[tuple[str, bool]] | None]) -> None:
         by_image: dict[str, list[ImageCandidate]] = defaultdict(list)

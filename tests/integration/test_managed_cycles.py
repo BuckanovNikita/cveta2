@@ -238,6 +238,12 @@ def run_repeat_cycles(root: Path, fixture: Scenario, patch: pytest.MonkeyPatch) 
         number, empty = next((key, entry) for key, entry in classes.items() if entry.is_empty)
         renamed = registry.rename(empty.name)
         changed = cycle.update("class-only", fetched=set(), objects=[])
+        previous = read_snapshot(cycle.parent.directory).classes
+        refreshed = read_snapshot(changed.directory).classes
+        assert previous is not None
+        assert refreshed is not None
+        assert next(row.name for row in previous if row.number == int(number)) == empty.name
+        assert next(row.name for row in refreshed if row.number == int(number)) == renamed
         assert cycle.assess(changed)[0] == "published"
         current = cycle.parent.metadata.classes
         assert current is not None

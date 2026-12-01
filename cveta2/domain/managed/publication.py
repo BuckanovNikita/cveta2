@@ -58,6 +58,7 @@ class PublicationChanges:
     split_changes: tuple[tuple[str, Split, str], ...] = ()
     missing_split_images: tuple[str, ...] = ()
     quarantined_images: tuple[str, ...] = ()
+    registry_changes: tuple[str, ...] = ()
     autofixes: int = 0
 
 
@@ -66,6 +67,7 @@ class PublicationAttempt:
     """Validation evidence retained even when a publication is declined."""
 
     draft: PublicationDraft | None = None
+    snapshot: FetchSnapshot | None = None
     definition: ManagedDefinition | None = None
     validation: ValidationResult | None = None
     media: MediaInspection | None = None

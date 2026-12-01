@@ -58,6 +58,8 @@ def _show_preview(result: "ManagedPublicationPreview", directory: Path, *, force
         f"Отчёт: {result.report_path}\n"
         f"CSV для проверки: {result.errors_csv}\n"
     )
+    for change in changes.registry_changes:
+        sys.stderr.write(f"Реестр классов · {change}\n")
     for blocker in result.blockers:
         sys.stderr.write(f"{blocker}\n")
     draft = shlex.quote(str(directory))
