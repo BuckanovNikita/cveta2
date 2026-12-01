@@ -44,7 +44,7 @@ cveta2 convert --from-yolo -i output/predictions -o output/predictions.csv \
 
 ### Входной CSV для `--to-yolo` и `--to-coco`
 
-Формат столбцов описан в `docs/dataset-format.md`. Для выгрузки важно:
+Формат столбцов описан в [dataset-format.md](../dataset-format.md). Для выгрузки важно:
 
 - Нужны столбцы `image_name`, `instance_shape`, `split`, `image_width`, `image_height`. Если есть строки bbox, нужны ещё `instance_label`, `bbox_x_tl`, `bbox_y_tl`, `bbox_x_br`, `bbox_y_br`.
 - Используются только строки с `instance_shape` = `box` (bbox) и `none` (изображение без аннотаций). Остальные строки, например `deleted`, отбрасываются без сообщения.
@@ -264,7 +264,7 @@ input/
 
 #### Что пишется
 
-Один CSV со всеми столбцами формата cveta2 (см. `docs/dataset-format.md`). Заполнены:
+Один CSV со всеми столбцами формата cveta2 (см. [dataset-format.md](../dataset-format.md)). Заполнены:
 
 | Столбец | Значение |
 |---|---|
@@ -307,7 +307,7 @@ CSV сохранён: output/predictions.csv (4 изображений, 15 ст�
 
 ## Интерактивный и неинтерактивный режим
 
-Команда ничего не спрашивает и одинаково работает с `CVETA2_NO_INTERACTIVE=true` и без него. Она не подключается к CVAT, но читает конфигурацию ради общих каталогов кэша `cache_folders` (см. `docs/configuration.md`). Исключение — `--from-yolo` в режиме датасета: он конфигурацию не читает.
+Команда ничего не спрашивает и одинаково работает с `CVETA2_NO_INTERACTIVE=true` и без него. Она не подключается к CVAT, но читает конфигурацию ради общих каталогов кэша `cache_folders` (см. [configuration.md](../configuration.md)). Исключение — `--from-yolo` в режиме датасета: он конфигурацию не читает.
 
 ## Частые ошибки
 

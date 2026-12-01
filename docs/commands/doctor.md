@@ -1,6 +1,6 @@
 # cveta2 doctor
 
-Проверяет конфигурацию (configuration), ключи S3, подключение ClearML и права на каталоги кэша (cache). Запустите её после `cveta2 setup` (`docs/commands/setup.md`) или когда другие команды падают с ошибками конфигурации.
+Проверяет конфигурацию (configuration), ключи S3, подключение ClearML и права на каталоги кэша (cache). Запустите её после `cveta2 setup` ([setup.md](setup.md)) или когда другие команды падают с ошибками конфигурации.
 
 ## Примеры
 
@@ -28,7 +28,7 @@ CVETA2_CONFIG=~/alt/config.yaml cveta2 doctor
 |---|---|---|
 | `--cache` | выкл. | Исправить права в кэше: добавить группе права на чтение и запись (для каталогов ещё и на вход) на всё, чем владеете вы, и назвать владельцев остальных путей. Проверка кэша выполняется даже при `CVETA2_DISABLE_CACHE=true`. |
 
-Флага для пути к личному файлу у команды нет. Она читает файл из `CVETA2_CONFIG` или `~/.config/cveta2/config.yaml` и общую конфигурацию, выбранную как обычно (см. `docs/configuration.md`).
+Флага для пути к личному файлу у команды нет. Она читает файл из `CVETA2_CONFIG` или `~/.config/cveta2/config.yaml` и общую конфигурацию, выбранную как обычно (см. [configuration.md](../configuration.md)).
 
 ## Как это работает
 
@@ -37,7 +37,7 @@ CVETA2_CONFIG=~/alt/config.yaml cveta2 doctor
 1. **Конфигурация (обязательная).**
    - Если личного файла нет, пишет предупреждение `Config file not found: <путь>. Run 'cveta2 setup'.` и продолжает с доступными настройками.
    - Читает настройки CVAT так же, как другие команды. Адрес CVAT и организацию команда берёт из выбранного общего файла. Логин и пароль она берёт из личного файла или из `CVAT_USERNAME` и `CVAT_PASSWORD`; переменные важнее файла.
-   - `CVETA2_GLOBAL_CONFIG` может выбрать другой общий файл, чем `global_config` личного файла. Если адрес CVAT в нём другой, логин и пароль из личного файла не используются. Подробнее — в `docs/configuration.md`.
+   - `CVETA2_GLOBAL_CONFIG` может выбрать другой общий файл, чем `global_config` личного файла. Если адрес CVAT в нём другой, логин и пароль из личного файла не используются. Подробнее — в [configuration.md](../configuration.md).
    - Проверяет, что задан адрес CVAT и есть и логин, и пароль.
    - Если общая конфигурация задаёт общие каталоги кэша (`cache_folders`), для каждого выводит строку `cache_folders: <каталог> — <состояние>`. Состояния: `OK` (каталог читается, в него можно писать), `только чтение`, `нет каталога`, `это не каталог`, `нет прав на чтение`. Любое состояние, кроме `OK`, — предупреждение. Проверка не пройдена, только если нельзя прочитать ни один каталог, то есть ни у одного нет состояния `OK` или `только чтение`: `config: ни один общий каталог кэша из cache_folders не доступен для чтения`.
    - К CVAT команда не подключается. Неверный пароль или недоступный сервер она не обнаружит.
@@ -61,7 +61,7 @@ CVETA2_CONFIG=~/alt/config.yaml cveta2 doctor
      - Права меняются только у того файла или каталога, который команда проверила: если путь за это время заменили ссылкой или другим файлом, он остаётся неисправленным, а команда пишет предупреждение `doctor: cannot set permissions on <путь>: <ошибка>`. То же предупреждение команда пишет о своём файле или каталоге, у которого нет права чтения для владельца: в общем каталоге кэша она его не исправляет, права нужно вернуть вручную (`chmod`).
      - В остальных системах обход идёт по путям. Ссылку, которая уже есть, команда и там не проверяет и не меняет, но через подкаталог, подменённый ссылкой во время обхода, обход проходит.
 
-Каталоги кэша описаны в `docs/images-and-cache.md`.
+Каталоги кэша описаны в [images-and-cache.md](../images-and-cache.md).
 
 ## Результат
 
@@ -123,8 +123,8 @@ doctor: обязательные проверки пройдены
 
 | Сообщение | Причина | Что сделать |
 |---|---|---|
-| `config: 'host' is not configured (set cvat.host in config)` | Общий файл не выбран: личного файла нет, и переменная `CVETA2_GLOBAL_CONFIG` не задана. Адрес CVAT задаёт только общий файл. | Запустите `cveta2 setup` (`docs/commands/setup.md`). |
-| `config: No credentials: provide CVAT_USERNAME + CVAT_PASSWORD` | Нет логина или пароля ни в личном файле, ни в окружении. Или `CVETA2_GLOBAL_CONFIG` выбирает общий файл с другим адресом CVAT, и логин из личного файла не используется. | Запустите `cveta2 setup` (`docs/commands/setup.md`) или задайте `CVAT_USERNAME` и `CVAT_PASSWORD`. |
+| `config: 'host' is not configured (set cvat.host in config)` | Общий файл не выбран: личного файла нет, и переменная `CVETA2_GLOBAL_CONFIG` не задана. Адрес CVAT задаёт только общий файл. | Запустите `cveta2 setup` ([setup.md](setup.md)). |
+| `config: No credentials: provide CVAT_USERNAME + CVAT_PASSWORD` | Нет логина или пароля ни в личном файле, ни в окружении. Или `CVETA2_GLOBAL_CONFIG` выбирает общий файл с другим адресом CVAT, и логин из личного файла не используется. | Запустите `cveta2 setup` ([setup.md](setup.md)) или задайте `CVAT_USERNAME` и `CVAT_PASSWORD`. |
 | `doctor: обязательная проверка конфигурации недоступна: Cannot read configuration <путь>: FileNotFoundError` | Общий файл, на который указывает `CVETA2_GLOBAL_CONFIG` или `global_config`, не найден. Проверка кэша в этом случае тоже не выполняется: `doctor: необязательная проверка кэша недоступна: ...`. Код завершения `1`. | Проверьте путь или подключите файл заново: `cveta2 setup`. |
 | `doctor: обязательная проверка конфигурации недоступна: Personal configuration needs an upgrade. Run cveta2 setup.` | Личный файл прежнего формата: в нём нет `schema_version` или стоит `schema_version: 1`. Проверка остановилась до чтения его настроек. Код завершения `1`. | Запустите [cveta2 setup](setup.md). |
 | `doctor: обязательная проверка конфигурации недоступна: A global configuration was supplied as the personal file. Check CVETA2_CONFIG.` | `CVETA2_CONFIG` указывает на общий файл, а не на личный. Код завершения `1`. | Укажите в `CVETA2_CONFIG` путь к личному файлу или уберите переменную. |
@@ -154,11 +154,11 @@ except cveta2.MissingCredentialsError as error:
     print(error)
 ```
 
-`MissingCredentialsError` — подкласс `cveta2.Cveta2Error`. Подробнее — в `docs/python-api.md`.
+`MissingCredentialsError` — подкласс `cveta2.Cveta2Error`. Подробнее — в [python-api.md](../python-api.md).
 
 ## См. также
 
-- Конфигурация (`docs/configuration.md`)
-- `cveta2 setup` (`docs/commands/setup.md`)
-- Изображения и кэши (`docs/images-and-cache.md`)
+- Конфигурация ([configuration.md](../configuration.md))
+- `cveta2 setup` ([setup.md](setup.md))
+- Изображения и кэши ([images-and-cache.md](../images-and-cache.md))
 - Глоссарий (`GLOSSARY.md`)

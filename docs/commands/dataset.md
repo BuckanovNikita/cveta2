@@ -574,7 +574,7 @@ cveta2 не смогла прочитать состояние объекта S3
 ### Из Python
 
 ```python
-ManagedDataset(directory).update(
+ManagedDataset.open(directory).update(
     *,
     output: str | Path | None = None,
     raw: bool = False,
@@ -821,7 +821,7 @@ ClearML недоступен. Проверьте настройки ClearML и �
 ### Из Python
 
 ```python
-ManagedDataset(directory).verify(
+ManagedDataset.open(directory).verify(
     *,
     for_publish: bool = False,
     output: str | Path | None = None,
@@ -831,7 +831,7 @@ ManagedDataset(directory).verify(
 
 Без `for_publish` метод возвращает `ManagedVerificationResult` с полями `ready`, `blockers`, `findings`, `row_count` и `archive_count`. Каждый элемент `findings` содержит `code`, `message`, `severity` и `row_position`. `row_position` считается от нуля без заголовка. С `output` или `force_resplit`, но без `for_publish`, метод выбрасывает `Cveta2Error` с текстом `Review output and force_resplit require for_publish=True.`
 
-С `for_publish=True` метод возвращает `ManagedPublicationPreview` с полями `ready`, `blockers`, `report_path`, `errors_csv`, `preview_directory`, `expected_parent`, `changes` и `autofixes`. Поле `preview_directory` равно `None`, если черновик не готов. Блокирующие условия метод не выбрасывает, а возвращает в `blockers`.
+С `for_publish=True` метод возвращает `ManagedPublicationPreview` с полями `ready`, `blockers`, `report_path`, `errors_csv`, `preview_directory`, `expected_parent`, `changes` и `autofixes`. Поле `preview_directory` равно `None`, если черновик не готов. Блокирующие условия метод не выбрасывает, а возвращает в `blockers`. Все поля результата перечислены в разделе [«Результат проверки перед публикацией»](../python-api.md#результат-проверки-перед-публикацией).
 
 ```python
 from cveta2 import ManagedDataset
@@ -991,7 +991,7 @@ ClearML SDK вернул ошибку при проверке родителя �
 ### Из Python
 
 ```python
-ManagedDataset(directory).publish(*, force_resplit: bool = False) -> Publication
+ManagedDataset.open(directory).publish(*, force_resplit: bool = False) -> Publication
 ```
 
 Метод возвращает `Publication` с полями `dataset_id` и `version`. Если проверка нашла блокирующие условия или запись в ClearML не удалась, метод выбрасывает `ManagedPublicationError` из `cveta2.domain.managed.publication`. Это подкласс `Cveta2Error`. Его поле `result` содержит `report_path` и `errors_csv` в каталоге черновика или `None`, если проверка не началась.

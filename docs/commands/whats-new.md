@@ -20,7 +20,7 @@ cveta2 whats-new -p 123 -d output/dataset.csv
 
 | Аргумент | По умолчанию | Описание |
 |---|---|---|
-| `--project`, `-p` | выбор в терминале | Проект: ID, имя, `ORG/PROJECT` или `/PROJECT` (личное пространство), как у fetch (`docs/commands/fetch.md`). |
+| `--project`, `-p` | выбор в терминале | Проект: ID, имя, `ORG/PROJECT` или `/PROJECT` (личное пространство), как у fetch ([fetch.md](fetch.md)). |
 | `--dataset`, `-d` | обязателен | Путь к `dataset.csv` прошлой выгрузки. |
 
 ## Как это работает
@@ -66,13 +66,13 @@ id=20 shelves-batch-08 (updated 2026-11-20T11:40:02.118899+00:00)
 
 ## Интерактивный и неинтерактивный режим
 
-Без `-p` команда в терминале предлагает выбрать проект так же, как fetch (`docs/commands/fetch.md`). Если кэш списка проектов пуст, команда загружает список с CVAT и сохраняет его в `projects.yaml` (см. `docs/configuration.md`). После выбора она печатает в stdout команду для повторного запуска, например `cveta2 whats-new -p 'Retail shelves' -d output/dataset.csv`. Если логина или пароля CVAT нет в конфигурации (`docs/configuration.md`), команда спрашивает их в терминале.
+Без `-p` команда в терминале предлагает выбрать проект так же, как fetch ([fetch.md](fetch.md)). Если кэш списка проектов пуст, команда загружает список с CVAT и сохраняет его в `projects.yaml` (см. [configuration.md](../configuration.md)). После выбора она печатает в stdout команду для повторного запуска, например `cveta2 whats-new -p 'Retail shelves' -d output/dataset.csv`. Если логина или пароля CVAT нет в конфигурации ([configuration.md](../configuration.md)), команда спрашивает их в терминале.
 
 С `CVETA2_NO_INTERACTIVE=true` или когда стандартный ввод не терминал (например, в CI или в конвейере), нужен `-p`. Без `-p` команда завершается с ошибкой до выбора проекта: список проектов с CVAT она не загружает и `projects.yaml` не пишет. Учётные данные CVAT тоже не запрашиваются: без них в конфигурации команда завершается с кодом 1.
 
 ## Частые ошибки
 
-Файл `-d` должен содержать заголовки `job_stage`, `job_state`, `task_id` и хотя бы один целочисленный `task_id`. При ошибке пути или столбцов возьмите `dataset.csv` из выгрузки. Для неоднозначного имени проекта укажите `ORG/PROJECT` или ID. Для запуска без терминала задайте `-p` и учётные данные CVAT заранее; общие правила — в `docs/configuration.md`, раздел о неинтерактивном режиме.
+Файл `-d` должен содержать заголовки `job_stage`, `job_state`, `task_id` и хотя бы один целочисленный `task_id`. При ошибке пути или столбцов возьмите `dataset.csv` из выгрузки. Для неоднозначного имени проекта укажите `ORG/PROJECT` или ID. Для запуска без терминала задайте `-p` и учётные данные CVAT заранее; общие правила — в [configuration.md](../configuration.md), раздел о неинтерактивном режиме.
 
 Сообщение `Personal configuration needs an upgrade. Run cveta2 setup.` значит, что личный файл прежнего формата. Команда прочитала `-d`, но к CVAT не подключилась. Запустите [cveta2 setup](setup.md).
 
@@ -99,10 +99,10 @@ for task in result.tasks:
     print(task.id, task.name)
 ```
 
-Как задать подключение — в `docs/python-api.md`.
+Как задать подключение — в [python-api.md](../python-api.md).
 
 ## См. также
 
-- fetch (`docs/commands/fetch.md`) — полная выгрузка проекта
-- Формат данных (`docs/dataset-format.md`)
-- Сценарии работы (`docs/workflows.md`)
+- fetch ([fetch.md](fetch.md)) — полная выгрузка проекта
+- Формат данных ([dataset-format.md](../dataset-format.md))
+- Сценарии работы ([workflows.md](../workflows.md))

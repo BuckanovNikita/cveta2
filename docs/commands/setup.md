@@ -10,7 +10,7 @@
 cveta2 setup
 ```
 
-Мастер спрашивает путь к общему файлу, логин и пароль CVAT. Затем он проверяет доступ и сохраняет `~/.config/cveta2/config.yaml`.
+Мастер спрашивает путь к общему файлу, логин и пароль CVAT. Затем он проверяет доступ и сохраняет личный файл, по умолчанию `~/.config/cveta2/config.yaml`.
 
 ```bash
 CVETA2_GLOBAL_CONFIG=/data/global.yaml cveta2 setup
