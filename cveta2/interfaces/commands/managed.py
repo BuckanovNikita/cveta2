@@ -3,7 +3,6 @@
 import argparse
 import shlex
 import sys
-from contextlib import redirect_stdout
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -109,8 +108,7 @@ def run_managed_publish(args: argparse.Namespace) -> None:
     """Publish or reconcile one exact child and show the retained local diagnostics."""
     dataset = ManagedDataset(resolve_directory(args.directory))
     try:
-        with redirect_stdout(sys.stderr):
-            publication = dataset.publish(force_resplit=args.force_resplit)
+        publication = dataset.publish(force_resplit=args.force_resplit)
     except ManagedPublicationError as error:
         if error.result is not None:
             sys.stderr.write(f"Отчёт: {error.result.report_path}\nCSV для проверки: {error.result.errors_csv}\n")

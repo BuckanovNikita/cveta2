@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -102,7 +103,7 @@ def test_publish_uses_current_storage_and_exact_fresh_staging(
 
 
 def test_lost_finalize_response_reconciles_pending_receipt_without_creating_again(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     directory, calls = make_publication_draft(tmp_path, monkeypatch)
     sent: list[ManagedPublishRequest] = []
@@ -117,6 +118,7 @@ def test_lost_finalize_response_reconciles_pending_receipt_without_creating_agai
     ) -> Publication:
         del phase
         sent.append(request)
+        sys.stdout.write("ClearML SDK upload progress\n")
         record_pending(None)
         intent = json.loads((directory / _PENDING).read_text(encoding="utf-8"))
         assert intent["child_id"] is None
@@ -127,6 +129,7 @@ def test_lost_finalize_response_reconciles_pending_receipt_without_creating_agai
     def reconcile(_store: ClearMLStore, request: ManagedPublishRequest, *, phase: Phase) -> Publication:
         del phase
         reconciled.append(request)
+        sys.stdout.write("ClearML SDK child lookup\n")
         assert request.child_id == "already-finalized"
         assert request.manifest == sent[0].manifest
         return Publication("already-finalized", "1.0.0")
@@ -151,6 +154,12 @@ def test_lost_finalize_response_reconciles_pending_receipt_without_creating_agai
     report = json.loads((directory / "report.json").read_text(encoding="utf-8"))
     assert "publication_failure" not in report
     assert report["publication"]["dataset_id"] == "already-finalized"
+    sys.stdout.write("caller output\n")
+    captured = capsys.readouterr()
+    assert captured.out == "caller output\n"
+    assert "ClearML SDK upload progress" in captured.err
+    assert "ClearML SDK child lookup" in captured.err
+    assert "Публикация управляемого датасета · started" in captured.err
 
 
 def test_unknown_create_outcome_keeps_receipt_and_blocks_another_create(

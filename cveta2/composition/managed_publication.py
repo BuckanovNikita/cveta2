@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import sys
+from contextlib import contextmanager, redirect_stdout
 from functools import partial
+from threading import RLock
 from typing import TYPE_CHECKING
 
 from cveta2.adapters.class_api.http import HttpClassApi
@@ -24,7 +27,7 @@ from cveta2.application.use_cases.managed_publication import publish_dataset as 
 from cveta2.domain.managed.metadata import ManagedDatasetError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
     from pathlib import Path
 
     from cveta2.domain.bundle.models import Publication
@@ -37,17 +40,29 @@ if TYPE_CHECKING:
         PublicationParent,
     )
 
+_CLEARML_CONSOLE = RLock()
+
+
+@contextmanager
+def _clearml_console() -> Iterator[None]:
+    # Dataset.create logs to stdout without a per-call setting. Keep the
+    # redirect local to SDK calls and serialize our overlapping redirects.
+    with _CLEARML_CONSOLE, redirect_stdout(sys.stderr):
+        yield
+
 
 def _read_parent(destination: ClearMLDestination, expected: str | None) -> PublicationParent | None:
     store = ClearMLStore()
-    parent = store.latest(destination.project, destination.dataset)
+    with _clearml_console():
+        parent = store.latest(destination.project, destination.dataset)
     found = parent.dataset_id if parent else None
     if found != expected:
         raise ManagedDatasetError("The latest finalized ClearML version differs from the draft's expected parent.")
     if parent is None:
         return None
     metadata = parent.metadata_path
-    annotations = store.parent_file(parent, "dataset.csv")
+    with _clearml_console():
+        annotations = store.parent_file(parent, "dataset.csv")
     if metadata is None or annotations is None:
         raise ManagedDatasetError("The expected ClearML parent lacks managed metadata or annotations.")
     read = read_publication_parent(metadata, annotations)
@@ -89,11 +104,13 @@ def _request(directory: Path, receipt: PendingPublication) -> ManagedPublishRequ
 
 
 def _reconcile_child(directory: Path, receipt: PendingPublication) -> Publication | None:
-    return ClearMLStore().reconcile_managed(_request(directory, receipt), phase=phase)
+    with _clearml_console():
+        return ClearMLStore().reconcile_managed(_request(directory, receipt), phase=phase)
 
 
 def _upload_child(directory: Path, receipt: PendingPublication, record: Callable[[str | None], None]) -> Publication:
-    return ClearMLStore().publish_managed(_request(directory, receipt), record_pending=record, phase=phase)
+    with _clearml_console():
+        return ClearMLStore().publish_managed(_request(directory, receipt), record_pending=record, phase=phase)
 
 
 def publish_dataset(directory: Path, *, force_resplit: bool = False) -> Publication:

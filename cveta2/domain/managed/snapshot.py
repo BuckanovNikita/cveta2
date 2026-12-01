@@ -128,11 +128,11 @@ class ExtendedTables(ManagedRecord):
     archives: list[str]
 
 
-def _readable_tasks(sources: list[ObservedSource]) -> set[tuple[int, int]]:
+def _readable_tasks(sources: list[ObservedSource]) -> dict[tuple[int, int | None], set[tuple[str, bool]] | None]:
     """Check server-scoped task/job identities and index candidate-producing tasks."""
     task_ids: set[tuple[str, int]] = set()
     job_ids: set[tuple[str, int]] = set()
-    readable: set[tuple[int, int]] = set()
+    readable: dict[tuple[int, int | None], set[tuple[str, bool]] | None] = {}
     for index, source in enumerate(sources):
         if not isinstance(source, ObservedProject):
             continue
@@ -142,7 +142,11 @@ def _readable_tasks(sources: list[ObservedSource]) -> set[tuple[int, int]]:
                 raise ValueError(f"Duplicate CVAT task ID {task.task_id}")
             task_ids.add(identity)
             if task.outcome == "read":
-                readable.add((index, task.task_id))
+                readable[index, task.task_id] = (
+                    {(frame.image_name, frame.deleted) for frame in task.frames if frame.completed}
+                    if task.frames is not None
+                    else None
+                )
             for job in task.jobs:
                 identity = (source.host, job.job_id)
                 if identity in job_ids:
@@ -177,8 +181,19 @@ class FetchSnapshot(ManagedRecord):
             index = candidate.source_index
             if index >= len(self.sources):
                 raise ValueError(f"Unknown candidate source {index} for {candidate.image_name!r}")
-            if isinstance(self.sources[index], ObservedProject) and (index, candidate.task_id) not in readable:
-                raise ValueError(f"Unknown or unread candidate task {candidate.task_id} for {candidate.image_name!r}")
+            if isinstance(self.sources[index], ObservedProject):
+                key = index, candidate.task_id
+                if key not in readable:
+                    raise ValueError(
+                        f"Unknown or unread candidate task {candidate.task_id} for {candidate.image_name!r}"
+                    )
+                completed = readable[key]
+                frame = candidate.image_name, candidate.outcome != "live"
+                if completed is not None and frame not in completed:
+                    raise ValueError(
+                        f"Candidate {candidate.image_name!r} disagrees with recorded frame evidence "
+                        f"of task {candidate.task_id}"
+                    )
             by_image[candidate.image_name].append(candidate)
         for name, candidates in by_image.items():
             ranks = [candidate.precedence for candidate in candidates]

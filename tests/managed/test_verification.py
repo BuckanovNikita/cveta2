@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 import pandas as pd
 import pytest
 import yaml
+from botocore.exceptions import NoCredentialsError
 from PIL import Image
 from pydantic import TypeAdapter
 
@@ -249,6 +250,28 @@ def test_registry_failure_keeps_report_with_no_preview(
     assert not result.ready
 
 
+def test_missing_s3_credentials_keep_failed_review_diagnostics(
+    draft: tuple[Path, list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory, _ = draft
+    csv = directory / "dataset.csv"
+    rows = pd.read_csv(csv)
+    rows["image_path"] = ""
+    rows["s3_image_path"] = "s3://bucket/images/" + rows["image_name"]
+    rows.to_csv(csv, index=False)
+
+    def unavailable() -> None:
+        raise NoCredentialsError
+
+    monkeypatch.setattr("cveta2.adapters.s3.managed_media.make_s3_client", unavailable)
+    result = ManagedDataset.open(directory).verify(for_publish=True)
+
+    assert not result.ready
+    report = json.loads(result.report_path.read_bytes())
+    assert any("NoCredentialsError" in issue["message"] for issue in report["issues"])
+    assert result.errors_csv.is_file()
+
+
 def test_verify_releases_registry_and_media_only_after_waiting_progress(
     draft: tuple[Path, list[str]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -283,6 +306,42 @@ def test_verify_releases_registry_and_media_only_after_waiting_progress(
 
     assert result.ready, result.blockers
     assert all(count >= 2 for count in ticks.values())
+
+
+def test_preview_resolves_publisher_cache_paths_through_current_project_mirrors(
+    draft: tuple[Path, list[str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from cveta2.adapters.config.cache_locations import CacheLocations
+    from cveta2.composition import managed_publication
+
+    directory, _ = draft
+    out = tmp_path / "other machine"
+    historical = out / "images" / "steel" / "Prior project.123"
+    folders = (tmp_path / "cache-b", tmp_path / "cache-a")
+    mirrors = tuple(folder / "images" / "steel" / "Renewed project.123" for folder in folders)
+    unrelated = folders[0] / "images" / "steel" / "Other project.789"
+    for root in (*mirrors, unrelated):
+        (root / "nested").mkdir(parents=True)
+        for split in ("train", "val"):
+            Image.new("RGB", (40, 40)).save(root / "nested" / f"{split}.jpg")
+    csv_path = directory / "dataset.csv"
+    rows = pd.read_csv(csv_path)
+    rows["image_path"] = [str(historical / "nested" / name) for name in rows["image_name"]]
+    rows.to_csv(csv_path, index=False)
+    metadata = directory / "dataset.yaml"
+    definition = yaml.safe_load(metadata.read_text(encoding="utf-8"))
+    definition["images"]["local_root"] = [str(historical)]
+    metadata.write_text(yaml.safe_dump(definition, allow_unicode=True), encoding="utf-8")
+    monkeypatch.setattr(managed_publication, "resolve_cache_locations", lambda: CacheLocations(folders, "steel"))
+
+    result = ManagedDataset.open(directory).verify(for_publish=True)
+
+    assert result.ready, result.blockers
+    assert result.preview_directory is not None
+    finalized = ManagedDataset.open(result.preview_directory).metadata
+    assert finalized.images.local_root == [str(path) for path in mirrors]
+    copies = pd.read_csv(result.preview_directory / "dataset.csv")
+    assert copies["image_path"].tolist() == [str(mirrors[0] / "nested" / name) for name in rows["image_name"]]
 
 
 def test_changed_source_order_requires_a_new_fetch_before_preview(draft: tuple[Path, list[str]]) -> None:

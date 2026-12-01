@@ -214,10 +214,11 @@ def ranked_candidates(
     winners = {}
     evidence: list[ImageCandidate] = []
     for name, candidates in by_image.items():
+        # A deletion marker can carry zero dimensions when the frame has no pixels to measure.
         sizes = {
             (c.evidence.image_width, c.evidence.image_height): sources[c.evidence.source_index].identity
             for c in candidates
-            if c.evidence.image_width is not None and c.evidence.image_height is not None
+            if c.evidence.image_width and c.evidence.image_height
         }
         if len(sizes) > 1:
             raise ManagedDatasetError(f"Conflicting dimensions for {name!r}: {sizes}")

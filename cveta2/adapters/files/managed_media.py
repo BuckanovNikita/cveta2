@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 from PIL import Image
 
 from cveta2.adapters.files.dataset import first_image_holder
-from cveta2.adapters.files.image_search import cache_project_dirs
+from cveta2.adapters.files.image_search import cache_project_dirs, cache_project_key
 from cveta2.adapters.files.media import inspect_images, read_image_details
 from cveta2.domain.cache_folders import IMAGES_SUBDIR, project_images_relpath
 from cveta2.domain.managed.metadata import ManagedDatasetError
@@ -34,11 +34,20 @@ def _project_mirrors(draft: PublicationDraft, cache_folders: Sequence[Path]) -> 
     for source in draft.snapshot.sources:
         if isinstance(source, ObservedProject):
             project = project_images_relpath(source.organization or "", "_", source.project_id)
-            keys.append(f"{project.parts[-2]}/.{source.project_id}")
+            keys.append(cache_project_key(project.parent.name, project.name))
+    unscoped = []
+    for value in draft.definition.images.local_root:
+        root = Path(value)
+        if root.parent.parent.name == IMAGES_SUBDIR:
+            key = cache_project_key(root.parent.name, root.name)
+            mirrors.setdefault(key, []).append(root)
+        else:
+            unscoped.append((root,))
+    # A recorded path may refer to an unavailable publisher cache. Put it
+    # after current mirrors so it can identify the exact relative image path
+    # without changing configured mirror precedence.
     groups = [tuple(dict.fromkeys(mirrors[key])) for key in dict.fromkeys((*keys, *mirrors)) if key in mirrors]
-    configured = {root for group in groups for root in group}
-    groups.extend((path,) for value in draft.definition.images.local_root if (path := Path(value)) not in configured)
-    return tuple(groups)
+    return (*groups, *unscoped)
 
 
 def _local_path(raw: object, directory: Path, mirrors: tuple[tuple[Path, ...], ...]) -> str:
@@ -81,9 +90,14 @@ def _inspect_external(uri: str, position: int, read_external: Callable[[str], by
     try:
         size, image_format = read_image_details(BytesIO(read_external(uri)))
     except (ManagedDatasetError, OSError, Image.DecompressionBombError, SyntaxError, ValueError) as error:
+        message = (
+            str(error)
+            if isinstance(error, ManagedDatasetError)
+            else f"Cannot inspect external image ({type(error).__name__})."
+        )
         issue = Issue(
             code="media_unreadable",
-            message=f"Cannot inspect external image ({type(error).__name__}).",
+            message=message,
             row_position=position,
             columns=("s3_image_path",),
         )

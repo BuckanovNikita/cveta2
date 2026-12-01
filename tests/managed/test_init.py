@@ -202,8 +202,18 @@ def test_init_leaves_a_dangling_output_symlink_and_its_target_untouched(sources:
     assert sources.reads == []
 
 
-def test_reopened_deletion_blocks_csv_fallback_until_cvat_completes(sources: Sources, tmp_path: Path) -> None:
-    sources.tasks[20] = [{**box("steel.jpg", "retired", 20), "instance_shape": "deleted"}]
+@pytest.mark.parametrize("size", [(90, 100), (0, 0)])
+def test_reopened_deletion_blocks_csv_fallback_until_cvat_completes(
+    sources: Sources, tmp_path: Path, size: tuple[int, int]
+) -> None:
+    sources.tasks[20] = [
+        {
+            **box("steel.jpg", "retired", 20),
+            "instance_shape": "deleted",
+            "image_width": size[0],
+            "image_height": size[1],
+        }
+    ]
     sources.tasks[21] = [box("steel.jpg", "under review", 21, complete=False)]
     output = tmp_path / "reopened"
     initialize(output)

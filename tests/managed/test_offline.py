@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 import pandas as pd
 import pytest
+import yaml
 
 from cveta2 import CSV_COLUMNS, ManagedDataset
 from cveta2.adapters.files.managed_archives import write_extended_csv
@@ -195,6 +196,55 @@ def test_verify_rejects_an_archive_directory_symlink(payload: Path) -> None:
     assert not result.ready
     assert result.archive_count == 0
     assert any("payload paths must use regular directories" in message for message in result.blockers)
+
+
+def test_verify_rejects_a_candidate_attributed_to_a_task_without_its_frame(payload: Path) -> None:
+    metadata = payload / "dataset.yaml"
+    definition = yaml.safe_load(metadata.read_bytes())
+    source = {"type": "cvat-project", "project_id": 7}
+    definition["sources"] = [source]
+    metadata.write_text(yaml.safe_dump(definition, allow_unicode=True), encoding="utf-8")
+    history = payload / "tasks.yaml"
+    snapshot = yaml.safe_load(history.read_bytes())
+    timestamp = snapshot["observed_at"]
+    snapshot["sources"] = [
+        {
+            **source,
+            "host": "https://cvat.example",
+            "organization": None,
+            "labels_digest": "labels",
+            "ignored_task_ids": [],
+            "tasks": [
+                {
+                    "task_id": 42,
+                    "status": "completed",
+                    "updated_at": timestamp,
+                    "outcome": "read",
+                    "jobs": [],
+                    "frames": [
+                        {
+                            "image_name": "curated.jpg",
+                            "deleted": False,
+                            "completed": True,
+                            "width": 20,
+                            "height": 20,
+                            "digest": "b" * 64,
+                        }
+                    ],
+                }
+            ],
+        }
+    ]
+    for candidate in snapshot["candidates"]:
+        candidate["task_id"] = 42
+    history.write_text(yaml.safe_dump(snapshot), encoding="utf-8")
+    csv = payload / "dataset.csv"
+    pd.read_csv(csv).assign(task_id=42).to_csv(csv, index=False)
+
+    result = ManagedDataset.open(payload).verify()
+
+    assert not result.ready
+    assert any("steel.jpg" in blocker and "recorded frame" in blocker for blocker in result.blockers)
 
 
 def test_extended_writes_deterministic_pandas_readable_csv(tmp_path: Path) -> None:
