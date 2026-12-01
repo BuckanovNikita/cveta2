@@ -1,0 +1,201 @@
+"""Initial source fetches through the public managed lifecycle."""
+
+from contextlib import nullcontext
+from pathlib import Path
+
+import pandas as pd
+import pytest
+import yaml
+
+from cveta2 import ManagedDataset
+from cveta2.domain.managed.metadata import CvatProjectSource, ManagedDatasetError, ManagedSource
+from cveta2.domain.managed.snapshot import ObservedObject, ObservedProject, ObservedSource
+from cveta2.domain.models import CSV_COLUMNS
+from cveta2.interfaces.cli import main
+
+STAMP = "2026-12-01T10:00:00Z"
+FIRST = "s3://bucket/first.csv"
+SECOND = "s3://bucket/second.csv"
+
+
+def box(image: str, label: str, task: int | None = None, *, complete: bool = True) -> dict[str, object]:
+    return {
+        "image_name": image,
+        "image_height": 100,
+        "image_width": 90,
+        "instance_shape": "box",
+        "instance_label": label,
+        "bbox_x_tl": 1,
+        "bbox_y_tl": 2,
+        "bbox_x_br": 3,
+        "bbox_y_br": 4,
+        "task_id": task,
+        "task_name": "steel",
+        "task_completed": complete,
+        "frame_id": 0,
+        "job_stage": "acceptance",
+        "job_state": "completed",
+    }
+
+
+class Sources:
+    def __init__(self) -> None:
+        """Populate overlapping project and CSV source annotations."""
+        self.tasks = {
+            12: [box("steel.jpg", "old", 12)],
+            20: [box("steel.jpg", "new", 20), box("steel.jpg", "new2", 20)],
+            21: [box("unfinished.jpg", "wait", 21, complete=False)],
+        }
+        self.objects = {
+            FIRST: [box("steel.jpg", "csv"), box("other.jpg", "first", 0)],
+            SECOND: [box("other.jpg", "second")],
+        }
+        self.roots: list[tuple[Path, ...]] = []
+        self.reads: list[int | str] = []
+
+    def inspect(self, source: ManagedSource) -> ObservedSource:
+        if isinstance(source, CvatProjectSource):
+            tasks: list[dict[str, object]] = [
+                {
+                    "task_id": task,
+                    "status": "annotation" if task == 21 else "completed",
+                    "outcome": "ignored" if task == 11 else "read",
+                    "updated_at": STAMP,
+                    "jobs": [],
+                }
+                for task in (11, *self.tasks)
+            ]
+            return ObservedProject.model_validate(
+                {
+                    **source.model_dump(),
+                    "host": "https://cvat.example",
+                    "organization": None,
+                    "labels_digest": "labels",
+                    "ignored_task_ids": [11],
+                    "tasks": tasks,
+                }
+            )
+        return ObservedObject.model_validate({**source.model_dump(), "etag": "etag"})
+
+    def read(self, source: ObservedSource, task_id: int | None = None) -> tuple[ObservedSource, pd.DataFrame]:
+        if isinstance(source, ObservedObject):
+            self.reads.append(source.uri)
+            return source, pd.DataFrame(self.objects[source.uri], columns=list(CSV_COLUMNS))
+        assert task_id is not None
+        self.reads.append(task_id)
+        return source, pd.DataFrame(self.tasks[task_id], columns=list(CSV_COLUMNS))
+
+
+@pytest.fixture
+def sources(monkeypatch: pytest.MonkeyPatch) -> Sources:
+    reader = Sources()
+    monkeypatch.setattr("cveta2.composition.managed_sources.open_sources", lambda: nullcontext(reader))
+    return reader
+
+
+def initialize(output: Path, *, raw: bool = False, save_tasks: bool = False) -> ManagedDataset:
+    return ManagedDataset.init(
+        output,
+        reference="Quality/Steel/defects",
+        api_url="https://registry.example/classes",
+        sources=[FIRST, "cvat:7", SECOND],
+        raw=raw,
+        save_tasks=save_tasks,
+    )
+
+
+@pytest.mark.parametrize(("raw", "save_tasks"), [(False, False), (True, False), (False, True), (True, True)])
+def test_init_records_competing_sources_and_standalone_partitions(
+    sources: Sources, tmp_path: Path, *, raw: bool, save_tasks: bool
+) -> None:
+    output = tmp_path / "draft"
+    dataset = initialize(output, raw=raw, save_tasks=save_tasks)
+    assert dataset.directory == output
+    assert dataset.metadata.classes is None
+    assert dataset.metadata.clearml.project == "Quality/Steel"
+    assert sources.reads == [FIRST, 12, 20, 21, SECOND]
+    rows = pd.read_csv(output / "dataset.csv")
+    assert set(zip(rows.image_name, rows.instance_label, strict=True)) == {
+        ("steel.jpg", "new"),
+        ("steel.jpg", "new2"),
+        ("other.jpg", "first"),
+    }
+    assert rows.split.isna().all()
+    snap = yaml.safe_load((output / "tasks.yaml").read_bytes())
+    assert len(snap["candidates"]) == 5
+    assert {item["task_id"] for item in snap["sources"][1]["tasks"]} == {11, 12, 20, 21}
+    assert pd.read_csv(output / "extended/obsolete.csv.tar.gz").instance_label.tolist() == ["old"]
+    assert pd.read_csv(output / "extended/in_progress.csv.tar.gz").instance_label.tolist() == ["wait"]
+    assert tuple(pd.read_csv(output / "extended/deleted.csv.tar.gz").columns) == CSV_COLUMNS
+    assert (output / "extended/raw.csv.tar.gz").exists() == raw
+    assert (output / "extended/.tasks/task_20.csv.tar.gz").exists() == save_tasks
+    assert set(snap["extended"]["archives"]) == {
+        p.relative_to(output).as_posix() for p in (output / "extended").rglob("*.tar.gz")
+    }
+
+
+def test_init_dimension_conflict_reports_sources_and_leaves_retryable_output(sources: Sources, tmp_path: Path) -> None:
+    output = tmp_path / "draft"
+    sources.objects[FIRST][0]["image_width"] = 200
+    with pytest.raises(ManagedDatasetError, match=r"steel.jpg") as error:
+        initialize(output)
+    assert FIRST in str(error.value)
+    assert "7" in str(error.value)
+    assert not output.exists()
+    sources.objects[FIRST][0]["image_width"] = 90
+    initialize(output)
+
+
+def test_cli_fetches_an_ordered_csv_source(sources: Sources, tmp_path: Path) -> None:
+    output = tmp_path / "cli-draft"
+    main(
+        [
+            "dataset",
+            "init",
+            str(output),
+            "--clearml-project",
+            "Quality/Steel",
+            "--dataset-name",
+            "defects",
+            "--api-url",
+            "https://registry.example/classes",
+            "--source",
+            SECOND,
+        ]
+    )
+    assert pd.read_csv(output / "dataset.csv").instance_label.tolist() == ["second"]
+    assert sources.reads == [SECOND]
+
+
+def test_reopened_deletion_blocks_csv_fallback_until_cvat_completes(sources: Sources, tmp_path: Path) -> None:
+    sources.tasks[20] = [{**box("steel.jpg", "retired", 20), "instance_shape": "deleted"}]
+    sources.tasks[21] = [box("steel.jpg", "under review", 21, complete=False)]
+    output = tmp_path / "reopened"
+    initialize(output)
+    assert pd.read_csv(output / "dataset.csv").image_name.tolist() == ["other.jpg"]
+    reopened = pd.read_csv(output / "extended/in_progress.csv.tar.gz")
+    assert set(zip(reopened.task_id, reopened.instance_shape, strict=True)) == {
+        (12, "box"),
+        (20, "deleted"),
+        (21, "box"),
+    }
+    assert pd.read_csv(output / "extended/deleted.csv.tar.gz").empty
+    evidence = yaml.safe_load((output / "tasks.yaml").read_bytes())["candidates"]
+    winners = {item["image_name"]: item["outcome"] for item in evidence if item["winner"]}
+    assert winners["steel.jpg"] == "reopened"
+
+
+def test_invalid_task_id_stops_after_prior_source_read(sources: Sources, tmp_path: Path) -> None:
+    output = tmp_path / "draft"
+    sources.objects[SECOND][0]["task_id"] = "1.5"
+    with pytest.raises(ManagedDatasetError, match=r"s3://bucket/second.csv, row 2: invalid task_id"):
+        initialize(output)
+    assert not output.exists()
+    sources.objects[SECOND][0]["task_id"] = 0
+    initialize(output)
+    (output / "review.txt").write_text("keep")
+    previous = list(sources.reads)
+    with pytest.raises(ManagedDatasetError):
+        initialize(output)
+    assert sources.reads == previous
+    assert (output / "review.txt").read_text() == "keep"

@@ -1,5 +1,6 @@
 """Public operations on a local managed dataset directory."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from cveta2.composition.managed import (
     verify_version,
 )
 from cveta2.composition.managed_get import get_dataset
+from cveta2.domain.managed.merge import FetchOptions
 from cveta2.domain.managed.metadata import ManagedDefinition
 from cveta2.domain.managed.verification import ManagedVerificationResult
 
@@ -21,6 +23,22 @@ class ManagedDataset:
 
     directory: Path
     observe_progress = staticmethod(observe_progress)
+
+    @classmethod
+    def init(  # noqa: PLR0913 - explicit source and output options in the public API.
+        cls,
+        directory: str | Path,
+        *,
+        reference: str,
+        api_url: str,
+        sources: Sequence[str],
+        raw: bool = False,
+        save_tasks: bool = False,
+    ) -> "ManagedDataset":
+        """Fetch ordered CVAT and S3 sources into a fresh, writable local draft."""
+        from cveta2.composition.managed_init import initialize  # noqa: PLC0415 - load online adapters on first fetch.
+
+        return cls(initialize(resolve_directory(directory), reference, api_url, sources, FetchOptions(raw, save_tasks)))
 
     @classmethod
     def open(cls, directory: str | Path) -> "ManagedDataset":
