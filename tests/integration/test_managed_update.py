@@ -60,12 +60,13 @@ class BodyReads:
         patch.setattr(client, "get_object", object_body)
         patch.setattr(managed_csv, "make_s3_client", lambda: client)
 
-    def update(self, parent: ManagedDataset, output: Path, *, tasks: set[int], objects: list[str]) -> ManagedDataset:
-        """Check which task or job bodies and CSV objects crossed the service boundary."""
+    def reset(self) -> None:
         self.tasks.clear()
         self.jobs.clear()
         self.objects.clear()
-        result = parent.update(output=output)
+
+    def check(self, result: ManagedDataset, *, tasks: set[int], objects: list[str]) -> None:
+        """Check which task or job bodies and CSV objects crossed the service boundary."""
         snapshot = read_snapshot(result.directory)
         owners = {
             job.job_id: task.task_id
@@ -78,6 +79,11 @@ class BodyReads:
         assert len(self.tasks) == len(set(self.tasks))
         assert len(self.jobs) == len(set(self.jobs))
         assert self.objects == objects
+
+    def update(self, parent: ManagedDataset, output: Path, *, tasks: set[int], objects: list[str]) -> ManagedDataset:
+        self.reset()
+        result = parent.update(output=output)
+        self.check(result, tasks=tasks, objects=objects)
         return result
 
 
