@@ -2,11 +2,11 @@
 
 import sys
 import threading
-import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass
+from time import monotonic
 from typing import Literal
 
 type Status = Literal["started", "waiting", "finished", "failed", "interrupted"]
@@ -54,7 +54,7 @@ class _Reporter:
 
     def emit(self, status: Status) -> None:
         stage, start = self.stages[-1]
-        self.observer(ProgressEvent(stage, status, time.monotonic() - start))
+        self.observer(ProgressEvent(stage, status, monotonic() - start))
 
     def tick(self) -> None:
         while not self.stop.wait(self.interval):
@@ -86,7 +86,7 @@ def phase(stage: str) -> Iterator[None]:
     current = _current.get()
     with nullcontext(current) if current else _reporting() as reporter:
         with reporter.lock:
-            reporter.stages.append((stage, time.monotonic()))
+            reporter.stages.append((stage, monotonic()))
             reporter.emit("started")
         status: Status = "finished"
         try:

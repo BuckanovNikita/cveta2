@@ -455,3 +455,16 @@ for blocker in result.blockers:
 Свойство `metadata` при каждом обращении читает текущий `dataset.yaml`. Чтобы разобрать уже прочитанный текст или UTF-8 байты в памяти, передайте их в `ManagedDataset.parse_yaml`. Для локального чтения и проверки версии подключение к сервисам не требуется.
 
 Чтобы передать сведения о ходе операции в свой журнал, оберните вызов в `with ManagedDataset.observe_progress(observer):`. Функция `observer` получает этап `event.stage`, состояние `event.status` и время этапа в секундах `event.elapsed`.
+
+Обновить рабочую копию, проверить её относительно текущего реестра и опубликовать подготовленную разметку можно из того же объекта:
+
+```python
+draft = dataset.update(output="./next")
+review = draft.verify(for_publish=True, output="./next-review")
+print(review.report_path, review.errors_csv)
+if review.ready and not review.changes.quarantined_images:
+    version = draft.publish()
+    print(version.dataset_id, version.version)
+```
+
+Для обновления непосредственно из ClearML используйте `ManagedDataset.update_from("Quality/Steel/defects", output="./next")`. Отчёт и таблицу замечаний можно изучить до публикации.

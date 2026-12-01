@@ -1,9 +1,11 @@
 """Replay managed dataset operations against run-owned CVAT, S3 and ClearML inputs."""
 
 import os
+import socket
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from unittest.mock import patch
 from uuid import uuid4
 
 import pandas as pd
@@ -11,7 +13,7 @@ import pytest
 import yaml
 from PIL import Image
 
-from cveta2 import ManagedDataset
+from cveta2 import Cveta2Error, ManagedDataset
 from cveta2.adapters.config.settings import CvatConfig
 from cveta2.interfaces.cli import main
 from tests.integration.test_e2e import _two_job_task_with_boxes
@@ -135,3 +137,90 @@ def test_managed_dataset_lifecycle(tmp_path: Path, scenario: Scenario) -> None:
         assert (dataset.directory / name).read_bytes() == (refreshed.directory / name).read_bytes(), name
     refreshed_rows = pd.read_csv(refreshed.directory / "dataset.csv")
     pd.testing.assert_frame_equal(rows, refreshed_rows)
+
+    checked_out = _publish_and_get(dataset, tmp_path / "checkout")
+    assert checked_out.metadata.classes
+    assert checked_out.metadata.clearml.output_uri == f"s3://{os.environ['MINIO_BUCKET']}/.managed-versions"
+
+    _publish_child(checked_out, tmp_path, scenario.reference)
+
+
+def _payload_bytes(directory: Path) -> dict[str, bytes]:
+    snapshot = yaml.safe_load((directory / "tasks.yaml").read_bytes())
+    return {
+        name: (directory / name).read_bytes()
+        for name in ("dataset.csv", "dataset.yaml", "tasks.yaml", *snapshot["extended"]["archives"])
+    }
+
+
+def _publish_and_get(draft: ManagedDataset, output: Path) -> ManagedDataset:
+    from clearml import Dataset
+
+    metadata_path = draft.directory / "dataset.yaml"
+    metadata = yaml.safe_load(metadata_path.read_bytes())
+    metadata["clearml"]["output_uri"] = f"s3://{os.environ['MINIO_BUCKET']}/.managed-versions"
+    metadata_path.write_text(yaml.safe_dump(metadata, allow_unicode=True), encoding="utf-8")
+    finalized: list[str] = []
+    finalize = Dataset.finalize
+
+    def lost_reply(child: Dataset, **options: bool) -> None:
+        assert finalize(child, **options)
+        finalized.append(str(child.id))
+        raise ConnectionError("Stand fixture lost the response after ClearML finalized the child")
+
+    with patch.object(Dataset, "finalize", lost_reply), pytest.raises(Cveta2Error):
+        draft.publish()
+    assert len(finalized) == 1
+    publication = draft.publish()
+    assert publication.dataset_id == finalized[0]
+    parent = Dataset.get(dataset_id=publication.dataset_id)
+    assert parent.is_final()
+    reference = f"{parent.project}/{parent.name}"
+    main(["dataset", "get", reference, "--output", str(output)])
+    checkout = ManagedDataset.open(output)
+    assert set(parent.list_files()) == set(_payload_bytes(output))
+
+    with (
+        patch.object(socket.socket, "connect", side_effect=AssertionError("offline verification opened a socket")),
+        patch.dict(
+            os.environ,
+            {"HOME": str(output.parent / "empty-home"), "XDG_CACHE_HOME": str(output.parent / "empty-cache")},
+            clear=True,
+        ),
+    ):
+        assert checkout.verify().ready
+    return checkout
+
+
+def _publish_child(parent: ManagedDataset, root: Path, reference: str) -> None:
+    from clearml import Dataset
+
+    before = _payload_bytes(parent.directory)
+    parent_id = str(
+        Dataset.get(dataset_project=parent.metadata.clearml.project, dataset_name=parent.metadata.clearml.dataset).id
+    )
+    output = root / "next draft"
+    main(["dataset", "update", reference, "--output", str(output)])
+    draft = ManagedDataset.open(output)
+    definition = draft.metadata.model_dump(mode="json", exclude_none=True)
+    del definition["clearml"]["output_uri"]
+    (output / "dataset.yaml").write_text(yaml.safe_dump(definition, allow_unicode=True), encoding="utf-8")
+    main(["dataset", "publish", str(output)])
+    latest = Dataset.get(dataset_project=parent.metadata.clearml.project, dataset_name=parent.metadata.clearml.dataset)
+    assert latest.id != parent_id
+    assert latest.get_dependency_graph()[latest.id] == [parent_id]
+    child = ManagedDataset.get(version_id=latest.id, output=root / "child")
+    assert child.verify().ready
+    assert child.metadata.clearml.output_uri is None
+    files = _payload_bytes(child.directory)
+    assert set(files) == {
+        "dataset.csv",
+        "dataset.yaml",
+        "tasks.yaml",
+        "extended/obsolete.csv.tar.gz",
+        "extended/in_progress.csv.tar.gz",
+        "extended/deleted.csv.tar.gz",
+    }
+    assert set(latest.list_files()) == set(files)
+    again = ManagedDataset.get(version_id=parent_id, output=root / "parent again")
+    assert _payload_bytes(again.directory) == before
