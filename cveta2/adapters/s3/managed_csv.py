@@ -63,4 +63,14 @@ def read_object(source: ObservedObject) -> tuple[ObservedObject, "pd.DataFrame"]
         observed, data = _read(source)
     except (*S3_TRANSFER_ERRORS, BotoCoreError) as error:
         raise ManagedDatasetError(f"S3 GET failed for {source.uri} ({type(error).__name__})") from error
-    return observed, read_managed_csv(data, source=source.uri)
+    if source.version_id and source.version_id != observed.version_id:
+        raise ManagedDatasetError(f"S3 returned a different version for {source.uri}. Retry the update.")
+    if not source.version_id and source.etag and source.etag != observed.etag:
+        raise ManagedDatasetError(f"S3 returned a different ETag for {source.uri}. Retry the update.")
+    rows = read_managed_csv(data, source=source.uri)
+    if "s3_image_path" in rows:
+        bucket = urlsplit(source.uri).netloc
+        rows["s3_image_path"] = [
+            f"s3://{bucket}/{key}" if key and "://" not in key else key for key in rows["s3_image_path"]
+        ]
+    return observed, rows

@@ -20,7 +20,7 @@ from tests.fixtures.fake_cvat_project import LoadedFixtures
 def test_s3_metadata_only_then_versioned_csv_read(tmp_path: Path) -> None:
     client = boto3.client("s3", region_name="us-east-1", aws_access_key_id="test", aws_secret_access_key="test")
     source = S3CsvSource(type="s3-csv", uri="s3://datasets/nested/extra.csv")
-    body = b"image_name,instance_label\n001.jpg,NA\n"
+    body = b"image_name,instance_label,s3_image_path\n001.jpg,NA,images/001.jpg\n"
     body_path = tmp_path / "response"
     body_path.write_bytes(body)
     params = {"Bucket": "datasets", "Key": "nested/extra.csv"}
@@ -34,7 +34,9 @@ def test_s3_metadata_only_then_versioned_csv_read(tmp_path: Path) -> None:
             identity, frame = read_object(observed)
         stub.assert_no_pending_responses()
     assert identity.version_id == "v1"
-    assert frame.to_dict("records") == [{"image_name": "001.jpg", "instance_label": "NA"}]
+    assert frame.to_dict("records") == [
+        {"image_name": "001.jpg", "instance_label": "NA", "s3_image_path": "s3://datasets/images/001.jpg"}
+    ]
 
 
 def test_project_inventory_does_not_read_shapes_until_task_selected(normal_fake: LoadedFixtures) -> None:

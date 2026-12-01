@@ -138,11 +138,7 @@ class ManagedSources:
             task = project.tasks[task_id]
             fetched = client.fetch_task_through(client.api, task, project.context, project.cache)
             if fetched is TaskSkip.NO_DATA:
-                updated = [
-                    entry.model_copy(update={"outcome": "no-data"}) if entry == observed else entry
-                    for entry in source.tasks
-                ]
-                return source.model_copy(update={"tasks": updated}), pd.DataFrame(columns=list(CSV_COLUMNS))
+                raise ManagedDatasetError(f"CVAT task {task_id} lost its data during fetch. Retry the update.")
             if isinstance(fetched, TaskSkip) or not fetched[0].issues_complete:
                 raise ManagedDatasetError(f"Incomplete CVAT annotation read for task {task_id}")
             if client.get_task(task_id).updated_date != task.updated_date or _jobs(client, task_id) != observed.jobs:
