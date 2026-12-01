@@ -49,7 +49,7 @@
 - Если общий файл выбран, `Connection` не может его переопределить. Другой `host` даёт `Cveta2Error` с текстом `Explicit host cannot override shared CVAT identity`. Косая черта в конце адреса не считается отличием.
 - Другая `organization` даёт `Cveta2Error` с текстом `Explicit organization cannot override shared CVAT identity`. Это относится и к `organization=""`, если в общем файле задана организация.
 - Если общий файл не выбран, адрес нужно передать в `Connection(host=…)`. Без него функция вызывает `MissingHostError` с текстом `Хост CVAT не настроен. Передайте host= или задайте cvat.host в конфигурации.`
-- Логин и пароль берутся сначала из `Connection`, затем из непустых `CVAT_USERNAME` и `CVAT_PASSWORD`, затем из личного файла. Логин и пароль из личного файла подходят только к серверу общего файла из `global_config`. С общим файлом с другим адресом CVAT они не используются. Если их нет нигде, функция вызывает `MissingCredentialsError` с текстом `Учётные данные CVAT не настроены. Задайте CVAT_USERNAME и CVAT_PASSWORD или запустите cveta2 setup.`
+- Логин и пароль берутся сначала из `Connection`, затем из непустых `CVAT_USERNAME` и `CVAT_PASSWORD`, затем из личного файла. Логин и пароль из личного файла подходят только к серверу общего файла из `global_config`. Если выбран общий файл с другим адресом CVAT, функция их не использует. Если их нет нигде, функция вызывает `MissingCredentialsError` с текстом `Учётные данные CVAT не настроены. Задайте CVAT_USERNAME и CVAT_PASSWORD или запустите cveta2 setup.`
 
 Если личный файл остался в прежнем формате, функция вызывает исключение с текстом `Personal configuration needs an upgrade. Run cveta2 setup.`. Это подкласс `Cveta2Error`. Файл функция не меняет. Запустите `cveta2 setup` в терминале, см. [cveta2 setup](commands/setup.md#обновление-личного-файла-прежней-версии).
 
@@ -66,7 +66,7 @@ result = cveta2.fetch("Retail shelves", "output/fetch")
 print(len(result.dataset), len(result.obsolete), len(result.in_progress))
 ```
 
-Как и команда `cveta2 fetch`, функция пишет рядом с CSV черновик `dataset.yaml` ([Dataset draft](../GLOSSARY.md#fetch-and-partition)) с настройками публикации проекта из общего файла. Предупреждения о пробелах черновика и о покрытии классов идут в журнал, исключений они не вызывают. Подробнее — [fetch.md](commands/fetch.md).
+Как и команда `cveta2 fetch`, функция пишет рядом с CSV черновик `dataset.yaml` ([Dataset draft](../GLOSSARY.md#fetch-and-partition)) с настройками публикации ([Publication settings](../GLOSSARY.md#configuration)) проекта из общего файла. Предупреждения о пробелах черновика `dataset.yaml` и о покрытии классов идут в журнал, исключений они не вызывают. Подробнее — [fetch.md](commands/fetch.md).
 
 ### Пример: один клиент на несколько вызовов
 
@@ -105,9 +105,9 @@ with cveta2.CvatClient(cfg) as client:
 | Что спрашивает CLI | Что происходит в Python |
 | --- | --- |
 | Логин и пароль | `MissingCredentialsError`. |
-| Каталог для изображений | Аргумент `images_dir=` или `download_images=False`. С [общими каталогами кэша](#общие-каталоги-кэша) аргумент не нужен: изображения попадают в них. Без всего этого функция вызывает `Cveta2Error`. |
+| Каталог для изображений | Аргумент `images_dir=` или `download_images=False`. С [общими каталогами кэша](#общие-каталоги-кэша) аргумент не нужен: изображения попадают в них. Без `images_dir=`, `download_images=False` и общих каталогов кэша функция вызывает `Cveta2Error`. |
 | Проект или задачи (task) из списка | Аргументы `project` и `tasks`. Не найден проект: `ProjectNotFoundError`. Не найдена задача: `TaskNotFoundError`. `fetch_task` без `project` определяет проект по первому числовому ID задачи. Если числовых ID нет, функция вызывает `Cveta2Error`. |
-| Решения при подготовке датасета (проект ClearML, имя датасета, API классов, корни изображений) | Поля `PrepareOptions` или черновик `dataset.yaml` из `fetch`. Если решения не хватает, функция вызывает `MissingDecisions`. См. [verify.md](commands/verify.md#из-python). |
+| Решения при подготовке каталога ([Bundle preparation](../GLOSSARY.md#preparation-and-publication)): проект ClearML, имя датасета, API классов, корни изображений | Поля `PrepareOptions` или черновик `dataset.yaml` из `fetch`. Если решения не хватает, функция вызывает `MissingDecisions`. См. [verify.md](commands/verify.md#из-python). |
 | Подтверждение удаления меток проекта ([Project label](../GLOSSARY.md#cvat-annotations)), фигур ([Shape](../GLOSSARY.md#cvat-annotations)) или задачи | Подтверждения нет: `update_labels(delete=...)`, `task_drop_label`, `task_delete` и методы `CvatClient` сразу выполняют действие. |
 
 `InteractiveModeRequiredError` вызывает только CLI. Это происходит, когда команде нужен ответ, а интерактивный режим выключен (`CVETA2_NO_INTERACTIVE=true`) или стандартный ввод — не терминал.
@@ -120,7 +120,7 @@ with cveta2.CvatClient(cfg) as client:
 
 | Функция | Как она использует общие каталоги кэша |
 | --- | --- |
-| `fetch`, `fetch_task` | Без `images_dir` изображения попадают в каталог проекта `<каталог>/images/<организация>/<имя проекта>.<ID>/` каждого общего каталога кэша, доступного для записи. `images_dir=` заменяет общие каталоги на один вызов. Записи кэша аннотаций хранятся в общих каталогах. |
+| `fetch`, `fetch_task` | Без `images_dir` изображения попадают в каталог проекта `<каталог>/images/<организация>/<имя проекта>.<ID>/` каждого общего каталога кэша, доступного для записи. `images_dir=` заменяет общие каталоги на один вызов. Записи кэша аннотаций ([Annotation cache](../GLOSSARY.md#images-and-caches)) хранятся в общих каталогах. |
 | `s3_sync(project, target_dir=None, *, root=None, connection=None)` | Без `target_dir` файлы попадают в каталог проекта каждого общего каталога кэша, доступного для записи. С `target_dir` файлы попадают только в него. Без `target_dir` и без `cache_folders` функция вызывает `Cveta2Error` с текстом `s3_sync: передайте target_dir= или задайте cache_folders в общей конфигурации.` Если ни в один общий каталог кэша нельзя записать, текст ошибки: `No shared cache folder in cache_folders can be written; check permissions and free space: cveta2 doctor`. |
 | `upload` | Изображения ищутся в `image_dirs`, затем в общих каталогах кэша. См. [upload.md](commands/upload.md). |
 | `upload`, `task_set_status`, `task_delete`, `task_drop_label`, `task_mark_deleted`, `fetch(skip_validation=True)` | До первого изменения в CVAT проверяют общие каталоги кэша. Если ни один нельзя прочитать, функция вызывает `Cveta2Error` с текстом `No shared cache folder in cache_folders can be read; check that the disks are mounted: cveta2 doctor`. |
@@ -243,7 +243,7 @@ list_projects() requires a context manager. Use: with CvatClient(cfg) as client:
 
 | Класс | Родитель | Когда возникает | Что содержит |
 | --- | --- | --- | --- |
-| `Cveta2Error` | `Exception` | Базовый класс. Сам вызывается при неверных аргументах, конфликте с общей конфигурацией, неоднозначном имени проекта и других ошибках без отдельного класса. | Текст сообщения. |
+| `Cveta2Error` | `Exception` | Базовый класс. Пакет вызывает его напрямую при неверных аргументах, конфликте с общей конфигурацией, неоднозначном имени проекта и других ошибках без отдельного класса. | Текст сообщения. |
 | `CvatApiError` | `Cveta2Error` | CVAT вернул ошибку, или запрос не удался после всех повторов. | `status_code`, `retry_after`, `diagnostics`. |
 | `ProjectNotFoundError` | `Cveta2Error` | Проекта с таким именем нет. | Текст сообщения. |
 | `TaskNotFoundError` | `Cveta2Error` | Задача не найдена по ID или имени. | Текст сообщения. |
@@ -253,17 +253,17 @@ list_projects() requires a context manager. Use: with CvatClient(cfg) as client:
 | `InteractiveModeRequiredError` | `Cveta2Error` | Только в CLI: нужен ответ пользователя, а интерактивный режим выключен или стандартный ввод — не терминал. | Текст с подсказкой, какой флаг или переменную использовать. |
 | `LabelsMismatchError` | `Cveta2Error` | Метки из CSV не найдены в проекте. | `unknown_labels`, `available_labels`. |
 | `DatasetInputError` | `Cveta2Error`, `ValueError` | CSV нельзя прочитать как таблицу, профиль проверки ([Verification profile](../GLOSSARY.md#verification)) неизвестен, очистку нельзя выполнить или отчёт нельзя записать. См. [verify.md](commands/verify.md#из-python). | Текст сообщения. |
-| `MissingDecisions` | `Cveta2Error` через неэкспортируемый `UploadError` | Подготовке датасета не хватает решений. | `decisions`: кортеж с полями `kind` (`project`, `dataset_name`, `api_url`, `local_roots`), `message`, `choices`. |
-| `DatasetWarning` | `UserWarning` | Не исключение, а предупреждение модуля `warnings`: проверка датасета нашла находку с `severity="warning"` или отклонила строки. Выдаётся при `ValidationOptions(emit_warnings=True)`, это значение по умолчанию. | Текст предупреждения. |
+| `MissingDecisions` | `Cveta2Error` через неэкспортируемый `UploadError` | Подготовке каталога не хватает решений. | `decisions`: кортеж с полями `kind` (`project`, `dataset_name`, `api_url`, `local_roots`), `message`, `choices`. |
+| `DatasetWarning` | `UserWarning` | Не исключение, а предупреждение модуля `warnings`: проверка датасета вернула находку с `severity="warning"` или отклонила строки. Выдаётся при `ValidationOptions(emit_warnings=True)`, это значение по умолчанию. | Текст предупреждения. |
 
-Ошибки конфигурации и ошибки управляемого датасета — подклассы `Cveta2Error`, которые не экспортируются из `cveta2`. Ловите их как `cveta2.Cveta2Error`.
+Ошибки конфигурации и ошибки управляемого датасета ([Managed dataset](../GLOSSARY.md#managed-datasets)) — подклассы `Cveta2Error`, которые не экспортируются из `cveta2`. Ловите их как `cveta2.Cveta2Error`.
 
 ### Подробности CvatApiError
 
 | Атрибут | Значение |
 | --- | --- |
 | `status_code` | HTTP-код ответа; `0`, если кода нет (например, сеть недоступна). |
-| `retry_after` | Значение заголовка `Retry-After` в секундах или `None`. Это только подсказка о паузе. Она не доказывает, что неудавшаяся запись не была применена. |
+| `retry_after` | Значение заголовка `Retry-After` в секундах или `None`. Это только подсказка о паузе. По ней нельзя понять, применил ли CVAT неудавшуюся запись. |
 | `diagnostics` | `CvatRequestDiagnostics` или `None`. |
 
 Поля `diagnostics`:
@@ -354,7 +354,7 @@ except cveta2.CvatApiError as error:
 | `Profile` | Профиль проверки: `"cveta2"` или `"clearml-yolo"`. |
 | `ValidationOptions` | Параметры проверки: `iou_threshold=0.99`, `check_images=False`, `image_root=None`, `base_dir=None`, `emit_warnings=True`. См. [verify.md](commands/verify.md#из-python). |
 | `Issue` | Одна находка проверки: `code`, `message`, `severity` (`"error"` или `"warning"`), `row_position` (номер строки входа с нуля), `columns`, `related_rows`, `iou`. |
-| `PrepareOptions` | Параметры подготовки датасета. См. [verify.md](commands/verify.md#из-python). |
+| `PrepareOptions` | Параметры подготовки каталога. См. [verify.md](commands/verify.md#из-python). |
 
 #### ValidationResult
 
@@ -362,7 +362,7 @@ except cveta2.CvatApiError as error:
 | --- | --- |
 | `profile` | Профиль, по которому шла проверка. |
 | `clean` | Предлагаемые строки после удаления отклонённых и исправлений (DataFrame). |
-| `broken` | Отклонённые строки без изменений (DataFrame). |
+| `broken` | Отклонённые строки ([Broken rows](../GLOSSARY.md#verification)) без изменений (DataFrame). |
 | `clean_row_positions`, `broken_row_positions` | Номера исходных строк с нуля. |
 | `issues` | Все находки, кортеж `Issue`. |
 | `input_row_count` | Число строк на входе. |
@@ -424,8 +424,8 @@ cveta2.partition_annotations_df(df: pd.DataFrame, deleted_images: list[DeletedIm
 | Поле `PartitionResult` | Значение |
 | --- | --- |
 | `dataset` | Строки `dataset.csv`, DataFrame. |
-| `obsolete` | Устаревшие аннотации, DataFrame. |
-| `in_progress` | Строки в работе, DataFrame. |
+| `obsolete` | Устаревшие аннотации ([Obsolete](../GLOSSARY.md#fetch-and-partition)), DataFrame. |
+| `in_progress` | Строки в работе ([In progress](../GLOSSARY.md#fetch-and-partition)), DataFrame. |
 | `deleted_images` | Удалённые изображения, список `DeletedImage`. |
 | `pending_deletions` | Отложенные удаления ([Pending deletion](../GLOSSARY.md#fetch-and-partition)), список `DeletedImage`. |
 | `reopened_deletions` | Переоткрытые удаления ([Reopened deletion](../GLOSSARY.md#fetch-and-partition)), список `DeletedImage`. |
@@ -446,7 +446,7 @@ print(len(parts.dataset), len(parts.obsolete), len(parts.in_progress))
 
 ## Управляемый датасет
 
-Класс `cveta2.ManagedDataset` работает с каталогом управляемого датасета ([Managed dataset](../GLOSSARY.md#managed-datasets)). Методы, у которых есть подкоманда `cveta2 dataset`, описаны на её странице:
+Класс `cveta2.ManagedDataset` работает с каталогом управляемого датасета. Методы, у которых есть подкоманда `cveta2 dataset`, описаны на её странице:
 
 | Метод | Что делает | Где описан |
 | --- | --- | --- |
@@ -487,7 +487,7 @@ ManagedDataset.open(directory: str | Path) -> ManagedDataset
 | `api_url` | Адрес API реестра классов ([Class registry](../GLOSSARY.md#classes)). |
 | `sources` | Список источников в порядке источников ([Source order](../GLOSSARY.md#managed-datasets)). У проекта CVAT поля `type="cvat-project"` и `project_id`, у CSV в S3 — `type="s3-csv"` и `uri`. |
 | `images` | Корни изображений: `local_root` и `s3_root`, списки строк. |
-| `classes` | Зафиксированные классы ([Frozen classes](../GLOSSARY.md#managed-datasets)): словарь «номер класса строкой → класс с полями `name` и `is_empty`». `None`, если в файле нет блока `classes`. |
+| `classes` | Зафиксированные классы ([Frozen classes](../GLOSSARY.md#managed-datasets)): словарь «номер класса ([Class identity](../GLOSSARY.md#classes)) строкой → класс с полями `name` и `is_empty`». `None`, если в файле нет блока `classes`. |
 
 Формат самого файла описан в [dataset-format.md](dataset-format.md#datasetyaml-1).
 
@@ -497,7 +497,7 @@ ManagedDataset.open(directory: str | Path) -> ManagedDataset
 ManagedDataset.observe_progress(observer=<вывод в stderr>, *, interval: float = 10.0)
 ```
 
-Это контекстный менеджер. Внутри блока `with` все операции управляемого датасета передают события хода работы функции `observer`, а не в stderr. Методы `ManagedDataset` в этом же потоке и этапы загрузки результатов проверки в `cveta2.upload` используют этот блок. После выхода из блока события снова идут в stderr.
+Это контекстный менеджер. Внутри блока `with` все операции управляемого датасета передают события хода работы функции `observer` и не пишут их в stderr. Методы `ManagedDataset` в этом же потоке и этапы загрузки результатов проверки в `cveta2.upload` используют этот блок. После выхода из блока события снова идут в stderr.
 
 Каждое событие содержит три поля:
 
@@ -510,7 +510,7 @@ ManagedDataset.observe_progress(observer=<вывод в stderr>, *, interval: fl
 Когда приходят события:
 
 - `started` — этап начался; `elapsed` около `0`.
-- `waiting` — этап ещё идёт. Событие приходит каждые `interval` секунд и только для самого внутреннего текущего этапа. Его вызывает фоновый поток, поэтому `observer` не должен зависеть от потока, в котором он создан.
+- `waiting` — этап ещё идёт. Событие приходит каждые `interval` секунд и только для самого внутреннего текущего этапа. Фоновый поток вызывает `observer` с этим событием. Поэтому `observer` не должен зависеть от потока, в котором его создали.
 - `finished` — этап закончился без ошибки.
 - `failed` — этап закончился исключением. Исключение не всегда доходит до вашего кода: например, `verify()` возвращает отсутствующий файл в `blockers`.
 - `interrupted` — этап прервали `KeyboardInterrupt` или `SystemExit`.
@@ -529,7 +529,7 @@ ManagedDataset.observe_progress(observer=<вывод в stderr>, *, interval: fl
 | `row_count` | Число строк `dataset.csv`; `0`, если файлы не прочитаны. |
 | `archive_count` | Число прочитанных архивов расширенных таблиц ([Extended tables](../GLOSSARY.md#managed-datasets)). |
 
-Отсутствующий или повреждённый файл метод не выбрасывает как исключение, а возвращает в `blockers`. С `output` или `force_resplit`, но без `for_publish`, метод вызывает `ManagedDatasetError` с текстом `Review output and force_resplit require for_publish=True.`
+Если файла нет или он повреждён, метод не вызывает исключение, а возвращает блокирующее условие в `blockers`. С `output` или `force_resplit`, но без `for_publish`, метод вызывает `ManagedDatasetError` с текстом `Review output and force_resplit require for_publish=True.`
 
 ### Результат проверки перед публикацией
 

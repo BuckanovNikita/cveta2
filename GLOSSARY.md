@@ -123,6 +123,11 @@ The optional `publication` block of a project definition: the ClearML destinatio
 _Russian_: настройки публикации
 _Avoid_: release settings, ClearML config
 
+**ClearML destination**:
+The ClearML project and dataset name in which a publication creates its version, with an optional `output_uri` that is passed to ClearML as the storage of the version files. It is the `clearml` block of publication settings, of a dataset draft (where each key is optional), of a prepared bundle's `dataset.yaml` and of a managed `dataset.yaml`.
+_Russian_: назначение в ClearML
+_Avoid_: target, ClearML path
+
 **Configuration attachment**:
 The link from a personal configuration to one global configuration, saved as its `global_config` path. `cveta2 setup` saves it only after it has opened the CVAT workspace with the credentials it saves and written, read and deleted a test file in at least one shared cache folder.
 _Russian_: подключение к общей конфигурации
@@ -154,6 +159,11 @@ _Avoid_: S3 root, bucket path
 The leading part of S3 keys that is stripped when an image is saved locally; the rest of the key keeps its subfolders.
 _Russian_: отбрасываемый префикс
 _Avoid_: strip prefix, base prefix
+
+**Image roots**:
+The `images` block of a `dataset.yaml`: local directories (`local_root`) and S3 prefixes (`s3_root`) that hold the dataset's images, as two independent lists. Bundle preparation and `upload-dataset` require every `image_path` to lie under a local root and every filled `s3_image_path` under an S3 root. In a managed `dataset.yaml` every local root must be an absolute path; `dataset init`, `dataset update` and publication fill the list with the image-cache project directories that hold the dataset's images.
+_Russian_: корни изображений
+_Avoid_: image folders, base paths
 
 ### Task creation
 
@@ -202,6 +212,11 @@ _Avoid_: mode, schema, preset
 Rejection of an entire image group when a malformed record makes its remaining rows unreliable. In the cveta2 profile the group is scoped by image name and task ID when available; bundle preparation and managed publication scope it by image name alone.
 _Russian_: отклонение всей группы строк изображения
 
+**Quarantined image**:
+An image named in the managed `dataset.csv` that publication leaves out of the cleaned `dataset.csv` because verification rejected its rows. It does not block publication on its own; `report.json` lists it under `changes.quarantined_images`.
+_Russian_: изображение на проверку
+_Avoid_: broken image, rejected image
+
 **Broken rows**:
 Input rows that verification rejects, kept unchanged with their reasons; written to `broken.csv` by the CSV check with `--output-dir` (bundle preparation writes every row of an affected image to `broken-images.csv`).
 _Russian_: отклонённые строки (`broken.csv`)
@@ -233,6 +248,11 @@ _Avoid_: blocking error, fatal issue
 The list of classes served by the class API (`api_url`), each with a number, name, threshold and optional flags (a missing flag reads as false).
 _Russian_: реестр классов
 _Avoid_: label map, class list, taxonomy
+
+**Class API**:
+The HTTP or HTTPS address (`api_url`, `--api-url`) that serves the class registry. A URL with a login or password in it is refused.
+_Russian_: API классов
+_Avoid_: registry URL, classes endpoint, URL реестра классов
 
 **Class identity**:
 A class's registry number (`prod_id`), which stays stable while its name changes; old names are kept as aliases.
@@ -289,7 +309,7 @@ The file `.cveta2/checkout.yaml` that `dataset get` writes into a working copy: 
 _Russian_: квитанция версии (`.cveta2/checkout.yaml`)
 
 **Known splits**:
-The file `.cveta2/splits.yaml`, which maps image names to the splits seen in earlier versions and drafts. `dataset get` and `dataset update` write it when at least one split is known, and `dataset update` fills the `split` of a freshly fetched image from it.
+The file `.cveta2/splits.yaml`, which maps image names to the splits seen in earlier versions and drafts. `dataset get` and `dataset update` write it when at least one split is known, and `dataset update` fills the `split` of a freshly fetched image from it and from the filled `split` cells of the input `dataset.csv`, which take precedence.
 _Russian_: известные split (`.cveta2/splits.yaml`)
 
 **Extended tables**:
@@ -310,6 +330,11 @@ _Avoid_: pinned parent, base version
 **Local check**:
 `dataset verify` without `--for-publish`, which suits a working copy or a publication preview. It reads only the files of the managed directory and fails on a missing or broken file or archive, different sources in `dataset.yaml` and `tasks.yaml`, missing frozen classes, or an error in `dataset.csv` such as an empty `split`.
 _Russian_: локальная проверка
+
+**Publication check**:
+`dataset verify --for-publish`, which checks the current files of a managed directory against the expected parent, the class registry and the images, and writes the review directory. `dataset publish` runs the same check again before it creates a version.
+_Russian_: проверка перед публикацией
+_Avoid_: dry run, pre-flight
 
 **Review directory**:
 The directory that `dataset verify --for-publish` writes: `--output`, or by default `<directory>-review` next to the managed directory. It holds `report.json`, the review CSV `errors.csv` and, when nothing blocks publication, the publication preview; a rerun replaces it.

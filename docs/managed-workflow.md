@@ -1,13 +1,13 @@
 # Управляемый датасет: от первой версии до следующей
 
-Этот сценарий показывает полный цикл управляемого датасета ([Managed dataset](../GLOSSARY.md#managed-datasets)). Вы собираете разметку из двух проектов CVAT и одной таблицы S3, назначаете split, проверяете и публикуете версию в ClearML. Затем вы скачиваете версию, проверяете её без сети и готовите следующую. Ошибки разметки вы отправляете разметчикам через задачу CVAT.
+Этот сценарий показывает полный цикл управляемого датасета ([Managed dataset](../GLOSSARY.md#managed-datasets)). Вы собираете разметку из двух проектов CVAT и одного CSV в S3, назначаете split, проверяете и публикуете версию в ClearML. Затем вы скачиваете версию, проверяете её без сети и готовите следующую. Ошибки разметки вы отправляете разметчикам через задачу CVAT.
 
 Подробное поведение каждой команды описано в [commands/dataset.md](commands/dataset.md). Файлы управляемого датасета описаны в [dataset-format.md](dataset-format.md#управляемый-датасет).
 
 В примерах:
 
 - проекты CVAT `123` и `456`;
-- таблица S3 `s3://example-bucket/annotations/extra.csv`;
+- CSV в S3 `s3://example-bucket/annotations/extra.csv`;
 - проект ClearML `Quality/Steel`, датасет `defects`;
 - реестр классов ([Class registry](../GLOSSARY.md#classes)) `https://registry.example/classes`;
 - классы `scratch`, `dent`, `rust`.
@@ -57,8 +57,8 @@ cveta2 dataset init ./first --clearml-project Quality/Steel --dataset-name defec
 Откройте файлы черновика:
 
 - `first/dataset.csv` — разметка датасета. Все строки одного изображения взяты из одной выбранной разметки ([Image winner](../GLOSSARY.md#managed-datasets)). Как она выбирается, описано в [commands/dataset.md](commands/dataset.md#init). Столбец `split` пустой.
-- `first/tasks.yaml` — снимок источников ([Fetch snapshot](../GLOSSARY.md#managed-datasets)). В нём видно, какие задачи были в проектах, их `status`, stage и state каждого job и прочитана ли задача (`outcome`).
-- `first/extended/` — расширенные таблицы ([Extended tables](../GLOSSARY.md#managed-datasets)). В `in_progress.csv.tar.gz` лежит разметка незавершённых задач. В `obsolete.csv.tar.gz` — устаревшие аннотации.
+- `first/tasks.yaml` — снимок источников ([Fetch snapshot](../GLOSSARY.md#managed-datasets)). В нём видны задачи проектов, их `status`, stage и state каждого job. Поле `outcome` показывает, прочитана ли задача.
+- `first/extended/` — расширенные таблицы ([Extended tables](../GLOSSARY.md#managed-datasets)). В `in_progress.csv.tar.gz` лежат строки в работе ([In progress](../GLOSSARY.md#fetch-and-partition)). В `obsolete.csv.tar.gz` — устаревшие аннотации ([Obsolete](../GLOSSARY.md#fetch-and-partition)).
 - `first/dataset.yaml` — источники и назначение в ClearML.
 
 Чтобы новые версии хранились не в хранилище ClearML по умолчанию, добавьте в `first/dataset.yaml` ключ `output_uri`:
@@ -114,7 +114,7 @@ cveta2 dataset publish /home/user/work/first
 
 Если в отчёте есть изображения на проверку, отправьте их разметчикам. Это описано в разделе [Проверка через CVAT](#проверка-через-cvat).
 
-`dataset verify ./first` без `--for-publish` — локальная проверка ([Local check](../GLOSSARY.md#managed-datasets)). В черновике после `dataset init` нет зафиксированных классов ([Frozen classes](../GLOSSARY.md#managed-datasets)). Поэтому для такого черновика она всегда печатает `dataset.yaml: frozen classes are missing. Run dataset verify --for-publish.` и завершается с ошибкой. Локальная проверка нужна для рабочей копии и для предпросмотра публикации ([Publication preview](../GLOSSARY.md#managed-datasets)) `first-review/preview`.
+`dataset verify ./first` без `--for-publish` — локальная проверка ([Local check](../GLOSSARY.md#managed-datasets)). В черновике после `dataset init` нет зафиксированных классов ([Frozen classes](../GLOSSARY.md#managed-datasets)). Поэтому для такого черновика она всегда печатает `dataset.yaml: frozen classes are missing. Run dataset verify --for-publish.` и завершается с ошибкой. Локальная проверка нужна для рабочей копии ([Working copy](../GLOSSARY.md#managed-datasets)) и для предпросмотра публикации ([Publication preview](../GLOSSARY.md#managed-datasets)) `first-review/preview`.
 
 ### Опубликовать
 
@@ -132,7 +132,7 @@ CSV для проверки: /home/user/work/first/errors.csv
 
 ## Скачать и проверить без сети
 
-Скачайте последнюю финализированную версию в рабочую копию ([Working copy](../GLOSSARY.md#managed-datasets)):
+Скачайте последнюю финализированную версию в рабочую копию:
 
 ```bash
 cveta2 dataset get Quality/Steel/defects --output ./published
@@ -197,7 +197,7 @@ cveta2 dataset publish ./next
 
 ## Проверка через CVAT
 
-Проверка перед публикацией не включает в публикацию изображения с ошибками разметки. Например, bbox выходит за границы изображения на 10 пикселей или больше, или метки нет в реестре классов. Меньший выход за границы команда обрезает сама. Файл `dataset.csv` черновика команда не меняет. Такие изображения перечислены в `report.json` в `changes.quarantined_images`. Сами по себе они не блокируют публикацию. Их можно отправить разметчикам в новой задаче CVAT.
+Проверка перед публикацией не включает в публикацию изображения с ошибками разметки. Пример такой ошибки: bbox выходит за границы изображения на 10 пикселей или больше. Другой пример: метки нет в реестре классов. Если bbox выходит за границы меньше чем на 10 пикселей, команда сама обрезает его. Файл `dataset.csv` черновика команда не меняет. Такие изображения перечислены в `report.json` в `changes.quarantined_images`. Сами по себе они не блокируют публикацию. Их можно отправить разметчикам в новой задаче CVAT.
 
 ### Что лежит в errors.csv
 
@@ -218,11 +218,11 @@ cveta2 upload -p 123 -d ./first-review/errors.csv --labels all \
 ```
 
 - `--labels all` выбирает все изображения файла. Строка ошибки на весь кадр не имеет метки. Без `all` изображение, у которого есть только такая строка, в задачу не попадёт.
-- `upload` создаёт фигуры из строк с меткой и полным bbox. Из строк с `issue_state` = `new` он создаёт issue CVAT в том же месте кадра.
+- `upload` создаёт фигуры ([Shape](../GLOSSARY.md#cvat-annotations)) из строк с меткой и полным bbox. Из строк с `issue_state` = `new` он создаёт issue CVAT в том же месте кадра.
 - `upload` требует в CSV столбцы `image_name` и `instance_label`. В `errors.csv` они есть.
-- Каждая метка выбранных изображений должна быть в проекте CVAT. Иначе `upload` останавливается до создания задачи: `Метки из CSV не найдены в проекте …`. Если метки нет в реестре классов, исправьте строку в `first/dataset.csv` и повторите проверку. Если метка есть в реестре, но нет в проекте, укажите в `-p` другой проект из `sources`, где есть все метки выбранных изображений.
-- `upload` ищет изображения по `image_name` в `--image-dir` и в кэше изображений проекта `123`. Изображения из проекта `456` и из таблицы S3 лежат в другом месте: укажите каталог, где они есть.
-- `--segment-size` задаёт число кадров в одном job. Без флага берётся настройка `images_per_job` из конфигурации.
+- Каждая метка выбранных изображений должна быть в проекте CVAT. Иначе `upload` останавливается до создания задачи: `Метки из CSV не найдены в проекте …`. Если метки нет в реестре классов, исправьте строку в `first/dataset.csv` и повторите проверку. Если метка есть в реестре, но нет в проекте, укажите в `-p` другой проект из `sources`. В этом проекте должны быть все метки выбранных изображений.
+- `upload` ищет изображения по `image_name` в `--image-dir` и в кэше изображений ([Image cache](../GLOSSARY.md#images-and-caches)) проекта `123`. Изображения из проекта `456` и из CSV в S3 лежат в другом месте: укажите каталог, где они есть.
+- `--segment-size` задаёт число кадров в одном job. Без флага job содержит до 100 кадров.
 
 Остальные флаги и восстановление после обрыва описаны в [commands/upload.md](commands/upload.md).
 
@@ -248,7 +248,7 @@ cveta2 dataset update Quality/Steel/defects --output ./second
 
 Не используйте `--from-dir ./first` после публикации `./first`. `dataset publish` не меняет `tasks.yaml` черновика. Поэтому в новом черновике ожидаемая родительская версия ([Expected parent](../GLOSSARY.md#managed-datasets)) пустая, и проверка остановится с сообщением `The latest finalized ClearML version differs from the draft's expected parent.`
 
-Изображения на проверку не попали в опубликованную версию. Поэтому в черновике от версии их `split` пустой. Назначьте его заново.
+Изображения на проверку не попали в опубликованную версию. Поэтому в черновике, который собран из опубликованной версии, их `split` пустой. Назначьте его заново.
 
 Задача в проекте, которого нет в `sources`, в `dataset update` не попадает.
 
@@ -277,7 +277,7 @@ cveta2 dataset publish ./second
 
 ### Появилась новая финализированная версия
 
-`dataset verify --for-publish` или `dataset publish` печатает `The latest finalized ClearML version differs from the draft's expected parent.` После выгрузки черновика в ClearML появилась другая версия.
+`dataset verify --for-publish` или `dataset publish` печатает `The latest finalized ClearML version differs from the draft's expected parent.` В ClearML появилась другая версия после того, как вы выгрузили черновик.
 
 Это же сообщение вы получите, если `dataset update --from-dir` собрал черновик из уже опубликованного каталога.
 

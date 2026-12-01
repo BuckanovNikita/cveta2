@@ -9,7 +9,7 @@ cveta2 читает настройки из двух YAML-файлов и из �
 | Файл | Что в нём хранится |
 | --- | --- |
 | Личный | Личная конфигурация ([Personal configuration](../GLOSSARY.md#configuration)): версия формата, путь к общему файлу, логин и пароль CVAT. |
-| Общий | Общая конфигурация ([Global configuration](../GLOSSARY.md#configuration)): сервер CVAT, организация, общие каталоги кэша, описания проектов ([Project definition](../GLOSSARY.md#configuration)) и настройки публикации ([Publication settings](../GLOSSARY.md#configuration)). |
+| Общий | Общая конфигурация ([Global configuration](../GLOSSARY.md#configuration)): сервер CVAT, организация, общие каталоги кэша ([Shared cache folder](../GLOSSARY.md#images-and-caches)), описания проектов ([Project definition](../GLOSSARY.md#configuration)) и настройки публикации ([Publication settings](../GLOSSARY.md#configuration)). |
 
 Общий файл описывает один сервер CVAT. Общий файл читают и CLI, и Python API. Например, если у проекта задано назначение ClearML `Quality/Steel` / `defects`, полная выгрузка ([Full fetch](../GLOSSARY.md#fetch-and-partition)) из CLI и из Python записывает его в черновик `dataset.yaml` ([Dataset draft](../GLOSSARY.md#fetch-and-partition)).
 
@@ -27,7 +27,7 @@ cveta2 читает настройки из двух YAML-файлов и из �
 
 Если выбранного общего файла нет на диске, сообщение такое: `Cannot read configuration <путь>: FileNotFoundError`.
 
-Общий файл выбирается так. Первый заданный вариант побеждает:
+cveta2 выбирает общий файл так. Действует первый заданный вариант:
 
 1. Аргумент `project_path=` в Python. Его принимают `CvatConfig.load`, `NetworkConfig.resolve` и метод `load` разделов в `cveta2.config`.
 2. Переменная `CVETA2_GLOBAL_CONFIG`.
@@ -35,9 +35,9 @@ cveta2 читает настройки из двух YAML-файлов и из �
 
 cveta2 раскрывает `~` в начале `project_path=` и `CVETA2_GLOBAL_CONFIG`. В ключе `global_config` знак `~` не раскрывается: такой путь тоже считается от каталога личного файла. Выбранный путь cveta2 делает абсолютным. Файлы не объединяются: команда читает только один общий файл. Мастер `cveta2 setup` выбирает общий файл по-своему: он только предлагает значение `CVETA2_GLOBAL_CONFIG` в вопросе о пути, см. [cveta2 setup](commands/setup.md).
 
-Сохранённые логин и пароль подходят только для сервера, к которому их подключил мастер. Если выбран не файл из `global_config`, cveta2 сравнивает адреса CVAT в двух общих файлах. При разных адресах, нечитаемом или неверном файле из `global_config` логин и пароль из личного файла не используются. Тогда задайте `CVAT_USERNAME` и `CVAT_PASSWORD` или запустите мастер.
+Сохранённые логин и пароль подходят только для сервера, к которому их подключил мастер. Если выбран не файл из `global_config`, cveta2 сравнивает адреса CVAT в двух общих файлах. cveta2 не использует логин и пароль из личного файла, если адреса разные или файл из `global_config` не читается или неверен. Тогда задайте `CVAT_USERNAME` и `CVAT_PASSWORD` или запустите мастер.
 
-Непустые `CVAT_USERNAME` и `CVAT_PASSWORD` заменяют логин и пароль из личного файла. В Python `Connection(username=…, password=…)` заменяет и их. `Connection(config_path=…)` выбирает личный файл вместо `CVETA2_CONFIG`.
+Непустые `CVAT_USERNAME` и `CVAT_PASSWORD` заменяют логин и пароль из личного файла. В Python `Connection(username=…, password=…)` заменяет и эти переменные, и логин и пароль из личного файла. `Connection(config_path=…)` выбирает личный файл вместо `CVETA2_CONFIG`.
 
 Следующая схема показывает, как один запуск получает адрес CVAT, логин, пароль и настройки сети.
 
@@ -116,7 +116,7 @@ cache_folders:
 
 ### Пример общего файла
 
-Дайте всем пользователям права на чтение этого файла. Тем, кто ведёт список игнорируемых задач, нужны права на запись в файл и в его каталог. Пример содержит описание проекта для выгрузки и публикации.
+Дайте всем пользователям права на чтение этого файла. Тем, кто ведёт список игнорируемых задач ([Ignore list](../GLOSSARY.md#fetch-and-partition)), нужны права на запись в файл и в его каталог. Пример содержит описание проекта для выгрузки и публикации.
 
 ```yaml
 schema_version: 1
@@ -157,13 +157,13 @@ projects:
 | `schema_version` | целое | `1` | Только `1`. |
 | `cvat.host` | строка | обязателен | Адрес CVAT, `http` или `https`, без логина и пароля. Завершающий `/` отбрасывается. |
 | `cvat.organization` | строка | нет | Slug организации CVAT. Пустая строка или `null` означает личное пространство. |
-| `cache_folders` | список путей | `[]` | Общие каталоги кэша ([Shared cache folder](../GLOSSARY.md#images-and-caches)). Порядок списка — порядок чтения. `null` равен пустому списку. Обычные команды принимают пустой список, а мастер требует хотя бы один каталог. Правила — в разделе [Ключ cache_folders](#ключ-cache_folders). |
+| `cache_folders` | список путей | `[]` | Общие каталоги кэша. Порядок списка — порядок чтения. `null` равен пустому списку. Обычные команды принимают пустой список, а мастер требует хотя бы один каталог. Правила — в разделе [Ключ cache_folders](#ключ-cache_folders). |
 | `projects.<ключ>` | словарь | `{}` | Описание проекта. Ключ содержит латиницу, цифры, `_` и `-` и начинается с буквы или цифры. |
 | `projects.<ключ>.id` | целое ≥ 0 | обязателен | ID проекта в CVAT. Два описания не могут иметь один ID. |
 | `projects.<ключ>.sync_root` | строка | нет | Корень синхронизации ([Sync root](../GLOSSARY.md#images-and-caches)): `s3://bucket`, `s3://bucket/prefix` или непустой префикс в бакете проекта. |
 | `projects.<ключ>.ignored_prefix` | строка | нет | Отбрасываемый префикс ([Ignored prefix](../GLOSSARY.md#images-and-caches)) ключей S3. Ниже этого префикса локальные каталоги изображений повторяют структуру ключей S3. |
 | `projects.<ключ>.task_cache_s3` | строка | нет | Место кэша аннотаций ([Annotation cache](../GLOSSARY.md#images-and-caches)) в S3: `s3://bucket`, `s3://bucket/prefix` или непустой префикс. |
-| `projects.<ключ>.ignore` | список | `[]` | Список игнорируемых задач ([Ignore list](../GLOSSARY.md#fetch-and-partition)). Поля записи: `id` (целое ≥ 0, обязательно), `name` и `description` (строки), `silent` (`true` или `false`). Ведите список командой [cveta2 ignore](commands/ignore.md). |
+| `projects.<ключ>.ignore` | список | `[]` | Список игнорируемых задач. Поля записи: `id` (целое ≥ 0, обязательно), `name` и `description` (строки), `silent` (`true` или `false`). Ведите список командой [cveta2 ignore](commands/ignore.md). |
 | `projects.<ключ>.publication` | словарь | нет | Настройки публикации проекта. Пока блок не задан, ключ не записывается. |
 | `projects.<ключ>.publication.clearml.project` | строка | обязателен в блоке | Проект ClearML, точное имя. |
 | `projects.<ключ>.publication.clearml.dataset` | строка | обязателен в блоке | Датасет ClearML, точное имя. |
@@ -201,7 +201,7 @@ Invalid shared project configuration <путь>: Value error, ClearML destinatio
 - в пути нет частей `.` и `..`;
 - каталоги не повторяются и не лежат один внутри другого; лишние `/` при сравнении не учитываются, поэтому `/data/cache-a` и `/data/cache-a/` — один каталог.
 
-При чтении файла cveta2 проверяет только сами пути, а диск не трогает. Общий файл с неверной записью останавливает команду:
+При чтении файла cveta2 проверяет только сами пути и не обращается к диску. Общий файл с неверной записью останавливает команду:
 
 ```text
 Invalid shared project configuration <путь>; fields: cache_folders
@@ -231,7 +231,7 @@ Invalid shared project configuration <путь>; fields: cache_folders
 | Переменная | Что задаёт | Значение по умолчанию |
 |---|---|---|
 | `CVETA2_CONFIG` | Путь к личному файлу. | `~/.config/cveta2/config.yaml` |
-| `CVETA2_GLOBAL_CONFIG` | Путь к общему файлу. Побеждает ключ `global_config` личного файла. | нет |
+| `CVETA2_GLOBAL_CONFIG` | Путь к общему файлу. Имеет приоритет над ключом `global_config` личного файла. | нет |
 | `CVAT_USERNAME` | Логин CVAT. Непустое значение заменяет `cvat.username`. | нет |
 | `CVAT_PASSWORD` | Пароль CVAT. Непустое значение заменяет `cvat.password`. | нет |
 | `CVETA2_DATA_TIMEOUT` | Таймаут чтения ответа CVAT и S3 в секундах. С пустым значением или `0` cveta2 таймаут не задаёт: cveta2 ждёт ответа CVAT без ограничения, а для S3 действует встроенный таймаут boto3. | не задан |
@@ -240,14 +240,14 @@ Invalid shared project configuration <путь>; fields: cache_folders
 | `CVETA2_RETRY_ATTEMPTS` | Общее число попыток сетевой операции вместе с первой, целое ≥ 2. | `5` |
 | `CVETA2_NO_INTERACTIVE` | `true` — не задавать вопросов, см. [Неинтерактивный режим](#неинтерактивный-режим). | выключено |
 | `CVETA2_DISABLE_CACHE` | `true` — не использовать кэш аннотаций, как `--no-cache` у выгрузки. `cveta2 doctor` без `--cache` тогда пропускает проверку кэша. | выключено |
-| `CVETA2_RAISE_ON_FAILURE` | `true` — остановить выгрузку при первой ошибке 5xx от CVAT. Без неё задача с такой ошибкой пропускается. `cveta2 dataset init` и `cveta2 dataset update` останавливаются на такой ошибке всегда. | выключено |
+| `CVETA2_RAISE_ON_FAILURE` | `true` — остановить выгрузку при первой ошибке 5xx от CVAT. Без этой переменной выгрузка пропускает задачу с такой ошибкой. `cveta2 dataset init` и `cveta2 dataset update` останавливаются на такой ошибке всегда. | выключено |
 | `XDG_CACHE_HOME` | Базовый каталог собственного кэша cveta2: `$XDG_CACHE_HOME/cveta2`. | `~/.cache/cveta2` |
 
 Значение `true` сравнивается без учёта регистра. Любое другое значение означает «выключено».
 
 В CLI число потоков, число попыток и таймаут задают только эти переменные. В личном и общем файлах таких ключей нет.
 
-Неверное значение `CVETA2_S3_WORKERS`, `CVETA2_CVAT_WORKERS` или `CVETA2_RETRY_ATTEMPTS` не останавливает команду. Это значение не число или меньше минимума. cveta2 печатает предупреждение и берёт значение по умолчанию:
+Неверное значение `CVETA2_S3_WORKERS`, `CVETA2_CVAT_WORKERS` или `CVETA2_RETRY_ATTEMPTS` не останавливает команду. Значение неверно, если это не число или число меньше минимума. cveta2 печатает предупреждение и берёт значение по умолчанию:
 
 ```text
 Некорректное значение CVETA2_S3_WORKERS — ожидается целое число; значение игнорируется.
@@ -268,7 +268,7 @@ Invalid shared project configuration <путь>; fields: cache_folders
 
 Доступ к S3 cveta2 получает через boto3 обычным для него способом: `AWS_ACCESS_KEY_ID` и `AWS_SECRET_ACCESS_KEY`, `~/.aws/credentials` или роль IAM. Сам cveta2 эти переменные не читает. Проверить, видит ли boto3 ключи, можно командой [cveta2 doctor](commands/doctor.md).
 
-ClearML SDK устанавливается вместе с пакетом. Подключение к серверу ClearML нужно командам, которые работают с версиями ClearML, например `upload-dataset` и `cveta2 dataset publish`. Задайте его в `~/clearml.conf` (или в файле из `CLEARML_CONFIG_FILE`) либо переменными `CLEARML_API_HOST`, `CLEARML_API_ACCESS_KEY` и `CLEARML_API_SECRET_KEY`. Если адрес API не вида `api.<домен>` и без порта 8008, задайте также `CLEARML_WEB_HOST` и `CLEARML_FILES_HOST`. Вместо пары ключей можно задать `CLEARML_AUTH_TOKEN`. Эти переменные читает ClearML SDK. Проверить подключение можно командой [cveta2 doctor](commands/doctor.md).
+ClearML SDK устанавливается вместе с пакетом. Подключение к серверу ClearML нужно командам, которые работают с версиями ClearML, например `upload-dataset` и `cveta2 dataset publish`. Задайте его в `~/clearml.conf` (или в файле из `CLEARML_CONFIG_FILE`) либо переменными `CLEARML_API_HOST`, `CLEARML_API_ACCESS_KEY` и `CLEARML_API_SECRET_KEY`. Если адрес API не имеет вида `api.<домен>` и не использует порт 8008, задайте также `CLEARML_WEB_HOST` и `CLEARML_FILES_HOST`. Вместо пары ключей можно задать `CLEARML_AUTH_TOKEN`. Эти переменные читает ClearML SDK. Проверить подключение можно командой [cveta2 doctor](commands/doctor.md).
 
 ### Подключение к CVAT
 
@@ -284,7 +284,7 @@ ClearML SDK устанавливается вместе с пакетом. По�
 Interactive prompt required but CVETA2_NO_INTERACTIVE=true. <подсказка, какой флаг или переменную задать>
 ```
 
-Стандартный ввод без терминала действует так же для каждого вопроса каждой команды, кроме исключений ниже. Это ввод из канала или файла, например в cron, CI или `echo ... | cveta2 ...`. Команда не задаёт вопрос, а завершается с кодом 1:
+Если стандартный ввод — не терминал, каждая команда на каждый вопрос действует так же, кроме исключений ниже. Так бывает при вводе из канала или файла, например в cron, CI или `echo ... | cveta2 ...`. Команда не задаёт вопрос, а завершается с кодом 1:
 
 ```text
 Interactive prompt required but standard input is not a terminal. <подсказка>
@@ -296,7 +296,7 @@ Interactive prompt required but standard input is not a terminal. <подска�
 Interactive prompt required but standard input is closed. <подсказка>
 ```
 
-Исключение — подготовка каталога `verify <каталог>`. Без терминала, с `CVETA2_NO_INTERACTIVE=true` или с `--non-interactive` она не печатает `Interactive prompt required`. Она называет недостающие решения и завершается с кодом 2, см. [cveta2 verify](commands/verify.md).
+Исключение — подготовка каталога ([Bundle preparation](../GLOSSARY.md#preparation-and-publication)) `verify <каталог>`. Без терминала, с `CVETA2_NO_INTERACTIVE=true` или с `--non-interactive` она не печатает `Interactive prompt required`. Она называет недостающие решения и завершается с кодом 2, см. [cveta2 verify](commands/verify.md).
 
 `fetch` перезаписывает существующий каталог `-o` без вопроса в обоих случаях. Для изображений задайте `--images-dir`, настройте `cache_folders` или передайте `--no-images`. Подробнее — в [cveta2 fetch](commands/fetch.md).
 
@@ -333,9 +333,9 @@ CVAT API: попытка cveta2 1/5 не удалась; повтор через
 
 Команда `cveta2 ignore` и функция Python `cveta2.ignore` изменяют список игнорируемых задач в общем файле. Метод `save()` разделов `IgnoreConfig`, `SyncRootsConfig` и `CacheConfig` из `cveta2.config` тоже записывает в общий файл. Мастер `cveta2 setup` общий файл не меняет. Запись идёт так:
 
-1. cveta2 берёт блокировку на файл `.<имя файла>.lock` рядом с общим файлом. Если блокировку держит другой процесс, команда сразу завершается ошибкой `Cannot lock shared configuration <путь>; another writer may be active. Retry the change.` Блокировка снимается после записи или при завершении процесса. Файл блокировки остаётся на месте. При создании он получает группу и права общего файла, а его владелец всегда может читать и писать в него, даже если общий файл доступен только для чтения.
+1. cveta2 берёт блокировку на файл `.<имя файла>.lock` рядом с общим файлом. Если блокировку держит другой процесс, команда сразу завершается ошибкой `Cannot lock shared configuration <путь>; another writer may be active. Retry the change.` Блокировка снимается после записи или при завершении процесса. Файл блокировки остаётся на месте. При создании файл блокировки получает группу и права общего файла. Владелец файла блокировки всегда может читать его и писать в него, даже если общий файл доступен только для чтения.
 2. cveta2 записывает только поля, которые изменила эта команда. Изменения других проектов, сделанные другим пользователем, сохраняются.
-3. Если то же поле кто-то изменил после того, как команда прочитала файл, запись отклоняется: `Shared configuration <путь> changed since it was loaded: project '<ключ>', field <поле>; reload and repeat the change`. Если файл изменился во время записи, сообщение такое: `Shared configuration <путь> changed during this save; reload and repeat the change`. Повторите команду.
+3. Кто-то может изменить то же поле после того, как команда прочитала файл. Тогда cveta2 отклоняет запись: `Shared configuration <путь> changed since it was loaded: project '<ключ>', field <поле>; reload and repeat the change`. Если файл изменился во время записи, сообщение такое: `Shared configuration <путь> changed during this save; reload and repeat the change`. Повторите команду.
 4. Файл заменяется атомарно, его права и группа сохраняются. Комментарии YAML при записи пропадают, форматирование меняется. Неизменённые описания других проектов и старые разделы `datasets` и `local_overrides` сохраняются. Если у общего файла нет права на запись ни для кого (например, режим `0444`), команда останавливается с сообщением `Shared project configuration is read-only: <путь>`.
 
 Если файл блокировки нельзя открыть, сообщение начинается с `Cannot open shared configuration lock <путь>`. Если файл блокировки уже есть и закрыт для вас, исправьте его права или удалите его, пока ни одна команда cveta2 не пишет в общий файл.
