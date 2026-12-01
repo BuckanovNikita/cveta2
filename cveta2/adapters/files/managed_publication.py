@@ -20,6 +20,7 @@ from cveta2.adapters.files.managed_yaml import parse_metadata, parse_snapshot
 from cveta2.adapters.files.verification import report_dict
 from cveta2.domain.managed.metadata import ManagedDatasetError
 from cveta2.domain.managed.publication import ManagedPublicationPreview, PublicationDraft, PublicationParent
+from cveta2.domain.managed.review import ReviewRows, build_review_rows
 from cveta2.domain.models import CSV_COLUMNS
 from cveta2.domain.output import CSV_WRITE_OPTIONS
 
@@ -83,8 +84,21 @@ def _stage_payload(directory: Path, preview: Path, attempt: PublicationAttempt, 
     return ()
 
 
-def _write_diagnostics(stage: Path, attempt: PublicationAttempt, blockers: tuple[str, ...]) -> None:
-    pd.DataFrame(columns=CSV_COLUMNS).to_csv(stage / _ERRORS, **CSV_WRITE_OPTIONS)
+def _review_rows(attempt: PublicationAttempt) -> ReviewRows:
+    if (
+        attempt.draft is None
+        or attempt.validation is None
+        or attempt.media is None
+        or attempt.validation.structural_errors
+    ):
+        return ReviewRows(pd.DataFrame(columns=CSV_COLUMNS))
+    return build_review_rows(attempt.draft.annotations, attempt.validation, attempt.media)
+
+
+def _write_diagnostics(stage: Path, attempt: PublicationAttempt, blockers: tuple[str, ...], phase: Phase) -> None:
+    with phase("Экспорт errors.csv для проверки в CVAT"):
+        review = _review_rows(attempt)
+        review.rows.to_csv(stage / _ERRORS, **CSV_WRITE_OPTIONS)
     report = report_dict(attempt.validation) if attempt.validation is not None else {}
     definition = attempt.draft.definition if attempt.draft else None
     report.update(
@@ -93,6 +107,7 @@ def _write_diagnostics(stage: Path, attempt: PublicationAttempt, blockers: tuple
         destination=definition.clearml.model_dump(exclude_none=True) if definition else None,
         expected_parent=attempt.draft.expected_parent if attempt.draft else None,
         changes=asdict(attempt.changes),
+        unplaced_review_findings=[asdict(finding) for finding in review.unplaced],
     )
     (stage / _REPORT).write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -140,7 +155,7 @@ def write_publication_preview(
                     blockers = _stage_payload(directory, preview, attempt, phase)
                     if blockers:
                         shutil.rmtree(preview, ignore_errors=True)
-                _write_diagnostics(stage, attempt, blockers)
+                _write_diagnostics(stage, attempt, blockers, phase)
                 (stage / _MARKER).touch()
                 _install_review(stage, destination, Path(holder) / "previous")
         except OSError as error:

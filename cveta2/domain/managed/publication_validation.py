@@ -10,6 +10,7 @@ from cveta2.domain.bundle.splits import changed_splits, published_splits
 from cveta2.domain.bundle.validation import trainability_gaps, validate_bundle
 from cveta2.domain.managed.classes import publication_classes
 from cveta2.domain.managed.publication import PublicationChanges
+from cveta2.domain.managed.review import remember_review_repairs
 from cveta2.domain.verification.models import Issue
 from cveta2.domain.verification.schema import schema_issues
 from cveta2.domain.verification.validation import validate_dataframe
@@ -98,7 +99,8 @@ def validate_annotations(
         media.paths[position] or f"/.cveta2-external/{position}" for position in range(len(original))
     ]
     training = validate_bundle(working, metadata, inspection=media.inspection, allow_empty_split=True)
-    return _merge_validation(original, training.result, source, media)
+    validation = _merge_validation(original, training.result, source, media)
+    return remember_review_repairs(original, validation, media.inspection)
 
 
 def publication_changes(

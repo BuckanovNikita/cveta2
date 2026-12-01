@@ -1,6 +1,6 @@
 """Public configuration, diagnostics and result contracts."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
@@ -81,6 +81,7 @@ class ValidationResult:
     structural_errors: bool = False
     input_image_count: int = 0
     clean_image_count: int = 0
+    repaired_cells: dict[int, dict[str, str | int | float]] = field(default_factory=dict)
 
     @property
     def is_valid(self) -> bool:
