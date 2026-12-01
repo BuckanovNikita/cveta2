@@ -8,11 +8,12 @@ from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 
 import yaml
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 from cveta2.adapters.files.strict_yaml import load_strict_yaml, validation_details
 from cveta2.domain.managed.checkout import CheckoutReceipt
 from cveta2.domain.managed.metadata import ManagedDatasetError
+from cveta2.domain.models import Split
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -84,3 +85,29 @@ def expected_parent(directory: Path, snapshot: "FetchSnapshot") -> str | None:
     """Use the downloaded version ID for a checkout or the parent recorded by a draft."""
     receipt = read_checkout_receipt(directory)
     return receipt.version_id if receipt is not None else snapshot.expected_parent
+
+
+_SPLITS_PATH = Path(".cveta2/splits.yaml")
+_SPLITS = TypeAdapter(dict[str, Split])
+
+
+def write_known_splits(directory: Path, assignments: dict[str, Split]) -> None:
+    """Keep local split history available when a reviewed row is removed before the next update."""
+    if assignments:
+        path = directory / _SPLITS_PATH
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(yaml.safe_dump(assignments, allow_unicode=True, sort_keys=True), encoding="utf-8")
+
+
+def read_known_splits(directory: Path) -> dict[str, Split]:
+    """Recover previously observed assignments from this checkout or local draft."""
+    path = directory / _SPLITS_PATH
+    try:
+        raw = load_strict_yaml(path.read_bytes(), str(path))
+        return _SPLITS.validate_python(raw, strict=True)
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValidationError) as error:
+        raise ManagedDatasetError(f"Cannot read known splits {path}: {validation_details(error)}") from None
+    except ValueError as error:
+        raise ManagedDatasetError(str(error)) from None

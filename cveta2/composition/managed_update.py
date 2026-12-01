@@ -8,12 +8,18 @@ from cveta2.adapters.config.cache_locations import resolve_cache_locations
 from cveta2.adapters.execution.progress import phase
 from cveta2.adapters.files.managed import payload_paths, read_managed, resolve_directory
 from cveta2.adapters.files.managed_archives import ROOT_FILES, read_extended_csv
-from cveta2.adapters.files.managed_checkout import read_checkout_receipt, staged_directory
+from cveta2.adapters.files.managed_checkout import (
+    read_checkout_receipt,
+    read_known_splits,
+    staged_directory,
+    write_known_splits,
+)
 from cveta2.adapters.files.managed_draft import write_draft
 from cveta2.adapters.files.managed_images import cache_projects_for_paths, matching_image_roots
 from cveta2.application.use_cases.managed_update import IncrementalFetch, UpdateInputs
 from cveta2.composition import managed_sources
 from cveta2.composition.managed_get import get_dataset
+from cveta2.domain.bundle.splits import published_splits
 from cveta2.domain.managed.checkout import is_directory_name
 from cveta2.domain.managed.merge import FetchOptions, ManagedFetch
 from cveta2.domain.managed.metadata import ManagedDatasetError, ManagedDefinition, ManagedImageRoots
@@ -38,7 +44,8 @@ def update_local(directory: Path, output: str | Path | None, options: FetchOptio
             paths = payload_paths(payload.snapshot)
             tables = {path: read_extended_csv(directory, path, phase=phase) for path in paths[len(ROOT_FILES) :]}
             previous = ManagedFetch(payload.annotations, payload.snapshot, tables)
-            inputs = UpdateInputs(payload.definition, previous, parent, datetime.now(UTC).isoformat(), options)
+            known = read_known_splits(directory) | published_splits(payload.annotations)
+            inputs = UpdateInputs(payload.definition, previous, parent, datetime.now(UTC).isoformat(), options, known)
             with managed_sources.open_sources() as reader, phase(f"Обновление источников · родитель {parent or 'нет'}"):
                 result = IncrementalFetch(inputs, reader, phase).run()
                 with phase("Поиск каталогов кэша изображений"):
@@ -51,6 +58,7 @@ def update_local(directory: Path, output: str | Path | None, options: FetchOptio
             if published or (receipt is not None and receipt.published_classes == definition.classes):
                 definition = definition.model_copy(update={"classes": None})
             write_draft(stage, definition, result, phase)
+            write_known_splits(stage, known)
         return resolve_directory(destination, phase=phase)
 
 

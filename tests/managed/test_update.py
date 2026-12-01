@@ -241,3 +241,41 @@ def test_changed_job_and_newly_readable_task_fetch_only_affected_bodies(
     assert live.reads == [12, 21]
     assert set(pd.read_csv(changed.directory / "extended/in_progress.csv.tar.gz").task_id) == {12, 21}
     assert pd.read_csv(changed.directory / "extended/obsolete.csv.tar.gz").empty
+
+
+def test_checkout_restores_published_split_across_locally_curated_generations(
+    live: Sources, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from cveta2 import ManagedDataset
+
+    version = initialize(tmp_path / "version")
+    metadata = version.directory / "dataset.yaml"
+    metadata.write_text(metadata.read_text() + "classes: {}\n")
+    root_csv = version.directory / "dataset.csv"
+    published = pd.read_csv(root_csv, dtype=str).fillna("")
+    published["split"] = published.image_name.map({"steel.jpg": "val", "other.jpg": "train"})
+    published.to_csv(root_csv, index=False)
+    remote = Mock(id="published", project="Quality/Steel")
+    remote.name = "defects"
+    remote.is_final.return_value = True
+    remote.list_files.return_value = [
+        path.relative_to(version.directory).as_posix() for path in version.directory.rglob("*") if path.is_file()
+    ]
+    remote.get_local_copy.return_value = str(version.directory)
+    monkeypatch.setitem(sys.modules, "clearml", SimpleNamespace(Dataset=Mock(get=Mock(return_value=remote))))
+    checkout = ManagedDataset.get(version_id="published", output=tmp_path / "checkout")
+    edited = published.loc[published.image_name != "steel.jpg"].assign(split="test")
+    edited.to_csv(checkout.directory / "dataset.csv", index=False)
+
+    first = checkout.update(output=tmp_path / "kept-absent")
+    second = first.update(output=tmp_path / "still-absent")
+    assert set(pd.read_csv(second.directory / "dataset.csv").image_name) == {"other.jpg"}
+    live.tasks[99] = [box("steel.jpg", "restored", 99), box("other.jpg", "replaced", 99)]
+    restored = second.update(output=tmp_path / "restored")
+    actual = pd.read_csv(restored.directory / "dataset.csv").set_index("image_name")
+    assert actual.loc["steel.jpg", "split"] == "val"
+    assert actual.loc["other.jpg", "split"] == "test"

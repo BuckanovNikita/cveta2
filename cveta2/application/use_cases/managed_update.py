@@ -8,7 +8,6 @@ import pandas as pd
 from cveta2.application.ports.managed_progress import Phase
 from cveta2.application.ports.managed_sources import ManagedSourceReader
 from cveta2.application.use_cases.managed_fetch import extended_tables
-from cveta2.domain.bundle.splits import published_splits
 from cveta2.domain.managed.merge import (
     CandidateRows,
     FetchOptions,
@@ -30,6 +29,7 @@ from cveta2.domain.managed.snapshot import (
     ObservedSource,
 )
 from cveta2.domain.managed.update import FrameKey, StoredTaskRows, frame_keys
+from cveta2.domain.models import Split
 from cveta2.domain.verification.cells import nonnegative_id
 
 
@@ -42,6 +42,7 @@ class UpdateInputs:
     expected_parent: str | None
     observed_at: str
     options: FetchOptions
+    known_splits: dict[str, Split]
 
 
 @dataclass
@@ -291,7 +292,6 @@ class IncrementalFetch:
         self._fallbacks(winners)
         winners, evidence = self._winners()
         reviewed = self.inputs.previous.rows
-        splits = published_splits(reviewed)
         keep = {
             name
             for name, candidate in winners.items()
@@ -301,7 +301,7 @@ class IncrementalFetch:
         for name, candidate in winners.items():
             if name in keep or candidate.evidence.outcome != "live":
                 continue
-            frames.append(candidate.rows.assign(split=splits.get(name, "")))
+            frames.append(candidate.rows.assign(split=self.inputs.known_splits.get(name, "")))
         tables = extended_tables([u.tables for u in self.updates], raw=self.inputs.options.raw)
         snapshot = FetchSnapshot(
             format="cveta2-managed-snapshot",
