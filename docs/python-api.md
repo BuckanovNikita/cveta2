@@ -412,14 +412,46 @@ print(len(parts.dataset), len(parts.obsolete), len(parts.in_progress))
 
 ## Управляемый датасет
 
+`ManagedDataset.init` выгружает источники в новый каталог. Передавайте источники в том же порядке, в котором они должны использоваться при совпадении `image_name` у CSV без ID задачи.
+
+```python
+from cveta2 import ManagedDataset
+
+draft = ManagedDataset.init(
+    "./first",
+    reference="Quality/Steel/defects",
+    api_url="https://registry.example/classes",
+    sources=["cvat:123", "s3://example-bucket/annotations/extra.csv"],
+    save_tasks=True,
+)
+print(draft.directory / "dataset.csv")
+```
+
+Чтобы получить рабочую копию опубликованной версии, передайте ссылку на набор или точный `version_id`. Файлы копии можно редактировать независимо от ClearML и его локального кэша.
+
+```python
+from cveta2 import ManagedDataset
+
+checkout = ManagedDataset.get("Quality/Steel/defects", output="./defects")
+# Или ManagedDataset.get(version_id="VERSION_ID", output="./older-defects")
+print(checkout.directory)
+```
+
+Откройте скачанный каталог на любой машине и проверьте согласованность его файлов без сети.
+
 ```python
 from cveta2 import ManagedDataset
 
 dataset = ManagedDataset.open("./defects")
-print(dataset.metadata.clearml.project, dataset.metadata.clearml.dataset)
+metadata = dataset.metadata
+print(metadata.clearml.project, metadata.clearml.dataset)
 result = dataset.verify()
-if not result.ready:
-    print(*result.blockers, sep="\n")
+for finding in result.findings:
+    print(finding.message)
+for blocker in result.blockers:
+    print(blocker)
 ```
 
 Свойство `metadata` при каждом обращении читает текущий `dataset.yaml`. Чтобы разобрать уже прочитанный текст или UTF-8 байты в памяти, передайте их в `ManagedDataset.parse_yaml`. Для локального чтения и проверки версии подключение к сервисам не требуется.
+
+Чтобы передать сведения о ходе операции в свой журнал, оберните вызов в `with ManagedDataset.observe_progress(observer):`. Функция `observer` получает этап `event.stage`, состояние `event.status` и время этапа в секундах `event.elapsed`.

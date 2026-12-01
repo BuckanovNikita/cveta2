@@ -38,7 +38,7 @@ class ManagedDataset:
         """Fetch ordered CVAT and S3 sources into a fresh, writable local draft."""
         from cveta2.composition.managed_init import initialize  # noqa: PLC0415 - load online adapters on first fetch.
 
-        return cls(initialize(resolve_directory(directory), reference, api_url, sources, FetchOptions(raw, save_tasks)))
+        return cls(initialize(Path(directory), reference, api_url, sources, FetchOptions(raw, save_tasks)))
 
     @classmethod
     def open(cls, directory: str | Path) -> "ManagedDataset":

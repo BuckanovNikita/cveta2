@@ -4,6 +4,8 @@ import argparse
 import sys
 from pathlib import Path
 
+from cveta2.domain.managed.checkout import is_directory_name
+from cveta2.domain.managed.metadata import ManagedDatasetError
 from cveta2.interfaces.managed_dataset import ManagedDataset
 
 
@@ -20,6 +22,8 @@ def configure_managed_init(parser: argparse.ArgumentParser) -> None:
 
 def run_managed_init(args: argparse.Namespace) -> None:
     """Fetch all sources and report the directory available for review."""
+    if not is_directory_name(args.dataset_name):
+        raise ManagedDatasetError("Укажите в --dataset-name имя набора без разделителей пути.")
     dataset = ManagedDataset.init(
         args.directory,
         reference=f"{args.clearml_project}/{args.dataset_name}",

@@ -167,6 +167,41 @@ def test_cli_fetches_an_ordered_csv_source(sources: Sources, tmp_path: Path) -> 
     assert sources.reads == [SECOND]
 
 
+def test_cli_rejects_a_dataset_name_that_would_change_the_explicit_project(sources: Sources, tmp_path: Path) -> None:
+    output = tmp_path / "draft"
+    with pytest.raises(SystemExit, match="--dataset-name"):
+        main(
+            [
+                "dataset",
+                "init",
+                str(output),
+                "--clearml-project",
+                "Quality/Steel",
+                "--dataset-name",
+                "Nested/defects",
+                "--api-url",
+                "https://registry.example/classes",
+                "--source",
+                SECOND,
+            ]
+        )
+    assert not output.exists()
+    assert sources.reads == []
+
+
+def test_init_leaves_a_dangling_output_symlink_and_its_target_untouched(sources: Sources, tmp_path: Path) -> None:
+    missing = tmp_path / "outside"
+    output = tmp_path / "draft"
+    output.symlink_to(missing, target_is_directory=True)
+
+    with pytest.raises(ManagedDatasetError, match="draft"):
+        initialize(output)
+
+    assert output.readlink() == missing
+    assert not missing.exists()
+    assert sources.reads == []
+
+
 def test_reopened_deletion_blocks_csv_fallback_until_cvat_completes(sources: Sources, tmp_path: Path) -> None:
     sources.tasks[20] = [{**box("steel.jpg", "retired", 20), "instance_shape": "deleted"}]
     sources.tasks[21] = [box("steel.jpg", "under review", 21, complete=False)]

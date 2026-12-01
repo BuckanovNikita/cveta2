@@ -7,6 +7,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from cveta2.adapters.execution.progress import phase
+from cveta2.adapters.files.managed import resolve_directory
 from cveta2.adapters.files.managed_checkout import staged_directory
 from cveta2.adapters.files.managed_draft import write_draft
 from cveta2.adapters.files.managed_images import matching_image_roots
@@ -53,4 +54,4 @@ def initialize(directory: Path, reference: str, api_url: str, sources: Sequence[
             with phase("Поиск каталогов кэша изображений"):
                 images = ManagedImageRoots(local_root=matching_image_roots(fetched.rows, reader.roots))
             write_draft(staging, definition.model_copy(update={"images": images}), fetched, phase)
-    return directory
+        return resolve_directory(directory, phase=phase)
