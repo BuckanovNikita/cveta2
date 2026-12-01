@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import sys
 import threading
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -150,6 +151,18 @@ class Cycle:
                 assert self.parent.verify().ready
         assert _versions(self.fixture) == (before | {self.version})
         assert _tasks(self.fixture) == tasks
+        summary = {
+            "dataset": self.fixture.reference,
+            "draft": str(draft.directory),
+            "outcome": outcome,
+            "expected_parent": preview.expected_parent,
+            "current_version": self.version,
+            "blockers": preview.blockers,
+            "missing_splits": preview.changes.missing_split_images,
+            "quarantined_images": preview.changes.quarantined_images,
+        }
+        sys.stderr.write(json.dumps(summary, ensure_ascii=False) + "\n")
+        sys.stderr.flush()
         return outcome, preview
 
 

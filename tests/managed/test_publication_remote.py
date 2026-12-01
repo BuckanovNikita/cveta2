@@ -162,3 +162,32 @@ def test_pending_id_with_wrong_parent_cannot_be_resumed(remote: SimpleNamespace)
         ClearMLStore().reconcile_managed(replace(_request(remote), child_id="child"))
     remote.child.remove_files.assert_not_called()
     remote.sdk.create.assert_not_called()
+
+
+def test_reconciliation_checks_returned_child_identity_and_destination(remote: SimpleNamespace) -> None:
+    store = ClearMLStore()
+    request = replace(_request(remote), child_id="child")
+    remote.child.id = "different"
+    with pytest.raises(UploadError, match="expected child child"):
+        store.reconcile_managed(request)
+    remote.child.id = "child"
+    remote.child.project = "Other/Steel"
+    with pytest.raises(UploadError, match="different project or dataset"):
+        store.reconcile_managed(request)
+    remote.child.remove_files.assert_not_called()
+
+
+def test_reconciliation_declines_duplicate_manifest_entries(remote: SimpleNamespace) -> None:
+    remote.child.is_final.return_value = True
+    remote.child.list_files.side_effect = lambda: [*_NAMES, "dataset.csv"]
+    with pytest.raises(UploadError, match="unexpected finalized file manifest"):
+        ClearMLStore().reconcile_managed(replace(_request(remote), child_id="child"))
+    remote.child.get_local_copy.assert_not_called()
+
+
+def test_incomplete_managed_partitions_decline_before_creation(remote: SimpleNamespace) -> None:
+    missing = dict(remote.manifest)
+    del missing["extended/deleted.csv.tar.gz"]
+    with pytest.raises(UploadError, match="missing a required root file or partition archive"):
+        ClearMLStore().publish_managed(replace(_request(remote), manifest=missing), record_pending=Mock())
+    remote.sdk.create.assert_not_called()
