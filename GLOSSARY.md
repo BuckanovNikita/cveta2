@@ -378,7 +378,7 @@ An image assignment that still needs a split before publication. Bundle preparat
 _Russian_: незаполненный split
 
 **Stable split**:
-An image’s published split, carried into later versions unless the user explicitly resplits it. Bundle preparation identifies the image by name; in a managed dataset `dataset update` takes it from the known splits, and publication refuses a changed published split without `--force-resplit`.
+An image’s published split, carried into later versions unless the user explicitly resplits it. Bundle preparation identifies the image by name; in a managed dataset `dataset update` takes it from the filled `split` cells of its input `dataset.csv` and from the known splits, and publication refuses a changed published split without `--force-resplit`.
 _Russian_: стабильный split
 _Avoid_: random split, rebalancing, split policy
 

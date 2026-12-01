@@ -105,7 +105,7 @@ cveta2 dataset init [-h] --clearml-project CLEARML_PROJECT
 | `directory` | обязателен | Каталог нового черновика. Он не должен существовать, даже пустым. |
 | `--clearml-project CLEARML_PROJECT` | обязателен | Проект ClearML для будущих версий. Подпроекты разделяются `/`, например `Quality/Steel`. |
 | `--dataset-name DATASET_NAME` | обязателен | Имя датасета в ClearML. Имя не может содержать `/` или `\`. |
-| `--api-url API_URL` | обязателен | URL реестра классов ([Class registry](../../GLOSSARY.md#classes)). Только HTTP или HTTPS, без логина и пароля в URL. |
+| `--api-url API_URL` | обязателен | API классов ([Class API](../../GLOSSARY.md#classes)): URL, по которому команда читает реестр классов ([Class registry](../../GLOSSARY.md#classes)). Только HTTP или HTTPS, без логина и пароля в URL. |
 | `--source SOURCE` | обязателен | Источник: `cvat:<ID проекта>` или точный объект `s3://bucket/key.csv`. Повторите флаг для каждого источника. Порядок флагов задаёт порядок источников ([Source order](../../GLOSSARY.md#managed-datasets)). Один источник можно указать только один раз. |
 | `--raw` | выключен | Сохранить все строки источников CVAT, включая удаления, в `extended/raw.csv.tar.gz`. Следующий `update` берёт из этого архива неизменённые задачи и не читает их из CVAT. |
 | `--save-tasks` | выключен | Сохранить строки разметки каждой задачи CVAT в `extended/.tasks/task_<ID>.csv.tar.gz`. Задача без строк разметки архива не получает. |
