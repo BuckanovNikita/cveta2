@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Annotated, Literal
+
+from pydantic import BaseModel, Field
+
+from cveta2.domain.configuration.models import ClearMLDestination
+from cveta2.domain.managed.metadata import ManagedDatasetError, ManagedRecord, SchemaVersion
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     import pandas as pd
 
-    from cveta2.domain.configuration.models import ClearMLDestination
     from cveta2.domain.managed.metadata import ManagedDefinition
     from cveta2.domain.managed.snapshot import FetchSnapshot
     from cveta2.domain.models import Split
@@ -92,3 +96,28 @@ class ManagedPublicationPreview:
     def autofixes(self) -> int:
         """Number of successful repairs recorded by verification."""
         return self.changes.autofixes
+
+
+type PayloadDigest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+type ChildID = Annotated[str, Field(min_length=1)]
+
+
+class PendingPublication(BaseModel):
+    """Durable intent for one create request and the child it returned."""
+
+    model_config = ManagedRecord.model_config
+    format: Literal["cveta2-managed-publication"] = "cveta2-managed-publication"
+    schema_version: SchemaVersion = 1
+    destination: ClearMLDestination
+    expected_parent: ChildID | None
+    manifest: dict[str, PayloadDigest]
+    child_id: ChildID | None
+
+
+class ManagedPublicationError(ManagedDatasetError):
+    """A declined or uncertain publication with the available local diagnostics."""
+
+    def __init__(self, message: str, result: ManagedPublicationPreview | None = None) -> None:
+        """Expose the verification result when the attempt reached that stage."""
+        super().__init__(message)
+        self.result = result

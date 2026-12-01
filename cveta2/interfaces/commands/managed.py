@@ -3,11 +3,13 @@
 import argparse
 import shlex
 import sys
+from contextlib import redirect_stdout
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from cveta2.composition.managed import resolve_directory
 from cveta2.domain.errors import Cveta2Error
+from cveta2.domain.managed.publication import ManagedPublicationError
 from cveta2.domain.output import preview_names
 from cveta2.interfaces.managed_dataset import ManagedDataset
 
@@ -95,3 +97,28 @@ def run_managed_verify(args: argparse.Namespace) -> None:
     sys.stderr.flush()
     if not result.ready:
         raise Cveta2Error("Управляемый набор не прошёл локальную проверку.")
+
+
+def configure_managed_publish(parser: argparse.ArgumentParser) -> None:
+    """Accept the draft directory and optional deliberate resplit."""
+    parser.add_argument("directory", type=Path, help="Каталог черновика управляемого набора данных.")
+    parser.add_argument("--force-resplit", action="store_true", help="Разрешить изменение опубликованных split.")
+
+
+def run_managed_publish(args: argparse.Namespace) -> None:
+    """Publish or reconcile one exact child and show the retained local diagnostics."""
+    dataset = ManagedDataset(resolve_directory(args.directory))
+    try:
+        with redirect_stdout(sys.stderr):
+            publication = dataset.publish(force_resplit=args.force_resplit)
+    except ManagedPublicationError as error:
+        if error.result is not None:
+            sys.stderr.write(f"Отчёт: {error.result.report_path}\nCSV для проверки: {error.result.errors_csv}\n")
+            sys.stderr.flush()
+        raise
+    version = f" · {publication.version}" if publication.version else ""
+    sys.stderr.write(
+        f"Опубликована версия ClearML {publication.dataset_id}{version}.\n"
+        f"Отчёт: {dataset.directory / 'report.json'}\nCSV для проверки: {dataset.directory / 'errors.csv'}\n"
+    )
+    sys.stderr.flush()

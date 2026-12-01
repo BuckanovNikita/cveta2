@@ -1,4 +1,4 @@
-"""Connect managed publication validation to production read-only adapters."""
+"""Connect managed publication to file, registry, image and ClearML adapters."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from functools import partial
 from typing import TYPE_CHECKING
 
 from cveta2.adapters.class_api.http import HttpClassApi
-from cveta2.adapters.clearml.bundle import ClearMLStore
+from cveta2.adapters.clearml.bundle import ClearMLStore, ManagedPublishRequest
 from cveta2.adapters.config.cache_locations import resolve_cache_locations
 from cveta2.adapters.execution.progress import phase
 from cveta2.adapters.files.managed_images import matching_image_roots
@@ -16,17 +16,22 @@ from cveta2.adapters.files.managed_publication import (
     read_publication_parent,
     write_publication_preview,
 )
+from cveta2.adapters.files.managed_publish_state import LocalPublishState
 from cveta2.adapters.s3.managed_media import read_external_image
-from cveta2.application.ports.managed_publication import PublicationServices
+from cveta2.application.ports.managed_publication import PublicationServices, PublishServices
 from cveta2.application.use_cases.managed_publication import preview_publication as preview
+from cveta2.application.use_cases.managed_publication import publish_dataset as publish
 from cveta2.domain.managed.metadata import ManagedDatasetError
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
+    from cveta2.domain.bundle.models import Publication
     from cveta2.domain.configuration.models import ClearMLDestination
     from cveta2.domain.managed.publication import (
         ManagedPublicationPreview,
+        PendingPublication,
         PublicationDraft,
         PublicationMedia,
         PublicationParent,
@@ -75,3 +80,23 @@ def preview_publication(
         phase=phase,
     )
     return preview(directory, output, services, force_resplit=force_resplit)
+
+
+def _request(directory: Path, receipt: PendingPublication) -> ManagedPublishRequest:
+    return ManagedPublishRequest(
+        receipt.destination, receipt.expected_parent, directory, receipt.manifest, receipt.child_id
+    )
+
+
+def _reconcile_child(directory: Path, receipt: PendingPublication) -> Publication | None:
+    return ClearMLStore().reconcile_managed(_request(directory, receipt), phase=phase)
+
+
+def _upload_child(directory: Path, receipt: PendingPublication, record: Callable[[str | None], None]) -> Publication:
+    return ClearMLStore().publish_managed(_request(directory, receipt), record_pending=record, phase=phase)
+
+
+def publish_dataset(directory: Path, *, force_resplit: bool = False) -> Publication:
+    """Publish the current files or reconcile an outstanding ClearML request."""
+    services = PublishServices(LocalPublishState(), preview_publication, _reconcile_child, _upload_child, phase)
+    return publish(directory, services, force_resplit=force_resplit)

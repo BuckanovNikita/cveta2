@@ -22,8 +22,10 @@ from cveta2.interfaces.commands.ignore import configure_ignore, run_ignore
 from cveta2.interfaces.commands.labels import configure_labels, run_labels
 from cveta2.interfaces.commands.managed import (
     configure_managed_get,
+    configure_managed_publish,
     configure_managed_verify,
     run_managed_get,
+    run_managed_publish,
     run_managed_verify,
 )
 from cveta2.interfaces.commands.managed_init import configure_managed_init, run_managed_init
@@ -96,6 +98,9 @@ def _command_specs() -> "tuple[CommandSpec, ...]":
                     "Проверить управляемый набор локально.",
                     run_managed_verify,
                     configure_managed_verify,
+                ),
+                CommandSpec(
+                    "publish", "Проверить и опубликовать черновик.", run_managed_publish, configure_managed_publish
                 ),
             ),
         ),

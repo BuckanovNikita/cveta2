@@ -20,6 +20,7 @@ from cveta2.domain.managed.metadata import ManagedDatasetError, ManagedDefinitio
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from cveta2.domain.bundle.models import Publication
     from cveta2.domain.managed.publication import ManagedPublicationPreview
     from cveta2.domain.managed.verification import ManagedVerificationResult
 
@@ -118,3 +119,10 @@ class ManagedDataset:
         if output is not None or force_resplit:
             raise ManagedDatasetError("Review output and force_resplit require for_publish=True.")
         return verify_version(self.directory)
+
+    def publish(self, *, force_resplit: bool = False) -> Publication:
+        """Verify the current draft and finalize a ClearML child, keeping local diagnostics."""
+        # ClearML and image adapters are loaded for explicit publication.
+        from cveta2.composition.managed_publication import publish_dataset  # noqa: PLC0415
+
+        return publish_dataset(self.directory, force_resplit=force_resplit)
