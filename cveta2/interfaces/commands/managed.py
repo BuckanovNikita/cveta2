@@ -4,10 +4,15 @@ import argparse
 import shlex
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from cveta2.composition.managed import resolve_directory
 from cveta2.domain.errors import Cveta2Error
+from cveta2.domain.output import preview_names
 from cveta2.interfaces.managed_dataset import ManagedDataset
+
+if TYPE_CHECKING:
+    from cveta2.domain.managed.publication import ManagedPublicationPreview
 
 
 def configure_managed_get(parser: argparse.ArgumentParser) -> None:
@@ -30,13 +35,53 @@ def run_managed_get(args: argparse.Namespace) -> None:
 def configure_managed_verify(parser: argparse.ArgumentParser) -> None:
     """Accept the directory holding the managed payload."""
     parser.add_argument("directory", type=Path, help="Каталог управляемого набора данных.")
+    parser.add_argument("--for-publish", action="store_true", help="Проверить изображения и подготовить публикацию.")
+    parser.add_argument("--output", type=Path, help="Отдельный каталог отчёта и предпросмотра публикации.")
+    parser.add_argument("--force-resplit", action="store_true", help="Разрешить изменение опубликованных split.")
+
+
+def _show_preview(result: "ManagedPublicationPreview", directory: Path, *, force_resplit: bool) -> None:
+    changes = result.changes
+    destination = result.destination
+    if destination is not None:
+        storage = destination.output_uri or "хранилище по умолчанию в ClearML"
+        sys.stderr.write(f"ClearML {destination.project}/{destination.dataset} · {storage}\n")
+    added = preview_names(changes.added_images) or "—"
+    removed = preview_names(changes.removed_images) or "—"
+    split = preview_names([f"{name} ({old} → {new})" for name, old, new in changes.split_changes]) or "—"
+    sys.stderr.write(
+        f"Добавлены изображения ({len(changes.added_images)}): {added}\n"
+        f"Удалены изображения ({len(changes.removed_images)}): {removed}\n"
+        f"Изменены split ({len(changes.split_changes)}): {split}\n"
+        f"Автоисправлений — {result.autofixes}, изображений на проверку — {len(changes.quarantined_images)}.\n"
+        f"Отчёт: {result.report_path}\n"
+        f"CSV для проверки: {result.errors_csv}\n"
+    )
+    for blocker in result.blockers:
+        sys.stderr.write(f"{blocker}\n")
+    draft = shlex.quote(str(directory))
+    force = " --force-resplit" if force_resplit else ""
+    if result.ready:
+        sys.stderr.write(f"Предпросмотр: {result.preview_directory}\ncveta2 dataset publish {draft}{force}\n")
+    else:
+        output = shlex.quote(str(result.report_path.parent))
+        sys.stderr.write(f"cveta2 dataset verify {draft} --for-publish --output {output}{force}\n")
+    sys.stderr.flush()
 
 
 def run_managed_verify(args: argparse.Namespace) -> None:
-    """Verify the dataset offline and report diagnostics to stderr."""
+    """Inspect local or publication evidence and report diagnostics to stderr."""
     # verify() reads the current metadata. Creating the handle without open()
     # lets it read dataset.yaml once, including when parsing fails.
     dataset = ManagedDataset(resolve_directory(args.directory))
+    if args.for_publish:
+        preview = dataset.verify(for_publish=True, output=args.output, force_resplit=args.force_resplit)
+        _show_preview(preview, dataset.directory, force_resplit=args.force_resplit)
+        if not preview.ready:
+            raise Cveta2Error("Управляемый набор пока не готов к публикации.")
+        return
+    if args.output is not None or args.force_resplit:
+        raise Cveta2Error("Для --output и --force-resplit укажите --for-publish.")
     result = dataset.verify()
     for issue in result.findings:
         row = f" (строка {issue.row_position + 2})" if issue.row_position is not None else ""

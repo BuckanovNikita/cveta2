@@ -1,8 +1,10 @@
 """Public operations on a local managed dataset directory."""
 
-from collections.abc import Sequence
+from __future__ import annotations
+
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING, Literal, overload
 
 from cveta2.composition.managed import (
     observe_progress,
@@ -13,8 +15,13 @@ from cveta2.composition.managed import (
 )
 from cveta2.composition.managed_get import get_dataset
 from cveta2.domain.managed.merge import FetchOptions
-from cveta2.domain.managed.metadata import ManagedDefinition
-from cveta2.domain.managed.verification import ManagedVerificationResult
+from cveta2.domain.managed.metadata import ManagedDatasetError, ManagedDefinition
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from cveta2.domain.managed.publication import ManagedPublicationPreview
+    from cveta2.domain.managed.verification import ManagedVerificationResult
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,14 +41,14 @@ class ManagedDataset:
         sources: Sequence[str],
         raw: bool = False,
         save_tasks: bool = False,
-    ) -> "ManagedDataset":
+    ) -> ManagedDataset:
         """Fetch ordered CVAT and S3 sources into a fresh, writable local draft."""
         from cveta2.composition.managed_init import initialize  # noqa: PLC0415 - load online adapters on first fetch.
 
         return cls(initialize(Path(directory), reference, api_url, sources, FetchOptions(raw, save_tasks)))
 
     @classmethod
-    def open(cls, directory: str | Path) -> "ManagedDataset":
+    def open(cls, directory: str | Path) -> ManagedDataset:
         """Resolve the directory and validate its current ``dataset.yaml``."""
         path = resolve_directory(directory)
         read_metadata(path)
@@ -50,7 +57,7 @@ class ManagedDataset:
     @classmethod
     def get(
         cls, reference: str | None = None, *, version_id: str | None = None, output: str | Path | None = None
-    ) -> "ManagedDataset":
+    ) -> ManagedDataset:
         """Create a writable local checkout of one finalized ClearML version."""
         return cls(get_dataset(reference, version_id=version_id, output=output))
 
@@ -64,6 +71,27 @@ class ManagedDataset:
         """Decode a managed definition from YAML text or UTF-8 bytes."""
         return parse_metadata(text)
 
-    def verify(self) -> ManagedVerificationResult:
-        """Verify the current payload's internal consistency using only local files."""
+    @overload
+    def verify(
+        self, *, for_publish: Literal[False] = False, output: None = None, force_resplit: Literal[False] = False
+    ) -> ManagedVerificationResult: ...
+
+    @overload
+    def verify(
+        self, *, for_publish: Literal[True], output: str | Path | None = None, force_resplit: bool = False
+    ) -> ManagedPublicationPreview: ...
+
+    def verify(
+        self, *, for_publish: bool = False, output: str | Path | None = None, force_resplit: bool = False
+    ) -> ManagedVerificationResult | ManagedPublicationPreview:
+        """Check local evidence or prepare a publication using the registry and images."""
+        if for_publish:
+            # Keep the optional online adapters out of offline operation.
+            from cveta2.composition.managed_publication import preview_publication  # noqa: PLC0415
+
+            return preview_publication(
+                self.directory, Path(output) if output is not None else None, force_resplit=force_resplit
+            )
+        if output is not None or force_resplit:
+            raise ManagedDatasetError("Review output and force_resplit require for_publish=True.")
         return verify_version(self.directory)
