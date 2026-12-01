@@ -32,7 +32,7 @@ _Russian_: завершённая задача
 _Avoid_: finished task, accepted task, closed task
 
 **Full fetch**:
-A `fetch` of every task in a project, partitioned into the four partition outputs.
+A `fetch` of every task in a project except ignored tasks (with `--completed-only`, only tasks with status `completed`), partitioned into the four partition outputs.
 _Russian_: полная выгрузка
 _Avoid_: project export, full export
 
@@ -54,7 +54,7 @@ _Avoid_: splits (that word is reserved for train/val/test)
 **Dataset draft**:
 The `dataset.yaml` a full fetch writes next to the partition outputs: the ClearML destination, output URI, class API, excluded class numbers and image roots known from the project's publication settings, its CVAT cloud storage and the fetch's image directory, each key optional; `verify` reads it instead of the configuration.
 _Russian_: черновик `dataset.yaml`
-_Avoid_: template, stub config
+_Avoid_: template, stub config, managed draft (the directory of a managed dataset), bare «черновик» without the file name
 
 **Dataset (partition)**:
 The rows of the latest completed task of each image that is neither deleted nor reopened; the file `dataset.csv`.
@@ -92,7 +92,7 @@ _Russian_: список игнорируемых задач
 _Avoid_: blacklist, excluded tasks, skip list
 
 **Task without data**:
-A CVAT task to which no data has been uploaded yet; CVAT answers reads of its data with `400 Data is not uploaded for the task yet`. Every fetch skips it with a notice: it contributes no rows, is never cached, and is read normally once its data is uploaded. A task fetch whose every selected task is without data fails instead.
+A CVAT task to which no data has been uploaded yet; CVAT answers reads of its data with `400 Data is not uploaded for the task yet`. `fetch` and `fetch-task` skip it with a notice, and `dataset init` and `dataset update` record it as `no-data` in the fetch snapshot: it contributes no rows, is never cached, and is read normally once its data is uploaded. A task fetch whose every selected task is without data fails instead.
 _Russian_: задача без данных
 _Avoid_: empty task (an empty task has data but no annotations)
 
@@ -119,9 +119,14 @@ _Russian_: описание проекта
 _Avoid_: project settings
 
 **Publication settings**:
-The optional `publication` block of a project definition: the ClearML destination (`clearml.project`, `clearml.dataset`, optional `clearml.output_uri`), the class API (`api_url`), excluded classes (`empty_classes`) and S3 image roots (`s3_roots`) used to publish that project's bundles.
+The optional `publication` block of a project definition: the ClearML destination (`clearml.project`, `clearml.dataset`, optional `clearml.output_uri`), the class API (`api_url`), excluded classes (`empty_classes`) and S3 image roots (`s3_roots`) that a full fetch of that project copies into its dataset draft.
 _Russian_: настройки публикации
 _Avoid_: release settings, ClearML config
+
+**Configuration attachment**:
+The link from a personal configuration to one global configuration, saved as its `global_config` path. `cveta2 setup` saves it only after it has opened the CVAT workspace with the credentials it saves and written, read and deleted a test file in at least one shared cache folder.
+_Russian_: подключение к общей конфигурации
+_Avoid_: registration, binding
 
 ### Images and caches
 
@@ -136,12 +141,12 @@ _Russian_: кэш аннотаций
 _Avoid_: task cache (in prose), fetch cache
 
 **Shared cache folder**:
-A team directory listed in the global configuration's `cache_folders` that holds both the image cache (`images/<organization>/<CVAT project name>.<CVAT ID>/`) and the annotation cache (`task_annotations/v<cache schema version>/project_<CVAT ID>/`); when several are listed, every command keeps all of them filled with the same files, reads the first that has a file and fills the others (`docs/images-and-cache.md`).
+A team directory listed in the global configuration's `cache_folders` that holds both the image cache (`images/<organization>/<CVAT project name>.<CVAT ID>/`) and the annotation cache (`task_annotations/v<cache schema version>/project_<CVAT ID>/`); when several are listed, every command that downloads images or reads or writes the annotation cache keeps all of them filled with the same files, reads the first that has a file and fills the others (`docs/images-and-cache.md`).
 _Russian_: общий каталог кэша
 _Avoid_: mirror, local mirror, cache mirror, shared configuration
 
 **Sync root**:
-The `s3://bucket/prefix` (or bare prefix within the project bucket) whose objects `s3-sync` copies into the image cache; when none is set, the project's cloud storage bucket and prefix are used.
+The `s3://bucket/prefix` (or bare prefix within the project bucket) from which `fetch`, `fetch-task` and `s3-sync` take images into the image cache in place of the project's cloud storage location; when none is set, the project's cloud storage bucket and prefix are used.
 _Russian_: корень синхронизации (sync root)
 _Avoid_: S3 root, bucket path
 
@@ -194,11 +199,11 @@ _Russian_: профиль проверки
 _Avoid_: mode, schema, preset
 
 **Image quarantine**:
-Rejection of an entire image group when a malformed record makes its remaining rows unreliable. In the cveta2 profile the group is scoped by image name and task ID when available.
+Rejection of an entire image group when a malformed record makes its remaining rows unreliable. In the cveta2 profile the group is scoped by image name and task ID when available; bundle preparation and managed publication scope it by image name alone.
 _Russian_: отклонение всей группы строк изображения
 
 **Broken rows**:
-Input rows that verification rejects, kept unchanged with their reasons; written to `broken.csv`.
+Input rows that verification rejects, kept unchanged with their reasons; written to `broken.csv` by the CSV check with `--output-dir` (bundle preparation writes every row of an affected image to `broken-images.csv`).
 _Russian_: отклонённые строки (`broken.csv`)
 _Avoid_: bad rows, invalid rows, errors
 
@@ -208,7 +213,7 @@ _Russian_: отчёт проверки (`report.json`)
 _Avoid_: log, summary
 
 **Clean CSV**:
-The proposed rows after rejected rows are removed and repairs (box clipping, class canonicalization) applied; written as `clean.csv` only when cleanup is explicitly accepted.
+The proposed rows after rejected rows are removed and repairs applied (box clipping in the `clearml-yolo` profile; bundle preparation also rewrites aliases to canonical class names); written as `clean.csv` only when cleanup is explicitly accepted.
 _Russian_: очищенный CSV (`clean.csv`)
 _Avoid_: fixed CSV, valid CSV
 
@@ -240,23 +245,91 @@ _Russian_: каноническое имя класса
 _Avoid_: main name
 
 **Empty class**:
-A class marked as excluded from training; a row with it is rejected (`empty_class`).
+A class marked as excluded from training; a row with it is rejected (`empty_class`) together with every other row of its image.
 _Russian_: исключённый класс
 _Avoid_: empty label, negative class, background
 
-### Managed dataset design
+### Managed datasets
 
 **Managed dataset**:
-A dataset whose definition identifies the CVAT projects and S3 CSV sources used to update its annotations.
+A dataset whose `dataset.yaml` has `format: cveta2-managed` and lists its ordered sources, ClearML destination (`clearml`), class API (`api_url`) and image roots (`images`). The `cveta2 dataset` subcommands and the Python class `ManagedDataset` fetch, update, check and publish it.
 _Russian_: управляемый датасет
 
-**Fetch snapshot**:
-The state of a managed dataset's sources when they were fetched, including CVAT tasks that contributed no published annotations. A later update uses this baseline to identify changed data.
-_Russian_: снимок источников на момент выгрузки
+**Source**:
+One entry of `sources` in a managed `dataset.yaml`: a CVAT project (`--source cvat:ID`, `type: cvat-project`) or one exact S3 CSV object (`--source s3://bucket/key.csv`, `type: s3-csv`). The same project or object can appear only once.
+_Russian_: источник
+_Avoid_: input, origin
 
-**API-only class**:
-A registry class with no annotated object in the published version of a managed dataset. Its presence can change between versions as annotations change.
-_Russian_: класс, представленный только в реестре
+**Source order**:
+The order of the `--source` flags, kept in `sources`. It breaks ties between candidates with the same task ID, and `dataset verify` requires the same order in `dataset.yaml` and `tasks.yaml`.
+_Russian_: порядок источников
+
+**Image winner**:
+The one candidate that supplies every row of an image in a managed `dataset.csv`; a candidate is all rows of one image name from one source and one task. The highest task ID wins, then the earlier source; a CSV row without `task_id` counts as task 0, a CVAT task is a candidate only when it was read and is a completed task, and a winning deletion leaves the image out of `dataset.csv`.
+_Russian_: выбранная разметка изображения
+_Avoid_: merge conflict (reserved for `merge`), priority source
+
+**Fetch snapshot**:
+The `tasks.yaml` of a managed directory: the state of each source at fetch time (for a CVAT project its server, organization, ignored task IDs and every task with its status, jobs and read outcome `read`, `ignored` or `no-data`; for an S3 CSV its version ID and ETag, as far as S3 returns them), the class registry response, the expected parent and the list of extended tables. `dataset update` compares it with the current sources to decide what to read again.
+_Russian_: снимок источников
+_Avoid_: task manifest (the `tasks.yaml` of a prepared bundle)
+
+**Managed draft**:
+The new directory that `dataset init` or `dataset update` writes: `dataset.yaml`, the fetch snapshot `tasks.yaml`, `dataset.csv`, the extended tables and, after `dataset update` with at least one known split, the known splits. `dataset update` writes a new draft (by default `./<dataset name>`) and leaves its input directory unchanged.
+_Russian_: черновик управляемого датасета
+_Avoid_: dataset draft (the `dataset.yaml` of a full fetch)
+
+**Working copy**:
+The directory that `dataset get` fills with every file of one finalized ClearML version, chosen by reference (the latest finalized version) or by `--from-version`, plus its bookkeeping under `.cveta2/`. Its files are writable copies; `dataset update` and `dataset publish` accept it, and the checkout receipt gives its expected parent.
+_Russian_: рабочая копия
+_Avoid_: checkout (in prose), clone, download
+
+**Checkout receipt**:
+The file `.cveta2/checkout.yaml` that `dataset get` writes into a working copy: the ClearML version ID, project, dataset name and the version's frozen classes.
+_Russian_: квитанция версии (`.cveta2/checkout.yaml`)
+
+**Known splits**:
+The file `.cveta2/splits.yaml`, which maps image names to the splits seen in earlier versions and drafts. `dataset get` and `dataset update` write it when at least one split is known, and `dataset update` fills the `split` of a freshly fetched image from it.
+_Russian_: известные split (`.cveta2/splits.yaml`)
+
+**Extended tables**:
+The `extended/*.csv.tar.gz` archives of a managed directory, each holding one CSV: `obsolete`, `in_progress` and `deleted` always, `raw` with `--raw`, and `.tasks/task_<ID>` with `--save-tasks` for each read CVAT task that has rows other than deletion records. Only CVAT project sources add rows to them.
+_Russian_: расширенные таблицы
+_Avoid_: partition outputs (the CSV files of a full fetch)
+
+**Frozen classes**:
+The `classes` block of a managed `dataset.yaml`: every class registry number with its name and `is_empty`, which is `true` when the cleaned `dataset.csv` has no bbox of that class. `dataset verify --for-publish` computes it and writes it into the publication preview, so published versions and working copies have it; `dataset init` writes no block, and `dataset update` drops the block it got unchanged from a ClearML version.
+_Russian_: зафиксированные классы
+_Avoid_: API-only class, empty class (a class excluded by bundle preparation)
+
+**Expected parent**:
+The finalized ClearML version a managed directory builds on: the version ID in the checkout receipt of a working copy, otherwise `expected_parent` in `tasks.yaml` (`null` after `dataset init`). Publication requires it to be still the latest finalized version of the destination, and the new version becomes its child.
+_Russian_: ожидаемая родительская версия
+_Avoid_: pinned parent, base version
+
+**Local check**:
+`dataset verify` without `--for-publish`, which suits a working copy or a publication preview. It reads only the files of the managed directory and fails on a missing or broken file or archive, different sources in `dataset.yaml` and `tasks.yaml`, missing frozen classes, or an error in `dataset.csv` such as an empty `split`.
+_Russian_: локальная проверка
+
+**Review directory**:
+The directory that `dataset verify --for-publish` writes: `--output`, or by default `<directory>-review` next to the managed directory. It holds `report.json`, the review CSV `errors.csv` and, when nothing blocks publication, the publication preview; a rerun replaces it.
+_Russian_: каталог проверки
+_Avoid_: output directory, report folder
+
+**Publication preview**:
+The `preview/` subdirectory of a review directory: the exact files a publication would upload, with the cleaned `dataset.csv`, `dataset.yaml` with frozen classes and `tasks.yaml` with the current class registry response. `dataset publish` builds its own preview again and does not read this one.
+_Russian_: предпросмотр публикации
+_Avoid_: staging, dry run
+
+**Review CSV**:
+The `errors.csv` that `dataset verify --for-publish` writes into the review directory and `dataset publish` into the managed directory: every bbox inside the frame of each image with a placed error finding, plus `issue_state=new` and `issue_text` on the bbox row of each finding or, when no bbox row matches, on an added row that places the finding on the image. `cveta2 upload` turns those rows into CVAT issues; a finding that cannot be placed is listed in `report.json` under `unplaced_review_findings`.
+_Russian_: CSV для проверки (`errors.csv`)
+_Avoid_: broken rows (`broken.csv` of `verify`), error log
+
+**Pending publication record**:
+The file `.cveta2/publication-pending.json` that `dataset publish` writes before it asks ClearML to create a version: destination, expected parent, the SHA-256 of each file and, once ClearML returns it, the new version ID. A rerun checks that version instead of creating another and finishes it when it is not finalized and the files still match the recorded SHA-256 values, stops when the ID was never recorded, and removes the file after success.
+_Russian_: запись о незавершённой публикации (`.cveta2/publication-pending.json`)
+_Avoid_: lock, journal
 
 ### Preparation and publication
 
@@ -273,14 +346,14 @@ _Avoid_: standalone preparation, ad hoc preparation
 **Task manifest**:
 The `tasks.yaml` of a prepared bundle: the task IDs included in the clean annotations and the completed tasks fully superseded by newer ones.
 _Russian_: список задач датасета (`tasks.yaml`)
-_Avoid_: task list file
+_Avoid_: task list file, fetch snapshot (the `tasks.yaml` of a managed directory)
 
 **Pending split**:
-An image assignment that still needs a split before publication. Preparation can write a payload while the assignment is pending.
+An image assignment that still needs a split before publication. Bundle preparation can write a payload while the assignment is pending; in a managed dataset an empty `split` cell is pending and blocks the publication preview.
 _Russian_: незаполненный split
 
 **Stable split**:
-An image’s published split, carried into later versions unless the user explicitly resplits it. Bundle preparation identifies the image by name.
+An image’s published split, carried into later versions unless the user explicitly resplits it. Bundle preparation identifies the image by name; in a managed dataset `dataset update` takes it from the known splits, and publication refuses a changed published split without `--force-resplit`.
 _Russian_: стабильный split
 _Avoid_: random split, rebalancing, split policy
 
@@ -290,6 +363,6 @@ _Russian_: родительский датасет
 _Avoid_: base dataset, previous version (in prose)
 
 **Publication**:
-The upload of a prepared bundle as a new finalized ClearML dataset version. `upload-dataset` validates the directory’s current files and publishes four files. If a parent dataset exists, the new version is its child.
+The upload of a prepared bundle with `upload-dataset`, or of a managed directory with `dataset publish`, as a new finalized ClearML dataset version. `upload-dataset` validates the directory’s current files and publishes four files. If a parent dataset exists, the new version is its child.
 _Russian_: публикация
 _Avoid_: release, push, upload (reserved for CVAT task creation)
