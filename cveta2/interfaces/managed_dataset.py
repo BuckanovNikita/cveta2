@@ -10,6 +10,7 @@ from cveta2.composition.managed import (
     resolve_directory,
     verify_version,
 )
+from cveta2.composition.managed_get import get_dataset
 from cveta2.domain.managed.metadata import ManagedDefinition
 from cveta2.domain.managed.verification import ManagedVerificationResult
 
@@ -27,6 +28,13 @@ class ManagedDataset:
         path = resolve_directory(directory)
         read_metadata(path)
         return cls(path)
+
+    @classmethod
+    def get(
+        cls, reference: str | None = None, *, version_id: str | None = None, output: str | Path | None = None
+    ) -> "ManagedDataset":
+        """Create a writable local checkout of one finalized ClearML version."""
+        return cls(get_dataset(reference, version_id=version_id, output=output))
 
     @property
     def metadata(self) -> ManagedDefinition:

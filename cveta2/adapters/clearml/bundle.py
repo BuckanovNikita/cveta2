@@ -3,7 +3,7 @@
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Protocol, cast
+from typing import TYPE_CHECKING, Protocol, cast
 from urllib.parse import urlsplit
 
 from cveta2.domain.bundle.models import (
@@ -13,6 +13,10 @@ from cveta2.domain.bundle.models import (
     UploadError,
 )
 from cveta2.domain.bundle.preparation import PUBLISHED_NAMES
+from cveta2.domain.managed.checkout import CheckoutReceipt
+
+if TYPE_CHECKING:
+    from cveta2.domain.configuration.models import ClearMLDestination
 
 
 class _Dataset(Protocol):
@@ -114,6 +118,29 @@ def _sdk_errors(context: str, *, publication_id: str | None = None) -> Iterator[
         raise UploadError(f"{context}; check ClearML configuration, credentials and connectivity ({exc})") from exc
 
 
+class PinnedClearMLDataset:
+    """Files of one finalized dataset selected by its exact ClearML ID."""
+
+    def __init__(self, dataset: _Dataset) -> None:
+        """Capture the pinned SDK handle and the identity persisted in a checkout."""
+        self._dataset = dataset
+        self.receipt = CheckoutReceipt(version_id=dataset.id, project=dataset.project, dataset=dataset.name)
+
+    def manifest(self) -> list[str]:
+        """Return the version's advertised paths."""
+        with _sdk_errors(f"Cannot read manifest of ClearML dataset {self.receipt.version_id}"):
+            return self._dataset.list_files()
+
+    def cached_file(self, filename: str) -> Path:
+        """Obtain one advertised, validated path from the pinned SDK cache."""
+        with _sdk_errors(f"Cannot download {filename} of ClearML dataset {self.receipt.version_id}"):
+            directory = self._dataset.get_local_copy(files=[filename], use_soft_links=False, raise_on_error=True)
+            path = Path(directory) / filename
+            if not path.is_file():
+                raise UploadError(f"ClearML advertised {filename} but its download is missing")
+            return path
+
+
 class ClearMLStore:
     """Discover finalized datasets and publish an exact replacement child manifest."""
 
@@ -130,23 +157,51 @@ class ClearMLStore:
             if row.get("project") == project
         ]
 
+    def _latest_dataset(self, factory: _DatasetFactory, project: str, name: str) -> _Dataset | None:
+        # A successful listing proves absence, separately from any SDK failure.
+        if not any(row.get("name") == name for row in self._listing(factory, project)):
+            return None
+        dataset = factory.get(
+            dataset_project=project,
+            dataset_name=name,
+            only_completed=True,
+            auto_create=False,
+            include_archived=False,
+        )
+        if dataset.project != project or dataset.name != name or not dataset.is_final():
+            raise UploadError("ClearML returned a different project/name or an unfinalized parent")
+        return dataset
+
+    def open_managed(self, destination: "ClearMLDestination | None", version_id: str | None) -> PinnedClearMLDataset:
+        """Resolve a named dataset once, then bind all downloads to its exact ID."""
+        with _sdk_errors("Cannot resolve a finalized managed ClearML dataset"):
+            factory = _sdk().Dataset
+            if destination is not None:
+                latest = self._latest_dataset(factory, destination.project, destination.dataset)
+                if latest is None:
+                    raise UploadError(
+                        f"No finalized dataset {destination.project}/{destination.dataset}. "
+                        "Use cveta2 dataset init to start a new dataset."
+                    )
+                version_id = latest.id
+            if not version_id:
+                raise UploadError("A ClearML dataset reference or version ID is required.")
+            dataset = factory.get(dataset_id=version_id)
+            if dataset.id != version_id or not dataset.is_final():
+                raise UploadError(f"ClearML did not return finalized dataset {version_id}.")
+            if destination is not None and (dataset.project, dataset.name) != (
+                destination.project,
+                destination.dataset,
+            ):
+                raise UploadError("ClearML resolved the pinned ID to a different project or dataset.")
+            return PinnedClearMLDataset(dataset)
+
     def latest(self, project: str, name: str) -> DatasetParent | None:
         """Retrieve the latest finalized exact parent and its metadata."""
         with _sdk_errors("Cannot retrieve the latest finalized ClearML dataset"):
-            factory = _sdk().Dataset
-            # A successful listing proves absence; never interpret a get/auth/network
-            # exception as a missing dataset and accidentally create a new lineage.
-            if not any(row.get("name") == name for row in self._listing(factory, project)):
+            dataset = self._latest_dataset(_sdk().Dataset, project, name)
+            if dataset is None:
                 return None
-            dataset = factory.get(
-                dataset_project=project,
-                dataset_name=name,
-                only_completed=True,
-                auto_create=False,
-                include_archived=False,
-            )
-            if dataset.project != project or dataset.name != name or not dataset.is_final():
-                raise UploadError("ClearML returned a different project/name or an unfinalized parent")
             metadata_path = None
             if "dataset.yaml" in dataset.list_files():
                 directory = dataset.get_local_copy(

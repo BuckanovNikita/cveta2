@@ -1,0 +1,80 @@
+"""Staging and the local provenance receipt for managed dataset directories."""
+
+import shutil
+import stat
+from contextlib import contextmanager
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import TYPE_CHECKING
+
+import yaml
+from pydantic import ValidationError
+
+from cveta2.adapters.files.strict_yaml import load_strict_yaml, validation_details
+from cveta2.domain.managed.checkout import CheckoutReceipt
+from cveta2.domain.managed.metadata import ManagedDatasetError
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from cveta2.domain.managed.snapshot import FetchSnapshot
+
+_RECEIPT_PATH = Path(".cveta2/checkout.yaml")
+
+
+def _check_output(directory: Path, *, allow_empty: bool) -> None:
+    if directory.is_symlink() or (
+        directory.exists() and (not allow_empty or not directory.is_dir() or any(directory.iterdir()))
+    ):
+        raise ManagedDatasetError(f"Output {directory} already exists. Choose a different --output directory.")
+
+
+@contextmanager
+def staged_directory(destination: Path, *, allow_empty: bool = False) -> "Iterator[Path]":
+    """Install the completed sibling stage in one rename and clean up unwritten output."""
+    directory = destination.expanduser().absolute()
+    _check_output(directory, allow_empty=allow_empty)
+    directory.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix=".cveta2-managed-", dir=directory.parent) as holder:
+        stage = Path(holder) / "payload"
+        stage.mkdir()
+        yield stage
+        _check_output(directory, allow_empty=allow_empty)
+        try:
+            stage.rename(directory)
+        except OSError as error:
+            raise ManagedDatasetError(f"Cannot install managed dataset at {directory}: {error}") from error
+
+
+def copy_checkout_file(source: Path, target: Path) -> None:
+    """Copy bytes to a new regular file, independent of the cache and its mode."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, target)
+    mode = stat.S_IMODE(target.stat().st_mode)
+    target.chmod(mode | stat.S_IRUSR | stat.S_IWUSR)
+
+
+def write_checkout_receipt(directory: Path, receipt: CheckoutReceipt) -> None:
+    """Record the pinned ID in the local bookkeeping subtree."""
+    path = directory / _RECEIPT_PATH
+    path.parent.mkdir()
+    path.write_text(yaml.safe_dump(receipt.model_dump(), allow_unicode=True), encoding="utf-8")
+
+
+def expected_parent(directory: Path, snapshot: "FetchSnapshot") -> str | None:
+    """Use a checkout receipt's downloaded ID, otherwise keep the draft's parent."""
+    path = directory / _RECEIPT_PATH
+    try:
+        content = path.read_bytes()
+    except FileNotFoundError:
+        return snapshot.expected_parent
+    except OSError as error:
+        raise ManagedDatasetError(f"Cannot read managed checkout receipt {path}: {error}") from error
+    try:
+        raw = load_strict_yaml(content, str(path))
+        receipt = CheckoutReceipt.model_validate(raw)
+    except ValidationError as error:
+        raise ManagedDatasetError(f"Invalid managed checkout receipt {path}: {validation_details(error)}") from None
+    except ValueError as error:
+        raise ManagedDatasetError(str(error)) from None
+    return receipt.version_id

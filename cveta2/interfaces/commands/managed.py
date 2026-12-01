@@ -1,12 +1,30 @@
 """Command-line presentation for managed datasets."""
 
 import argparse
+import shlex
 import sys
 from pathlib import Path
 
 from cveta2.composition.managed import resolve_directory
 from cveta2.domain.errors import Cveta2Error
 from cveta2.interfaces.managed_dataset import ManagedDataset
+
+
+def configure_managed_get(parser: argparse.ArgumentParser) -> None:
+    """Accept an exact project/name reference or one ClearML version ID."""
+    selector = parser.add_mutually_exclusive_group(required=True)
+    selector.add_argument("reference", nargs="?", help="Проект[/Подпроект...]/Имя набора ClearML.")
+    selector.add_argument("--from-version", dest="version_id", help="Идентификатор версии ClearML.")
+    parser.add_argument("--output", type=Path, help="Каталог копии (по умолчанию имя набора).")
+
+
+def run_managed_get(args: argparse.Namespace) -> None:
+    """Download a writable managed checkout without prompting."""
+    dataset = ManagedDataset.get(args.reference, version_id=args.version_id, output=args.output)
+    sys.stderr.write(
+        f"Рабочая копия сохранена в {dataset.directory}.\ncveta2 dataset verify {shlex.quote(str(dataset.directory))}\n"
+    )
+    sys.stderr.flush()
 
 
 def configure_managed_verify(parser: argparse.ArgumentParser) -> None:
