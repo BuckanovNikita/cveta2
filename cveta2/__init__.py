@@ -32,6 +32,7 @@ __all__ = [
     "LabelAttributeInfo",
     "LabelInfo",
     "LabelsMismatchError",
+    "ManagedDataset",
     "MissingCredentialsError",
     "MissingDecisions",
     "MissingHostError",
@@ -77,6 +78,7 @@ __all__ = [
 ]
 
 _EXPORTS = {
+    "ManagedDataset": ("cveta2.interfaces.managed_dataset", "ManagedDataset"),
     "Profile": ("cveta2.api", "Profile"),
     "Issue": ("cveta2.api", "Issue"),
     "DatasetInputError": ("cveta2.api", "DatasetInputError"),
@@ -173,6 +175,7 @@ if TYPE_CHECKING:
         DatasetInputError,
         DatasetWarning,
         Issue,
+        ManagedDataset,
         MissingDecisions,
         PreparedDataset,
         PrepareOptions,

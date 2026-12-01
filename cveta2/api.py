@@ -39,6 +39,7 @@ from cveta2.interfaces.datasets import (
     verify,
     verify_dataframe,
 )
+from cveta2.interfaces.managed_dataset import ManagedDataset
 
 __all__ = [
     "CacheMode",
@@ -46,6 +47,7 @@ __all__ = [
     "DatasetInputError",
     "DatasetWarning",
     "Issue",
+    "ManagedDataset",
     "MissingDecisions",
     "PrepareOptions",
     "PreparedDataset",

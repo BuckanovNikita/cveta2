@@ -20,6 +20,7 @@ from cveta2.interfaces.commands.fetch import (
 )
 from cveta2.interfaces.commands.ignore import configure_ignore, run_ignore
 from cveta2.interfaces.commands.labels import configure_labels, run_labels
+from cveta2.interfaces.commands.managed import configure_managed_verify, run_managed_verify
 from cveta2.interfaces.commands.merge import configure_merge, run_merge
 from cveta2.interfaces.commands.s3_sync import configure_s3_sync, run_s3_sync
 from cveta2.interfaces.commands.setup import configure_setup, run_setup
@@ -64,6 +65,18 @@ def _command_specs() -> "tuple[CommandSpec, ...]":
     patching ``cveta2.interfaces.cli.run_*`` see their mocks captured.
     """
     return (
+        CommandSpec(
+            "dataset",
+            "Работа с управляемыми наборами данных.",
+            subcommands=(
+                CommandSpec(
+                    "verify",
+                    "Проверить управляемый набор локально.",
+                    run_managed_verify,
+                    configure_managed_verify,
+                ),
+            ),
+        ),
         CommandSpec(
             "verify",
             "Проверить CSV или подготовить набор.",

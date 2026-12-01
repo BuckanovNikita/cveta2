@@ -409,3 +409,17 @@ print(len(parts.dataset), len(parts.obsolete), len(parts.in_progress))
 ```
 
 Здесь список удалённых изображений пустой: `fetch_task` возвращает только строки аннотаций, а удалённые изображения пишет в `deleted.csv`. Такое разбиение не учитывает удаления, поэтому результат может отличаться от полной выгрузки: удалённое изображение остаётся в `dataset`. Если удаления важны, используйте `cveta2.fetch`: он учитывает их сам и возвращает готовый `PartitionResult`.
+
+## Управляемый датасет
+
+```python
+from cveta2 import ManagedDataset
+
+dataset = ManagedDataset.open("./defects")
+print(dataset.metadata.clearml.project, dataset.metadata.clearml.dataset)
+result = dataset.verify()
+if not result.ready:
+    print(*result.blockers, sep="\n")
+```
+
+Свойство `metadata` при каждом обращении читает текущий `dataset.yaml`. Чтобы разобрать уже прочитанный текст или UTF-8 байты в памяти, передайте их в `ManagedDataset.parse_yaml`. Для локального чтения и проверки версии подключение к сервисам не требуется.

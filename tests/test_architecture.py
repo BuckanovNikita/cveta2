@@ -28,6 +28,7 @@ class RejectSDK(importlib.abc.MetaPathFinder):
 sys.meta_path.insert(0, RejectSDK())
 import cveta2
 assert set(cveta2.__all__).issubset(dir(cveta2))
+from cveta2 import ManagedDataset
 import cveta2.domain.models
 import cveta2.domain.partition
 import cveta2.application.ports.cvat
