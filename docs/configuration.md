@@ -78,7 +78,7 @@ cvat:
 | `cvat.username` | строка | Логин CVAT. |
 | `cvat.password` | строка | Пароль CVAT. |
 
-Другие ключи в личном файле не допускаются. Файл текущего формата без `global_config` или с другими разделами останавливает команду с сообщением `Invalid personal configuration sections. Run cveta2 setup.`. Лишний ключ в разделе `cvat` даёт сообщение `Invalid personal CVAT settings. Run cveta2 setup.`. Файл без `schema_version` или с `schema_version: 1` — это файл прежней версии. Обычные команды и Python API его не меняют и останавливаются с сообщением `Personal configuration needs an upgrade. Run cveta2 setup.`. Подключение, перенос старого файла и восстановление копии описаны на странице [cveta2 setup](commands/setup.md).
+Другие ключи в личном файле не допускаются. Файл текущего формата без `global_config`, без раздела `cvat` или с другими разделами останавливает команду с сообщением `Invalid personal configuration sections. Run cveta2 setup.`. Лишний ключ в разделе `cvat` даёт сообщение `Invalid personal CVAT settings. Run cveta2 setup.`. Файл без `schema_version` или с `schema_version: 1` — это файл прежней версии. Обычные команды и Python API его не меняют. Команды, которые читают конфигурацию, останавливаются с сообщением `Personal configuration needs an upgrade. Run cveta2 setup.`. Подключение, перенос старого файла и восстановление копии описаны на странице [cveta2 setup](commands/setup.md).
 
 Другие ошибки личного файла тоже останавливают команду с кодом 1:
 
@@ -221,7 +221,7 @@ Invalid shared project configuration <путь>; fields: cache_folders
 ## Обновление в команде
 
 1. Проверьте общий файл. Внесите назначения ClearML в `projects.<ключ>.publication`. Создайте каталоги из `cache_folders` и дайте пользователям права на них.
-2. Каждый пользователь обновляет cveta2 и запускает `cveta2 setup`. До этого обычные команды с личным файлом прежней версии останавливаются с сообщением `Personal configuration needs an upgrade. Run cveta2 setup.`.
+2. Каждый пользователь обновляет cveta2 и запускает `cveta2 setup`. До этого команды, которые читают конфигурацию, с личным файлом прежней версии останавливаются с сообщением `Personal configuration needs an upgrade. Run cveta2 setup.`.
 3. Мастер сохраняет исходный личный файл в резервную копию. Восстановление описано на странице [cveta2 setup](commands/setup.md#резервная-копия-и-восстановление).
 
 Если сервер CVAT меняется, дайте новому общему файлу отдельный путь. Личный файл хранит путь к общему файлу и логин с паролем, но не адрес сервера. Если изменить `cvat.host` в том же общем файле, cveta2 отправит сохранённые логин и пароль на новый адрес.
