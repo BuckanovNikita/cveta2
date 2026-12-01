@@ -11,7 +11,7 @@ cveta2 читает настройки из двух YAML-файлов и из �
 | Личный | Личная конфигурация ([Personal configuration](../GLOSSARY.md#configuration)): версия формата, путь к общему файлу, логин и пароль CVAT. |
 | Общий | Общая конфигурация ([Global configuration](../GLOSSARY.md#configuration)): сервер CVAT, организация, общие каталоги кэша ([Shared cache folder](../GLOSSARY.md#images-and-caches)), описания проектов ([Project definition](../GLOSSARY.md#configuration)) и настройки публикации ([Publication settings](../GLOSSARY.md#configuration)). |
 
-Общий файл описывает один сервер CVAT. Общий файл читают и CLI, и Python API. Например, если у проекта задано назначение ClearML `Quality/Steel` / `defects`, полная выгрузка ([Full fetch](../GLOSSARY.md#fetch-and-partition)) из CLI и из Python записывает его в черновик `dataset.yaml` ([Dataset draft](../GLOSSARY.md#fetch-and-partition)).
+Общий файл описывает один сервер CVAT. Общий файл читают и CLI, и Python API. Например, если у проекта задано назначение в ClearML `Quality/Steel` / `defects`, полная выгрузка ([Full fetch](../GLOSSARY.md#fetch-and-partition)) из CLI и из Python записывает его в черновик `dataset.yaml` ([Dataset draft](../GLOSSARY.md#fetch-and-partition)).
 
 ### Где cveta2 ищет файлы
 
@@ -220,7 +220,7 @@ Invalid shared project configuration <путь>; fields: cache_folders
 
 ## Обновление в команде
 
-1. Проверьте общий файл. Внесите назначения ClearML в `projects.<ключ>.publication`. Создайте каталоги из `cache_folders` и дайте пользователям права на них.
+1. Проверьте общий файл. Внесите назначения в ClearML в `projects.<ключ>.publication`. Создайте каталоги из `cache_folders` и дайте пользователям права на них.
 2. Каждый пользователь обновляет cveta2 и запускает `cveta2 setup`. До этого команды, которые читают конфигурацию, с личным файлом прежней версии останавливаются с сообщением `Personal configuration needs an upgrade. Run cveta2 setup.`.
 3. Мастер сохраняет исходный личный файл в резервную копию. Восстановление описано на странице [cveta2 setup](commands/setup.md#резервная-копия-и-восстановление).
 

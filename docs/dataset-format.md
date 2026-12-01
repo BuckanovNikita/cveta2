@@ -122,7 +122,7 @@ output/
 └── dataset.yaml
 ```
 
-Черновик `dataset.yaml` нужен для подготовки каталога командой `verify`. В нём назначение ClearML, API классов, исключённые классы ([Empty class](../GLOSSARY.md#classes)) и корни изображений, известные из конфигурации и этой выгрузки. Черновик `dataset.yaml` пишется заново при каждом запуске. Прежний `dataset.yaml` с другим содержимым сохраняется как `dataset.yaml.bak`. Ключи черновика `dataset.yaml` и предупреждения описаны в [commands/fetch.md](commands/fetch.md).
+Черновик `dataset.yaml` нужен для подготовки каталога командой `verify`. В нём назначение в ClearML, API классов, исключённые классы ([Empty class](../GLOSSARY.md#classes)) и корни изображений, известные из конфигурации и этой выгрузки. Черновик `dataset.yaml` пишется заново при каждом запуске. Прежний `dataset.yaml` с другим содержимым сохраняется как `dataset.yaml.bak`. Ключи черновика `dataset.yaml` и предупреждения описаны в [commands/fetch.md](commands/fetch.md).
 
 | Файл | Что в нём |
 |---|---|
