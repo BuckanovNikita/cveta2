@@ -244,6 +244,20 @@ A class marked as excluded from training; a row with it is rejected (`empty_clas
 _Russian_: исключённый класс
 _Avoid_: empty label, negative class, background
 
+### Managed dataset design
+
+**Managed dataset**:
+A dataset whose definition identifies the CVAT projects and S3 CSV sources used to update its annotations.
+_Russian_: управляемый датасет
+
+**Fetch snapshot**:
+The state of a managed dataset's sources when they were fetched, including CVAT tasks that contributed no published annotations. A later update uses this baseline to identify changed data.
+_Russian_: снимок источников на момент выгрузки
+
+**API-only class**:
+A registry class with no annotated object in the published version of a managed dataset. Its presence can change between versions as annotations change.
+_Russian_: класс, представленный только в реестре
+
 ### Preparation and publication
 
 **Prepared bundle**:
