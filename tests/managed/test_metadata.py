@@ -219,3 +219,14 @@ def test_tied_csv_task_candidates_resolve_by_source_order() -> None:
     late["winner"] = True
     with pytest.raises(ManagedDatasetError, match="winner"):
         parse_snapshot(yaml.safe_dump(data))
+
+
+@pytest.mark.parametrize("legacy_field", ["frames", "candidates"])
+def test_inventory_format_rejects_per_image_fields(legacy_field: str) -> None:
+    data = snapshot()
+    data["schema_version"] = 2
+    if legacy_field == "frames":
+        del data["candidates"]
+        data["sources"][1]["tasks"][0]["frames"] = []
+    with pytest.raises(ManagedDatasetError, match=legacy_field):
+        parse_snapshot(yaml.safe_dump(data))

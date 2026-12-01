@@ -124,6 +124,9 @@ def test_preview_checks_current_draft_and_freezes_every_registry_number(
     assert result.report_path.is_file()
     assert result.errors_csv.is_file()
     assert result.preview_directory is not None
+    inventory = yaml.safe_load((result.preview_directory / "tasks.yaml").read_bytes())
+    assert inventory["schema_version"] == 2
+    assert "candidates" not in inventory
     preview = ManagedDataset.open(result.preview_directory)
     classes = preview.metadata.classes
     assert classes is not None

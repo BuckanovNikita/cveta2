@@ -21,6 +21,7 @@ from cveta2.adapters.files.verification import report_dict
 from cveta2.domain.managed.metadata import ManagedDatasetError
 from cveta2.domain.managed.publication import ManagedPublicationPreview, PublicationDraft, PublicationParent
 from cveta2.domain.managed.review import ReviewRows, build_review_rows
+from cveta2.domain.managed.verification import legacy_winner_findings
 from cveta2.domain.models import CSV_COLUMNS
 from cveta2.domain.output import CSV_WRITE_OPTIONS
 
@@ -73,8 +74,16 @@ def _stage_payload(directory: Path, preview: Path, attempt: PublicationAttempt, 
                 target = preview / name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 content = read_payload_bytes(directory, name)
-                if name == "tasks.yaml" and parse_snapshot(content) != attempt.draft.snapshot:
-                    return ("tasks.yaml changed during preview. Run the verification again.",)
+                if name == "tasks.yaml":
+                    snapshot = parse_snapshot(content)
+                    if snapshot != attempt.draft.snapshot:
+                        return ("tasks.yaml changed during preview. Run the verification again.",)
+                    if snapshot.has_image_history:
+                        issues = legacy_winner_findings(attempt.validation.clean, snapshot)
+                        if issues:
+                            return tuple(issue.message for issue in issues)
+                        inventory = snapshot.inventory().model_dump(mode="json", exclude_unset=True)
+                        content = yaml.safe_dump(inventory, sort_keys=False, allow_unicode=True).encode()
                 target.write_bytes(content)
     except ManagedDatasetError as error:
         return (str(error),)

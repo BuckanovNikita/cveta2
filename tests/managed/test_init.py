@@ -122,7 +122,9 @@ def test_init_records_competing_sources_and_standalone_partitions(
     }
     assert rows.split.isna().all()
     snap = yaml.safe_load((output / "tasks.yaml").read_bytes())
-    assert len(snap["candidates"]) == 5
+    assert snap["schema_version"] == 2
+    assert "candidates" not in snap
+    assert all("frames" not in task for task in snap["sources"][1]["tasks"])
     assert {item["task_id"] for item in snap["sources"][1]["tasks"]} == {11, 12, 20, 21}
     assert pd.read_csv(output / "extended/obsolete.csv.tar.gz").instance_label.tolist() == ["old"]
     assert pd.read_csv(output / "extended/in_progress.csv.tar.gz").instance_label.tolist() == ["wait"]
@@ -225,9 +227,6 @@ def test_reopened_deletion_blocks_csv_fallback_until_cvat_completes(
         (21, "box"),
     }
     assert pd.read_csv(output / "extended/deleted.csv.tar.gz").empty
-    evidence = yaml.safe_load((output / "tasks.yaml").read_bytes())["candidates"]
-    winners = {item["image_name"]: item["outcome"] for item in evidence if item["winner"]}
-    assert winners["steel.jpg"] == "reopened"
 
 
 def test_invalid_task_id_stops_after_prior_source_read(sources: Sources, tmp_path: Path) -> None:

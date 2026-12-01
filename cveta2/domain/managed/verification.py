@@ -6,7 +6,8 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
-from cveta2.domain.verification.cells import is_missing, number
+from cveta2.domain.managed.snapshot import ObservedProject
+from cveta2.domain.verification.cells import is_missing, nonnegative_id, number
 from cveta2.domain.verification.models import Issue
 from cveta2.domain.verification.validation import validate_dataframe
 
@@ -74,7 +75,27 @@ def _task_matches(value: object, recorded_id: int | None) -> bool:
     return task == (recorded_id if recorded_id is not None else 0)
 
 
-def _winner_findings(frame: pd.DataFrame, snapshot: FetchSnapshot) -> list[Issue]:
+def _inventory_findings(frame: pd.DataFrame, snapshot: FetchSnapshot) -> list[Issue]:
+    """Check task membership when all annotation sources are CVAT projects."""
+    projects = [s for s in snapshot.sources if isinstance(s, ObservedProject)]
+    if len(projects) != len(snapshot.sources):
+        # A CSV source may supply arbitrary task IDs, including an empty cell.
+        return []
+    eligible = {task.task_id for project in projects for task in project.tasks if task.eligible}
+    return [
+        Issue(
+            code="unknown_source_task",
+            message="The row requires an eligible CVAT task ID from tasks.yaml.",
+            row_position=position,
+            columns=("task_id",),
+        )
+        for position, value in enumerate(frame.reindex(columns=["task_id"]).task_id)
+        if nonnegative_id(value) not in eligible
+    ]
+
+
+def legacy_winner_findings(frame: pd.DataFrame, snapshot: FetchSnapshot) -> list[Issue]:
+    """Verify the per-image ownership supplied with schema v1."""
     if "image_name" not in frame:
         return []
 
@@ -145,5 +166,7 @@ def verify_annotations(
     ]
     findings.extend(_published_row_findings(frame))
     findings.extend(_class_findings(frame, definition))
-    findings.extend(_winner_findings(frame, snapshot))
+    findings.extend(
+        legacy_winner_findings(frame, snapshot) if snapshot.has_image_history else _inventory_findings(frame, snapshot)
+    )
     return tuple(findings)

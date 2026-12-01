@@ -11,7 +11,6 @@ from cveta2.domain.managed.metadata import (
     CvatProjectSource,
     ManagedRecord,
     S3CsvSource,
-    SchemaVersion,
     require_unique_sources,
 )
 
@@ -71,6 +70,15 @@ class ObservedTask(ManagedRecord):
     outcome: Literal["read", "ignored", "no-data"]
     jobs: list[ObservedJob]
     frames: list[FrameEvidence] | None = None
+
+    @property
+    def eligible(self) -> bool:
+        """Check fetch-time review status for an immutable task."""
+        if self.outcome != "read":
+            return False
+        if not self.jobs:
+            return self.status == "completed"
+        return all(job.stage == "acceptance" and job.state == "completed" for job in self.jobs)
 
 
 class ObservedProject(CvatProjectSource, CvatIdentity):
@@ -159,12 +167,28 @@ class FetchSnapshot(ManagedRecord):
     """Versioned evidence of the inputs to one managed fetch."""
 
     format: Literal["cveta2-managed-snapshot"]
-    schema_version: SchemaVersion
+    schema_version: Annotated[int, Field(ge=1, le=2)]
     observed_at: Timestamp
     expected_parent: Nonempty | None
     sources: list[ObservedSource] = Field(min_length=1)
-    candidates: list[ImageCandidate]
+    # Only schema v1 persisted per-image evidence.
+    candidates: list[ImageCandidate] = Field(default_factory=list)
     extended: ExtendedTables
+
+    @property
+    def has_image_history(self) -> bool:
+        """Identify the legacy format with persisted per-image winners."""
+        return self.schema_version == 1
+
+    def inventory(self) -> Self:
+        """Upgrade a historical snapshot to the task-only disk format."""
+        if not self.has_image_history:
+            return self
+        data = self.model_dump(
+            exclude_unset=True,
+            exclude={"candidates": True, "sources": {"__all__": {"tasks": {"__all__": {"frames"}}}}},
+        )
+        return type(self).model_validate({**data, "schema_version": 2})
 
     def same_source_history(self, other: Self) -> bool:
         """Compare evidence independently of the observation time or parent generation."""
@@ -176,6 +200,21 @@ class FetchSnapshot(ManagedRecord):
         """Resolve every candidate against the inventory and check the recorded winner."""
         require_unique_sources(self.sources)
         readable = _readable_tasks(self.sources)
+        if not self.has_image_history:
+            if "candidates" in self.model_fields_set or any(
+                "frames" in task.model_fields_set
+                for source in self.sources
+                if isinstance(source, ObservedProject)
+                for task in source.tasks
+            ):
+                raise ValueError("Snapshot v2 cannot contain candidates or task frames")
+            return self
+        if "candidates" not in self.model_fields_set:
+            raise ValueError("Snapshot v1 requires candidates")
+        self._check_legacy_candidates(readable)
+        return self
+
+    def _check_legacy_candidates(self, readable: dict[tuple[int, int | None], set[tuple[str, bool]] | None]) -> None:
         by_image: dict[str, list[ImageCandidate]] = defaultdict(list)
         for candidate in self.candidates:
             index = candidate.source_index
@@ -202,4 +241,3 @@ class FetchSnapshot(ManagedRecord):
             winner = max(ranks)
             if any(candidate.winner != (candidate.precedence == winner) for candidate in candidates):
                 raise ValueError(f"Recorded winner disagrees with candidate precedence for {name!r}")
-        return self

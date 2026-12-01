@@ -263,3 +263,39 @@ def test_extended_writes_deterministic_pandas_readable_csv(tmp_path: Path) -> No
     assert list(parsed.columns) == list(CSV_COLUMNS)
     assert parsed.loc[0, "instance_label"] == "Кромка"
     assert parsed.loc[0, "task_id"] == 123
+
+
+def test_task_only_snapshot_checks_cvat_task_membership_offline(payload: Path) -> None:
+    source = {"type": "cvat-project", "project_id": 7}
+    definition = yaml.safe_load((payload / "dataset.yaml").read_bytes())
+    definition["sources"] = [source]
+    (payload / "dataset.yaml").write_text(yaml.safe_dump(definition, allow_unicode=True))
+    snapshot = yaml.safe_load((payload / "tasks.yaml").read_bytes())
+    del snapshot["candidates"]
+    snapshot.update(
+        schema_version=2,
+        sources=[
+            {
+                **source,
+                "host": "https://cvat.example",
+                "ignored_task_ids": [],
+                "labels_digest": "labels",
+                "tasks": [
+                    {
+                        "task_id": 42,
+                        "status": "completed",
+                        "outcome": "read",
+                        "jobs": [],
+                        "updated_at": snapshot["observed_at"],
+                    }
+                ],
+            }
+        ],
+    )
+    (payload / "tasks.yaml").write_text(yaml.safe_dump(snapshot))
+    rows = pd.read_csv(payload / "dataset.csv")
+    rows.assign(task_id=42).to_csv(payload / "dataset.csv", index=False)
+    assert ManagedDataset.open(payload).verify().ready
+    rows.assign(task_id=43).to_csv(payload / "dataset.csv", index=False)
+    result = ManagedDataset.open(payload).verify()
+    assert any(issue.code == "unknown_source_task" for issue in result.findings)
