@@ -47,6 +47,29 @@ class ManagedDataset:
 
         return cls(initialize(Path(directory), reference, api_url, sources, FetchOptions(raw, save_tasks)))
 
+    def update(
+        self, *, output: str | Path | None = None, raw: bool = False, save_tasks: bool = False
+    ) -> ManagedDataset:
+        """Refresh this local draft while retaining edits to unchanged annotations."""
+        from cveta2.composition.managed_update import update_local  # noqa: PLC0415 - load online adapters on update.
+
+        return type(self)(update_local(self.directory, output, FetchOptions(raw, save_tasks)))
+
+    @classmethod
+    def update_from(
+        cls,
+        reference: str | None = None,
+        *,
+        version_id: str | None = None,
+        output: str | Path | None = None,
+        raw: bool = False,
+        save_tasks: bool = False,
+    ) -> ManagedDataset:
+        """Pin a finalized remote version and install its updated child draft."""
+        from cveta2.composition.managed_update import update_remote  # noqa: PLC0415 - load online adapters on update.
+
+        return cls(update_remote(reference, version_id, output, FetchOptions(raw, save_tasks)))
+
     @classmethod
     def open(cls, directory: str | Path) -> ManagedDataset:
         """Resolve the directory and validate its current ``dataset.yaml``."""

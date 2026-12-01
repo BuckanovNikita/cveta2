@@ -1,0 +1,243 @@
+"""Incremental updates preserve review decisions and transfer only required source bodies."""
+
+from contextlib import nullcontext
+from pathlib import Path
+
+import pandas as pd
+import pytest
+import yaml
+
+from cveta2.domain.managed.metadata import ManagedDatasetError
+from cveta2.interfaces.cli import main
+from tests.managed.test_init import FIRST, SECOND, Sources, box, initialize
+
+
+@pytest.fixture
+def live(monkeypatch: pytest.MonkeyPatch) -> Sources:
+    reader = Sources()
+    monkeypatch.setattr("cveta2.composition.managed_sources.open_sources", lambda: nullcontext(reader))
+    return reader
+
+
+def test_source_unchanged_retains_removed_image_and_explicit_classes(live: Sources, tmp_path: Path) -> None:
+    parent = initialize(tmp_path / "parent", raw=True, save_tasks=True)
+    csv_path = parent.directory / "dataset.csv"
+    reviewed = pd.read_csv(csv_path)
+    reviewed = reviewed.loc[reviewed.image_name == "other.jpg"].assign(split="test", instance_label="ручная правка")
+    reviewed.to_csv(csv_path, index=False)
+    metadata = parent.directory / "dataset.yaml"
+    metadata.write_text(metadata.read_text() + "classes: {}\n")
+    live.reads.clear()
+    output = tmp_path / "next"
+    main(["dataset", "update", "--from-dir", str(parent.directory), "--output", str(output)])
+    assert live.reads == []
+    result = pd.read_csv(output / "dataset.csv")
+    assert result.instance_label.tolist() == ["ручная правка"]
+    assert result.split.tolist() == ["test"]
+    assert yaml.safe_load((output / "dataset.yaml").read_bytes())["classes"] == {}
+    assert not (output / "extended/raw.csv.tar.gz").exists()
+    assert not (output / "extended/.tasks").exists()
+    live.tasks[9] = [box("new.jpg", "newer source", 9)]
+    live.reads.clear()
+    newer = parent.update(output=tmp_path / "changed")
+    assert live.reads == [9]
+    assert set(pd.read_csv(newer.directory / "dataset.csv").image_name) == {"new.jpg", "other.jpg"}
+
+
+def test_new_winner_restores_image_and_repartitions_older_rows(live: Sources, tmp_path: Path) -> None:
+    parent = initialize(tmp_path / "initial", raw=True)
+    path = parent.directory / "dataset.csv"
+    old = pd.read_csv(path)
+    old.loc[old.image_name == "other.jpg"].to_csv(path, index=False)
+    live.tasks[98] = [box("steel.jpg", "restored", 98)]
+    live.reads.clear()
+    next_dataset = parent.update(output=tmp_path / "updated")
+    assert live.reads == [98]
+    current = pd.read_csv(next_dataset.directory / "dataset.csv")
+    assert current.loc[current.image_name == "steel.jpg", "instance_label"].tolist() == ["restored"]
+    obsolete = pd.read_csv(next_dataset.directory / "extended/obsolete.csv.tar.gz")
+    assert set(obsolete.task_id) == {12, 20}
+
+
+def test_reorder_csv_sources_fetches_only_the_new_winner(live: Sources, tmp_path: Path) -> None:
+    dataset = initialize(tmp_path / "original")
+    path = dataset.directory / "dataset.yaml"
+    metadata = yaml.safe_load(path.read_text())
+    metadata["sources"] = [metadata["sources"][2], metadata["sources"][1], metadata["sources"][0]]
+    path.write_text(yaml.safe_dump(metadata))
+    live.reads.clear()
+    updated = dataset.update(output=tmp_path / "reordered")
+    assert live.reads == [SECOND]
+    rows = pd.read_csv(updated.directory / "dataset.csv")
+    assert rows.loc[rows.image_name == "other.jpg", "instance_label"].tolist() == ["second"]
+    assert [s.identity[1] for s in updated.metadata.sources] == [SECOND, 7, FIRST]
+
+
+def test_removed_task_selects_unchanged_csv_fallback_and_preserves_known_split(live: Sources, tmp_path: Path) -> None:
+    parent = initialize(tmp_path / "parent")
+    path = parent.directory / "dataset.csv"
+    rows = pd.read_csv(path, dtype={"split": str})
+    rows.loc[rows.image_name == "steel.jpg", "split"] = "val"
+    rows.to_csv(path, index=False)
+    del live.tasks[20], live.tasks[12]
+    live.reads.clear()
+    child = parent.update(output=tmp_path / "fallback")
+    assert live.reads == [FIRST]
+    result = pd.read_csv(child.directory / "dataset.csv")
+    assert result.loc[result.image_name == "steel.jpg", "instance_label"].tolist() == ["csv"]
+    assert result.loc[result.image_name == "steel.jpg", "split"].tolist() == ["val"]
+    assert pd.read_csv(child.directory / "extended/obsolete.csv.tar.gz").empty
+
+
+def test_changed_object_failure_preserves_generation(
+    live: Sources, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dataset = initialize(tmp_path / "original")
+    initial_snapshot = (dataset.directory / "tasks.yaml").read_bytes()
+    inspect = live.inspect
+    monkeypatch.setattr(
+        live,
+        "inspect",
+        lambda source: (
+            inspect(source).model_copy(update={"etag": "changed"}) if source.identity[1] == FIRST else inspect(source)
+        ),
+    )
+    live.objects[FIRST][0]["task_id"] = "invalid"
+    output = tmp_path / "failed"
+    with pytest.raises(ManagedDatasetError, match="task_id"):
+        dataset.update(output=output)
+    assert not output.exists()
+    assert (dataset.directory / "tasks.yaml").read_bytes() == initial_snapshot
+
+
+def test_unchanged_reviewed_generation_preserves_every_extended_archive_byte(live: Sources, tmp_path: Path) -> None:
+    parent = initialize(tmp_path / "source", raw=True, save_tasks=True)
+    path = parent.directory / "dataset.csv"
+    reviewed = pd.read_csv(path, dtype=str).fillna("")
+    reviewed["split"] = "val"
+    reviewed["task_name"] = "reviewer-owned metadata"
+    reviewed.to_csv(path, index=False)
+    live.reads.clear()
+
+    result = parent.update(output=tmp_path / "copy", raw=True, save_tasks=True)
+
+    assert live.reads == []
+    for archive in (parent.directory / "extended").rglob("*.tar.gz"):
+        relative = archive.relative_to(parent.directory)
+        assert (result.directory / relative).read_bytes() == archive.read_bytes(), relative
+    from cveta2.adapters.files.managed import read_snapshot
+
+    assert read_snapshot(parent.directory).same_source_history(read_snapshot(result.directory))
+
+
+def test_new_source_rows_require_reviewer_split_on_first_and_incremental_fetch(
+    live: Sources, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    live.objects[FIRST][1]["split"] = "train"
+    original = initialize(tmp_path / "initial")
+    init_rows = pd.read_csv(original.directory / "dataset.csv")
+    assert init_rows.loc[init_rows.image_name == "other.jpg", "split"].isna().all()
+    live.objects[SECOND].append({**box("fresh.jpg", "candidate"), "split": "test"})
+    inspect = live.inspect
+    monkeypatch.setattr(
+        live,
+        "inspect",
+        lambda source: (
+            inspect(source).model_copy(update={"etag": "rev2"}) if source.identity[1] == SECOND else inspect(source)
+        ),
+    )
+    live.reads.clear()
+    child = original.update(output=tmp_path / "updated")
+    assert live.reads == [SECOND]
+    updated = pd.read_csv(child.directory / "dataset.csv")
+    assert updated.loc[updated.image_name == "fresh.jpg", "split"].isna().all()
+
+
+def test_remote_update_pins_parent_and_checkout_only_drops_generated_map(
+    live: Sources, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+    from types import SimpleNamespace
+
+    from cveta2 import ManagedDataset
+    from cveta2.adapters.files.managed import read_snapshot
+    from tests.managed.test_get import _REFERENCE, _DatasetService
+
+    store = _DatasetService(tmp_path)
+    monkeypatch.setitem(sys.modules, "clearml", SimpleNamespace(Dataset=store))
+    named = ManagedDataset.update_from(_REFERENCE, output=tmp_path / "named")
+    assert read_snapshot(named.directory).expected_parent == "old"
+    assert named.metadata.classes is None
+    checkout = ManagedDataset.get(version_id="new", output=tmp_path / "checkout")
+    clean = checkout.update(output=tmp_path / "clean")
+    assert read_snapshot(clean.directory).expected_parent == "new"
+    assert clean.metadata.classes is None
+    metadata = checkout.directory / "dataset.yaml"
+    data = yaml.safe_load(metadata.read_bytes())
+    data["classes"] = {"3": {"name": "manual", "is_empty": True}}
+    metadata.write_text(yaml.safe_dump(data))
+    edited = checkout.update(output=tmp_path / "edited")
+    assert edited.metadata.classes is not None
+    assert edited.metadata.classes["3"].name == "manual"
+    assert 20 in live.reads
+
+
+def test_newly_requested_per_task_evidence_fetches_only_an_unavailable_original(live: Sources, tmp_path: Path) -> None:
+    parent = initialize(tmp_path / "base")
+    path = parent.directory / "dataset.csv"
+    reviewed = pd.read_csv(path, dtype=str).fillna("")
+    reviewed.loc[reviewed.image_name == "steel.jpg", "instance_label"] = "curated"
+    reviewed.to_csv(path, index=False)
+    live.reads.clear()
+    child = parent.update(output=tmp_path / "with-extra", save_tasks=True)
+    assert live.reads == [20]
+    assert pd.read_csv(child.directory / "extended/.tasks/task_20.csv.tar.gz").instance_label.tolist() == [
+        "new",
+        "new2",
+    ]
+    assert pd.read_csv(child.directory / "dataset.csv").instance_label.tolist().count("curated") == 2
+
+
+def test_changed_job_and_newly_readable_task_fetch_only_affected_bodies(
+    live: Sources, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from cveta2.domain.managed.metadata import ManagedSource
+    from cveta2.domain.managed.snapshot import ObservedJob, ObservedProject, ObservedSource
+    from tests.managed.test_init import STAMP
+
+    inspect = live.inspect
+    reopened = False
+
+    def observe(source: ManagedSource) -> ObservedSource:
+        result = inspect(source)
+        if not isinstance(result, ObservedProject):
+            return result
+        revised = []
+        for task in result.tasks:
+            current = task
+            if task.task_id == 12:
+                job = ObservedJob(
+                    job_id=901,
+                    type="annotation",
+                    start_frame=0,
+                    stop_frame=10,
+                    stage="validation" if reopened else "acceptance",
+                    state="completed",
+                    updated_at=STAMP,
+                )
+                current = task.model_copy(update={"jobs": [job]})
+            if task.task_id == 21 and not reopened:
+                current = task.model_copy(update={"outcome": "no-data"})
+            revised.append(current)
+        return result.model_copy(update={"tasks": revised})
+
+    monkeypatch.setattr(live, "inspect", observe)
+    original = initialize(tmp_path / "a")
+    assert 21 not in live.reads
+    reopened = True
+    live.tasks[12][0]["task_completed"] = False
+    live.reads.clear()
+    changed = original.update(output=tmp_path / "b")
+    assert live.reads == [12, 21]
+    assert set(pd.read_csv(changed.directory / "extended/in_progress.csv.tar.gz").task_id) == {12, 21}
+    assert pd.read_csv(changed.directory / "extended/obsolete.csv.tar.gz").empty

@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from cveta2.domain.managed.metadata import ManagedDatasetError
 from cveta2.domain.managed.snapshot import (
     FetchSnapshot,
+    FrameEvidence,
     ImageCandidate,
     ObservedObject,
     ObservedProject,
@@ -19,11 +20,20 @@ from cveta2.domain.managed.snapshot import (
 )
 from cveta2.domain.models import CSV_COLUMNS, DeletedImage
 from cveta2.domain.partition import completed_task_ids, in_progress_table, partition_annotations_df
-from cveta2.domain.verification.cells import is_missing, nonnegative_id, number
+from cveta2.domain.verification.cells import explicitly_true, is_missing, nonnegative_id, number
 from cveta2.domain.verification.schema import BOX_COLUMNS, REQUIRED_COLUMNS
 
 _SIZE_COLUMNS = ("image_width", "image_height")
-_NUMERIC_COLUMNS = {*_SIZE_COLUMNS, *BOX_COLUMNS, "rotation", "z_order", "annotation_id", "frame_id", "confidence"}
+_NUMERIC_COLUMNS = {
+    *_SIZE_COLUMNS,
+    *BOX_COLUMNS,
+    "rotation",
+    "z_order",
+    "annotation_id",
+    "task_id",
+    "frame_id",
+    "confidence",
+}
 _NON_ANNOTATION = {"image_path", "split", "task_updated_date", "task_name", "job_stage", "job_state", "task_completed"}
 
 
@@ -169,6 +179,12 @@ def partition_source(
         if deleted.any():
             candidate_rows = group.loc[deleted]
             outcome = "reopened" if (name, task_id) in reopened else "deleted"
+        dimensions = candidate_rows[list(_SIZE_COLUMNS)].drop_duplicates()
+        dimensions = dimensions.dropna()
+        sizes = {(number(width), number(height)) for width, height in dimensions.itertuples(index=False, name=None)}
+        if len(sizes) > 1:
+            raise ManagedDatasetError(f"Conflicting dimensions for {name!r} in {label}: {sizes}")
+        width, height = next(iter(sizes), (None, None))
         evidence = ImageCandidate.model_validate(
             {
                 "image_name": name,
@@ -176,6 +192,8 @@ def partition_source(
                 "task_id": int(str(task_id)) or None,
                 "outcome": outcome,
                 "winner": False,
+                "image_width": int(width) if width is not None else None,
+                "image_height": int(height) if height is not None else None,
                 "digest": annotation_digest(candidate_rows),
             }
         )
@@ -185,31 +203,59 @@ def partition_source(
     return SourceTables(candidates, tables)
 
 
-def select_winners(
+def ranked_candidates(
     groups: list[SourceTables], sources: list[ObservedSource]
-) -> tuple[pd.DataFrame, list[ImageCandidate]]:
-    """Select the highest eligible task, then the earliest source, for each whole image."""
-    candidates: dict[str, list[CandidateRows]] = defaultdict(list)
-    for group in groups:
-        for candidate in group.candidates:
-            candidates[candidate.evidence.image_name].append(candidate)
-    retained = []
+) -> tuple[dict[str, CandidateRows], list[ImageCandidate]]:
+    """Rank whole-image annotations and reject disagreements on image dimensions."""
+    by_image: dict[str, list[CandidateRows]] = defaultdict(list)
+    for tables in groups:
+        for candidate in tables.candidates:
+            by_image[candidate.evidence.image_name].append(candidate)
+    winners = {}
     evidence: list[ImageCandidate] = []
-    for name, annotations in candidates.items():
-        sizes: dict[tuple[object, object], str] = {}
-        for annotation in annotations:
-            for width, height in (
-                annotation.rows[list(_SIZE_COLUMNS)].drop_duplicates().itertuples(index=False, name=None)
-            ):
-                if is_missing(width) or is_missing(height):
-                    continue
-                sizes[(number(width), number(height))] = str(sources[annotation.evidence.source_index].identity[1])
+    for name, candidates in by_image.items():
+        sizes = {
+            (c.evidence.image_width, c.evidence.image_height): sources[c.evidence.source_index].identity
+            for c in candidates
+            if c.evidence.image_width is not None and c.evidence.image_height is not None
+        }
         if len(sizes) > 1:
             raise ManagedDatasetError(f"Conflicting dimensions for {name!r}: {sizes}")
-        winner = max(annotations, key=lambda a: a.evidence.precedence)
-        if winner.evidence.outcome == "live":
-            retained.append(winner.rows)
+        winner = max(candidates, key=lambda candidate: candidate.evidence.precedence)
+        winners[name] = winner
         evidence.extend(
-            candidate.evidence.model_copy(update={"winner": candidate is winner}) for candidate in annotations
+            candidate.evidence.model_copy(update={"winner": candidate is winner}) for candidate in candidates
         )
-    return concatenate(retained), evidence
+    return winners, evidence
+
+
+def source_row_digest(rows: pd.DataFrame) -> str:
+    """Identify exact CSV cells, including original splits, timestamps and local paths."""
+    values = [
+        [None if is_missing(value) else str(value) for value in row]
+        for row in rows.reindex(columns=list(CSV_COLUMNS)).itertuples(index=False, name=None)
+    ]
+    return hashlib.sha256(json.dumps(values, ensure_ascii=False).encode()).hexdigest()
+
+
+def frame_evidence(rows: pd.DataFrame) -> list[FrameEvidence]:
+    """Record each task/image contribution independently of edited publication rows."""
+    records = []
+    grouped = rows.groupby(["image_name", rows["instance_shape"].eq("deleted")], sort=False)
+    for (name, deleted), group in grouped:
+        first = group.iloc[0]
+        completed = first.get("task_completed")
+        records.append(
+            FrameEvidence(
+                image_name=str(name),
+                deleted=bool(deleted),
+                completed=(first.get("job_stage") == "acceptance" and first.get("job_state") == "completed")
+                if is_missing(completed)
+                else explicitly_true(completed),
+                width=int(number(first.get("image_width")) or 0),
+                height=int(number(first.get("image_height")) or 0),
+                digest=annotation_digest(group),
+                source_digest=source_row_digest(group),
+            )
+        )
+    return records

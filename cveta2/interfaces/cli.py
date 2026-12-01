@@ -27,6 +27,7 @@ from cveta2.interfaces.commands.managed import (
     run_managed_verify,
 )
 from cveta2.interfaces.commands.managed_init import configure_managed_init, run_managed_init
+from cveta2.interfaces.commands.managed_update import configure_managed_update, run_managed_update
 from cveta2.interfaces.commands.merge import configure_merge, run_merge
 from cveta2.interfaces.commands.s3_sync import configure_s3_sync, run_s3_sync
 from cveta2.interfaces.commands.setup import configure_setup, run_setup
@@ -75,6 +76,12 @@ def _command_specs() -> "tuple[CommandSpec, ...]":
             "dataset",
             "Работа с управляемыми наборами данных.",
             subcommands=(
+                CommandSpec(
+                    "update",
+                    "Обновить черновик по изменённым источникам.",
+                    run_managed_update,
+                    configure_managed_update,
+                ),
                 CommandSpec(
                     "get",
                     "Получить рабочую копию версии ClearML.",

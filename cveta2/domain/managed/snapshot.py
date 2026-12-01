@@ -50,6 +50,18 @@ class ObservedJob(ManagedRecord):
         return self
 
 
+class FrameEvidence(ManagedRecord):
+    """Identity of one source image's live rows or deletion within a task."""
+
+    image_name: Nonempty
+    deleted: bool
+    completed: bool
+    width: int
+    height: int
+    digest: Nonempty
+    source_digest: Nonempty | None = None
+
+
 class ObservedTask(ManagedRecord):
     """Membership and read outcome, including tasks that supplied no rows."""
 
@@ -58,6 +70,7 @@ class ObservedTask(ManagedRecord):
     updated_at: Timestamp
     outcome: Literal["read", "ignored", "no-data"]
     jobs: list[ObservedJob]
+    frames: list[FrameEvidence] | None = None
 
 
 class ObservedProject(CvatProjectSource, CvatIdentity):
@@ -98,6 +111,8 @@ class ImageCandidate(ManagedRecord):
     outcome: Literal["live", "deleted", "reopened"]
     digest: Nonempty
     winner: bool
+    image_width: int | None = None
+    image_height: int | None = None
 
     @property
     def precedence(self) -> tuple[int, int]:
@@ -146,6 +161,11 @@ class FetchSnapshot(ManagedRecord):
     sources: list[ObservedSource] = Field(min_length=1)
     candidates: list[ImageCandidate]
     extended: ExtendedTables
+
+    def same_source_history(self, other: Self) -> bool:
+        """Compare evidence independently of the observation time or parent generation."""
+        ignored = {"observed_at", "expected_parent"}
+        return self.model_dump(exclude=ignored) == other.model_dump(exclude=ignored)
 
     @model_validator(mode="after")
     def consistent_inventory(self) -> Self:

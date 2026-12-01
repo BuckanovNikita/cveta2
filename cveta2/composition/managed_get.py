@@ -49,7 +49,7 @@ def _restore(pinned: "PinnedClearMLDataset", output: Path) -> None:
         remaining = tuple(filename for filename in expected if filename not in roots)
         _copy(pinned, stage, remaining, len(roots) + 1, len(expected))
         with phase("Сохранение квитанции версии ClearML"):
-            write_checkout_receipt(stage, pinned.receipt)
+            write_checkout_receipt(stage, pinned.receipt.model_copy(update={"published_classes": definition.classes}))
 
 
 def _destination(output: str | Path | None, name: str) -> Path:

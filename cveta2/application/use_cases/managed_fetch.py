@@ -11,11 +11,18 @@ from cveta2.domain.managed.merge import (
     ManagedFetch,
     SourceTables,
     concatenate,
+    frame_evidence,
     partition_source,
-    select_winners,
+    ranked_candidates,
 )
 from cveta2.domain.managed.metadata import ManagedDefinition
-from cveta2.domain.managed.snapshot import ExtendedTables, FetchSnapshot, ObservedObject, ObservedSource
+from cveta2.domain.managed.snapshot import (
+    ExtendedTables,
+    FetchSnapshot,
+    ObservedObject,
+    ObservedProject,
+    ObservedSource,
+)
 from cveta2.domain.models import CSV_COLUMNS
 
 
@@ -28,11 +35,22 @@ def fetch_source(
             return reader.read(source)
     project_id = source.project_id
     parts = []
+    frames = {}
     for task in source.tasks:
         if task.outcome == "read":
             with phase(f"Чтение проекта {project_id}, задача {task.task_id}"):
                 source, rows = reader.read(source, task.task_id)
+                frames[task.task_id] = frame_evidence(rows)
                 parts.append(rows)
+    if isinstance(source, ObservedProject):
+        source = source.model_copy(
+            update={
+                "tasks": [
+                    task.model_copy(update={"frames": frames[task.task_id]}) if task.task_id in frames else task
+                    for task in source.tasks
+                ]
+            }
+        )
     return source, concatenate(parts)
 
 
@@ -61,7 +79,10 @@ def fetch_initial(
             groups.append(partition_source(observed, frame, index, raw=options.raw, save_tasks=options.save_tasks))
             inventory.append(observed)
     with phase("Слияние аннотаций и запись снимка источников"):
-        retained, candidates = select_winners(groups, inventory)
+        winners, candidates = ranked_candidates(groups, inventory)
+        retained = concatenate(
+            [candidate.rows for candidate in winners.values() if candidate.evidence.outcome == "live"]
+        ).assign(split="")
         tables = extended_tables(groups, raw=options.raw)
         snapshot = FetchSnapshot(
             format="cveta2-managed-snapshot",

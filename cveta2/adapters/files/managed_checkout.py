@@ -61,13 +61,13 @@ def write_checkout_receipt(directory: Path, receipt: CheckoutReceipt) -> None:
     path.write_text(yaml.safe_dump(receipt.model_dump(), allow_unicode=True), encoding="utf-8")
 
 
-def expected_parent(directory: Path, snapshot: "FetchSnapshot") -> str | None:
-    """Use a checkout receipt's downloaded ID, otherwise keep the draft's parent."""
+def read_checkout_receipt(directory: Path) -> CheckoutReceipt | None:
+    """Read the recorded checkout provenance when the input was downloaded."""
     path = directory / _RECEIPT_PATH
     try:
         content = path.read_bytes()
     except FileNotFoundError:
-        return snapshot.expected_parent
+        return None
     except OSError as error:
         raise ManagedDatasetError(f"Cannot read managed checkout receipt {path}: {error}") from error
     try:
@@ -77,4 +77,10 @@ def expected_parent(directory: Path, snapshot: "FetchSnapshot") -> str | None:
         raise ManagedDatasetError(f"Invalid managed checkout receipt {path}: {validation_details(error)}") from None
     except ValueError as error:
         raise ManagedDatasetError(str(error)) from None
-    return receipt.version_id
+    return receipt
+
+
+def expected_parent(directory: Path, snapshot: "FetchSnapshot") -> str | None:
+    """Use the downloaded version ID for a checkout or the parent recorded by a draft."""
+    receipt = read_checkout_receipt(directory)
+    return receipt.version_id if receipt is not None else snapshot.expected_parent
