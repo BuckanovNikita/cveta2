@@ -53,7 +53,7 @@ ClearML читает свой `clearml.conf`; проверить его можн
 После успешной публикации команда печатает ID нового датасета и версию, которую назначил ClearML:
 
 ```text
-Опубликован датасет 1a2b3c4d5e6f47a8b9c0d1e2f3a4b5c6, версия 1.0.2.
+Опубликован датасет 0123456789abcdef0123456789abcdef, версия 1.0.2.
 ```
 
 ClearML SDK печатает свои строки о загрузке файлов, например `Uploading dataset changes (4 files compressed to …) …`.
@@ -82,24 +82,24 @@ ClearML SDK печатает свои строки о загрузке файл�
 |---|---|---|
 | `Expected a regular, nonsymlink file: output/prepared-1/dataset.csv` | Нет `dataset.csv`, `dataset.yaml` или `sources.tar.gz`, или это символическая ссылка: подготовка была заблокирована (`ready: false`) или указан не тот каталог. | Посмотрите `blockers` в `report.json`, исправьте данные и подготовьте заново. |
 | `Архив sources.tar.gz повреждён или неполон: <причина>; запустите cveta2 verify заново.` | Архив испорчен или в нём не четыре файла выгрузки. | Подготовьте заново командой `cveta2 verify`. |
-| `Invalid dataset metadata …/dataset.yaml: …` | `dataset.yaml` не разбирается строго: опечатка в ключе, неверный тип. | Исправьте названный ключ. |
+| `Invalid dataset metadata …/dataset.yaml: …` | `dataset.yaml` не разбирается строго: опечатка в ключе, неверный тип. Если в тексте ошибки есть `format: Extra inputs are not permitted`, родитель — версия управляемого датасета ([Managed dataset](../../GLOSSARY.md#managed-datasets)). | Исправьте названный ключ. Для управляемого датасета выберите другое `clearml.dataset` или работайте с ним через `cveta2 dataset` ([dataset](dataset.md)). |
 | `В dataset.yaml нет назначения публикации: добавьте блок clearml с ключами clearml.project и clearml.dataset.` | Нет блока `clearml` с `clearml.project` и `clearml.dataset`. | Добавьте блок `clearml`. |
 | `Cannot retrieve the latest finalized ClearML dataset; check ClearML configuration, credentials and connectivity (…)` | ClearML не настроен на этой машине, ключи неверны или сервер недоступен. | Проверьте настройку ClearML командой `cveta2 doctor`. |
-| `После verify появилась новая версия Retail/Shelves: сейчас последняя <новый ID> (версия 2), verify видел <старый ID> (версия 1). Запустите cveta2 verify заново.` | После подготовки в ClearML опубликована другая версия этого датасета. | Запустите `cveta2 verify` заново: новая подготовка возьмёт новую версию как родителя. |
+| `После verify появилась новая версия Quality/Steel/defects: сейчас последняя <новый ID> (версия 2), verify видел <старый ID> (версия 1). Запустите cveta2 verify заново.` | После подготовки в ClearML опубликована другая версия этого датасета. | Запустите `cveta2 verify` заново: новая подготовка возьмёт новую версию как родителя. |
 | `Родитель … не содержит dataset.yaml. Выберите новое имя датасета.` | В последней версии этого датасета в ClearML нет файла `dataset.yaml`. | Укажите другое `clearml.dataset`. |
 | `Классы dataset.yaml не совпадают с реестром <адрес>: <классы>. Имена, prod_id и alt_names задаёт реестр (empty — ваш выбор): верните их или запустите cveta2 verify заново.` | Имя, `prod_id` или `alt_names` класса отличаются от реестра классов, или реестр изменился после подготовки. | Верните названные классы в `dataset.yaml` или запустите `cveta2 verify` заново. |
 | `Cannot use local root '<каталог>': <ошибка ОС>`, `Local root is not a directory: …` или `Cannot access local root: …` | Локального корня из `images.local_root`, в котором лежит `image_path` хотя бы одной строки, нет, это не каталог или к нему нет доступа. Недоступный корень без строк команду не останавливает (см. предупреждения ниже). | Исправьте `images.local_root`. |
 | Команда перечисляет отсутствующие файлы изображений и просит вернуть их или удалить строки из CSV. | Файлы изображений удалены или перемещены. | Верните файлы или удалите их строки из `dataset.csv`. |
 | Команда перечисляет пути вне локальных корней и просит добавить их каталог в метаданные. | Изображение лежит вне разрешённых каталогов. | Добавьте каталог в `images.local_root`. |
 | `S3 image path is outside approved S3 roots: …` | `s3_image_path` вне корней `images.s3_root`, или значение без `s3://` подходит к корням разных бакетов. | Добавьте корень в `images.s3_root`. |
-| `S3 root prefix does not exist or is empty: s3://my-bucket/images` | Префикс корня S3 из `images.s3_root` пуст или удалён. | Проверьте бакет и `images.s3_root`. |
-| `Cannot access S3 root s3://my-bucket; configure ClearML S3 storage and list permissions; check ClearML configuration, credentials and connectivity (<ошибка SDK>)` или `S3 listing unavailable for s3://my-bucket; check ClearML storage configuration` | Бакета корня S3 или `output_uri` нет, или к нему нет доступа. | Проверьте имя бакета, права и настройку хранилища ClearML (`cveta2 doctor`). |
+| `S3 root prefix does not exist or is empty: s3://example-bucket/images` | Префикс корня S3 из `images.s3_root` пуст или удалён. | Проверьте бакет и `images.s3_root`. |
+| `Cannot access S3 root s3://example-bucket; configure ClearML S3 storage and list permissions; check ClearML configuration, credentials and connectivity (<ошибка SDK>)` или `S3 listing unavailable for s3://example-bucket; check ClearML storage configuration` | Бакета корня S3 или `output_uri` нет, или к нему нет доступа. | Проверьте имя бакета, права и настройку хранилища ClearML (`cveta2 doctor`). |
 | Команда указывает число изображений без split и путь к CSV, который надо заполнить. | У изображений пустой split. | Впишите `train`, `val` или `test` в `split` этих строк. |
 | Проверка CSV перечисляет проблемы и просит исправить или удалить строки. | Есть строки, которые проверка отклоняет или исправляет. | Исправьте или удалите названные строки. |
 | Команда перечисляет недостающие изображения или bbox по каждому условию обучения. | Split заполнен у всех строк, но в `train` или `val` нет изображений или в `train` нет bbox. | Перенесите изображения в нужный split. |
 | `Нет ни одного bbox классов <классы>. Отметьте их empty: true в dataset.yaml или выгрузите данные, где они есть.` | У класса без `empty: true` нет ни одного bbox. | Отметьте класс `empty: true` в `dataset.yaml` или выгрузите данные с ним. |
 | Команда перечисляет изображения родителя с изменённым split и просит восстановить его или разрешить изменение. | Изображение из `dataset.csv` родителя теперь в другом split. | Верните опубликованный split или запустите с `--force-resplit`. |
-| `Родитель Retail/Shelves изменился во время проверок. Запустите cveta2 upload-dataset ещё раз.` | Новая версия появилась, пока шли проверки. | Запустите команду ещё раз: шаг 2 покажет, что делать дальше. |
+| `Родитель Quality/Steel/defects изменился во время проверок. Запустите cveta2 upload-dataset ещё раз.` | Новая версия появилась, пока шли проверки. | Запустите команду ещё раз: шаг 2 покажет, что делать дальше. |
 
 В случае отказа команда выводит причину ошибки публикации.
 
@@ -108,7 +108,7 @@ ClearML SDK печатает свои строки о загрузке файл�
 | Сообщение | Причина |
 |---|---|
 | `В report.json нет записи verify о назначении и родителе: нельзя проверить, что после verify не появилась новая версия.` | `report.json` удалён, не читается или в нём нет `destination` или `parent`: родитель не сверяется с тем, что видел `verify`. |
-| `Назначение в dataset.yaml (Retail/V2) отличается от записанного verify (Retail/V1): родитель не сверяется с записью verify.` | Проект или имя датасета в `dataset.yaml` изменены после `verify`. |
+| `Назначение в dataset.yaml (Quality/Steel/defects-v2) отличается от записанного verify (Quality/Steel/defects): родитель не сверяется с записью verify.` | Проект или имя датасета в `dataset.yaml` изменены после `verify`. |
 | `Каталог уже опубликован (publication.json): датасет <id>, версия <версия>. Новая публикация создаст ещё одну версию.` | Каталог уже публиковался. Предупреждение печатается до сверки родителя с записью `verify`, поэтому видно и тогда, когда шаг 2 затем останавливает команду. |
 | `Локальный корень <корень> недоступен на этой машине, а image_path ни одной строки в нём нет — корень пропущен.` | Корень из `images.local_root` недоступен на этой машине (его нет, это не каталог или к нему нет доступа), и в нём не лежит `image_path` ни одной строки. Корень пропущен; `dataset.yaml` не меняется. |
 | `В каталоге есть publication.json, но его нельзя прочитать: каталог мог быть уже опубликован.` | `publication.json` есть, но в нём нет строкового `dataset_id` или он не читается. |

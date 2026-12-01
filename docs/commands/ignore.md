@@ -4,16 +4,16 @@
 
 ## Примеры
 
-Исключить задачу 456 из выгрузки и записать причину:
+Исключить задачу 15 из выгрузки и записать причину:
 
 ```bash
-cveta2 ignore -p "Retail shelves" --add 456 -d "разметка переделывается"
+cveta2 ignore -p "Retail shelves" --add 15 -d "разметка переделывается"
 ```
 
 Вернуть задачи в выгрузку (по ID или по имени):
 
 ```bash
-cveta2 ignore -p "Retail shelves" --remove 456 shelves-batch-08
+cveta2 ignore -p "Retail shelves" --remove 15 shelves-batch-08
 ```
 
 Показать игнорируемые задачи всех проектов (CVAT не нужен):
@@ -26,7 +26,7 @@ cveta2 ignore --list
 
 | Аргумент | По умолчанию | Описание |
 |---|---|---|
-| `--project`, `-p` | выбор в терминале | ID или имя проекта CVAT. Можно указать организацию: `my-team/Retail shelves`. С `--list` не используется. |
+| `--project`, `-p` | выбор в терминале | ID или имя проекта CVAT. Можно указать организацию: `example-org/Retail shelves`. С `--list` не используется. |
 | `--add TASK [TASK ...]` | | Добавить задачи в список. Каждая задача — ID или имя. |
 | `--remove TASK [TASK ...]` | | Убрать задачи из списка. Каждая задача — ID или имя. |
 | `--list` | выкл. | Напечатать списки всех проектов и выйти. Не подключается к CVAT. |
@@ -46,10 +46,10 @@ projects:
   shelves:
     id: 123
     ignore:
-      - id: 456
+      - id: 15
         name: shelves-batch-07
         description: разметка переделывается
-      - id: 457
+      - id: 20
         name: shelves-batch-08
         silent: true
 ```
@@ -72,7 +72,7 @@ projects:
 
 ### `--list`
 
-Команда читает конфигурацию и печатает записи всех проектов. Проект в выводе назван своим ключом в разделе `projects` общей конфигурации, а не именем в CVAT. CVAT и `--project` не нужны.
+Команда читает конфигурацию и печатает записи всех проектов. Проект в выводе назван своим ключом в разделе `projects` общей конфигурации, а не именем в CVAT. CVAT и `--project` не нужны. Если общий файл не выбран, команда печатает `Ignore-списки пусты — нет игнорируемых задач ни в одном проекте` и завершается с кодом 0.
 
 ### Меню
 
@@ -95,18 +95,18 @@ projects:
 Команда записывает список в общую конфигурацию по правилам записи общего файла, вместе с файлом блокировки рядом с ним (см. `docs/configuration.md`). Причину, введённую в меню, команда ещё запоминает в истории ответов (см. `docs/images-and-cache.md`). Примеры вывода:
 
 ```text
-Задача 'shelves-batch-07' (id=456) добавлена в ignore-список проекта 'Retail shelves'
-Задача 'shelves-batch-07' (id=456) уже в ignore-списке проекта 'Retail shelves' — описание и silent не изменены (используйте --remove, затем --add)
-Задача 'shelves-batch-07' (id=456) удалена из ignore-списка проекта 'Retail shelves'
-Задача 'shelves-batch-01' (id=450) не найдена в ignore-списке проекта 'Retail shelves'
+Задача 'shelves-batch-07' (id=15) добавлена в ignore-список проекта 'Retail shelves'
+Задача 'shelves-batch-07' (id=15) уже в ignore-списке проекта 'Retail shelves' — описание и silent не изменены (используйте --remove, затем --add)
+Задача 'shelves-batch-07' (id=15) удалена из ignore-списка проекта 'Retail shelves'
+Задача 'shelves-batch-01' (id=30) не найдена в ignore-списке проекта 'Retail shelves'
 ```
 
 Вывод `--list`:
 
 ```text
 Проект 'shelves' (2 задач):
-  - 'shelves-batch-07' (id=456) — разметка переделывается
-  - 'shelves-batch-08' (id=457) [silent]
+  - 'shelves-batch-07' (id=15) — разметка переделывается
+  - 'shelves-batch-08' (id=20) [silent]
 Всего игнорируемых задач: 2
 ```
 
@@ -116,7 +116,7 @@ projects:
 
 ```text
 Пропускаем 1 задач(а) из ignore-списка:
-  - #456 'shelves-batch-07' (обновлена: 2026-01-15T10:00:00+00:00)
+  - #15 'shelves-batch-07' (обновлена: 2026-01-15T10:00:00+00:00)
 ```
 
 ### Коды завершения
@@ -124,7 +124,7 @@ projects:
 | Код | Когда |
 |---|---|
 | 0 | Успех. Повторное добавление и удаление задачи, которой нет в списке, тоже дают 0 (с предупреждением). |
-| 1 | Задача или проект не найдены, имя задачи неоднозначно, проекта нет в общей конфигурации, нет общей конфигурации, нужен вопрос (меню, выбор проекта, учётные данные), а терминала нет. |
+| 1 | Задача или проект не найдены, имя задачи неоднозначно, проекта нет в общей конфигурации, нет общей конфигурации, личный файл прежнего формата, нужен вопрос (меню, выбор проекта, учётные данные), а терминала нет. |
 | 2 | Неверные аргументы, например `--add` вместе с `--remove`. |
 
 ## Интерактивный и неинтерактивный режим
@@ -136,13 +136,13 @@ projects:
 ## Частые ошибки
 
 ```text
-Task not found: '999'. Available tasks: 'shelves-batch-07' (id=456)
+Task not found: '999'. Available tasks: 'shelves-batch-07' (id=15)
 ```
 
 Значение не совпало ни с ID, ни с именем задачи проекта. Ничего не изменено. Возьмите ID или имя из списка в сообщении. Если задача в списке игнорируемых и её нет в CVAT, убирайте её по числовому ID.
 
 ```text
-Имя задачи 'shelves-batch-07' неоднозначно: 'shelves-batch-07' (id=456), 'Shelves-Batch-07' (id=457). Укажите числовой ID задачи.
+Имя задачи 'shelves-batch-07' неоднозначно: 'shelves-batch-07' (id=15), 'Shelves-Batch-07' (id=20). Укажите числовой ID задачи.
 ```
 
 В проекте несколько задач с таким именем (регистр не учитывается). Укажите ID задачи.
@@ -153,10 +153,21 @@ Unknown shared projects: ['Retail shelves']
 
 Проекта нет в разделе `projects` общей конфигурации. Список не сохранён. Попросите того, кто ведёт общую конфигурацию, добавить описание проекта.
 
-**Общий файл не выбран или требуется перенос личной конфигурации.**
+```text
+Ошибка: хост CVAT не настроен.
+Запустите setup для сохранения настроек:
+  cveta2 setup
+Учётные данные можно задать через CVAT_USERNAME и CVAT_PASSWORD.
+Файл конфигурации: <путь>
+```
 
-Список игнорируемых задач хранится в общем файле. Запустите [cveta2 setup](setup.md), чтобы выбрать его и проверить доступ.
+Общий файл не выбран: личного файла нет, и переменная `CVETA2_GLOBAL_CONFIG` не задана. Адрес CVAT и список игнорируемых задач хранятся в общем файле. Запустите [cveta2 setup](setup.md), чтобы выбрать его и проверить доступ.
 
+```text
+Personal configuration needs an upgrade. Run cveta2 setup.
+```
+
+Личный файл прежнего формата. Команда остановилась до чтения настроек, `--list` тоже. Запустите [cveta2 setup](setup.md).
 
 ```text
 Configure a separate project key for CVAT ID <id> before saving its settings.
@@ -198,14 +209,16 @@ cveta2.ignore(project, *, add=None, remove=None, description="", silent=False, c
 
 Задача, которая не найдена, поднимает `cveta2.TaskNotFoundError`, проект, не найденный по имени, — `cveta2.ProjectNotFoundError`. Оба — подклассы `cveta2.Cveta2Error`.
 
+Если общий файл не выбран, а адрес CVAT передан в `connection`, изменение списка поднимает `cveta2.Cveta2Error` с текстом `Team project settings require a global file. Run cveta2 setup.` Функция проверяет это при записи, после поиска задач в CVAT.
+
 ```python
 import cveta2
 
-entries = cveta2.ignore("Retail shelves", add=[456], description="разметка переделывается")
+entries = cveta2.ignore("Retail shelves", add=[15], description="разметка переделывается")
 for entry in entries:
     print(entry.id, entry.name, entry.description, entry.silent)
 
-cveta2.ignore("Retail shelves", remove=[456])
+cveta2.ignore("Retail shelves", remove=[15])
 ```
 
 Параметр `connection` описан в `docs/python-api.md`.

@@ -31,9 +31,9 @@ cveta2 verify out/fetch
 
 ```bash
 cveta2 verify ~/data/fetch \
-  --clearml-project "Retail/Datasets" --dataset-name retail-shelves \
-  --api-url https://classes.example.com/api \
-  --local-root ~/data/images --s3-root s3://my-bucket/images \
+  --clearml-project "Quality/Steel" --dataset-name defects \
+  --api-url https://registry.example/classes \
+  --local-root ~/data/images --s3-root s3://example-bucket/images \
   --empty-class 10 --output-dir output/prepared-1 --non-interactive
 ```
 
@@ -289,7 +289,7 @@ duplicate_row строка 30: Later full-row duplicate.
 |---|---|---|
 | `--clearml-project` | `clearml.project` черновика | Проект ClearML. |
 | `--dataset-name` | `clearml.dataset` черновика | Имя датасета в ClearML. |
-| `--output-uri` | `clearml.output_uri` черновика | Куда ClearML загружает файлы версии, например `s3://my-bucket/.clearml`. Без флага и без ключа в черновике — хранилище ClearML по умолчанию. |
+| `--output-uri` | `clearml.output_uri` черновика | Куда ClearML загружает файлы версии, например `s3://example-bucket/.clearml`. Без флага и без ключа в черновике — хранилище ClearML по умолчанию. |
 | `--api-url` | `api_url` черновика, затем родителя | Адрес API классов (HTTP или HTTPS, без логина и пароля в адресе). |
 | `--local-root` | нет | Разрешённый локальный каталог с изображениями. Добавляется к корням черновика и родителя. Можно повторять. |
 | `--s3-root` | нет | Разрешённый префикс `s3://bucket/prefix`. Добавляется к корням черновика и родителя. Можно повторять. |
@@ -477,7 +477,7 @@ ClearML не настроен на этом компьютере или недо
 Ошибка проверки: S3 image path is outside approved S3 roots: 'shelf_0009.jpg'
 ```
 
-В `dataset.csv` заполнен `s3_image_path`, а подходящего корня S3 нет или ключ без имени бакета подходит к корням двух разных бакетов. Добавьте `--s3-root s3://my-bucket/images` с бакетом и префиксом, где лежат изображения.
+В `dataset.csv` заполнен `s3_image_path`, а подходящего корня S3 нет или ключ без имени бакета подходит к корням двух разных бакетов. Добавьте `--s3-root s3://example-bucket/images` с бакетом и префиксом, где лежат изображения.
 
 ```text
 Ошибка проверки: Номера классов [99] нет в реестре классов.
@@ -490,6 +490,12 @@ ClearML не настроен на этом компьютере или недо
 ```
 
 В ClearML уже есть датасет с этим именем, но в его последней версии нет `dataset.yaml`. Укажите другое имя датасета.
+
+```text
+Ошибка проверки: Invalid dataset metadata <путь>/dataset.yaml: …; format: Extra inputs are not permitted; …
+```
+
+Если в тексте ошибки есть `format: Extra inputs are not permitted`, датасет с этим именем — управляемый датасет ([Managed dataset](../../GLOSSARY.md#managed-datasets)): его `dataset.yaml` имеет другую схему. Укажите другое имя датасета или работайте с ним через `cveta2 dataset` ([dataset](dataset.md)).
 
 ```text
 Ошибка проверки: Preparation directory already exists: ~/out/prepared-1
@@ -557,7 +563,7 @@ def prepare_dataset(
 ```
 
 - `ValidationOptions(iou_threshold=0.99, check_images=False, image_root=None, base_dir=None, emit_warnings=True)`. `base_dir` — каталог для относительных путей (по умолчанию у `verify` — каталог CSV, у `verify_dataframe` — текущий каталог). С `emit_warnings=True` предупреждения выдаются через модуль `warnings` (класс `cveta2.DatasetWarning`).
-- `ValidationResult` содержит `clean` и `broken` (DataFrame), `issues` (список `Issue` с полями `code`, `message`, `severity`, `row_position`, `columns`, `related_rows`, `iou`), свойства `is_valid` и `requires_cleanup`, метод `reasons_for(row_position)`. `verify_dataframe` ничего не пишет на диск.
+- `ValidationResult` содержит `clean` и `broken` (DataFrame), `issues` (список `Issue` с полями `code`, `message`, `severity`, `row_position`, `columns`, `related_rows`, `iou`), свойства `is_valid` и `requires_cleanup`, метод `reasons_for(row_position)`. Поле `repaired_cells` содержит исправления: номер строки → словарь «столбец → новое значение», например `{0: {'bbox_x_br': '640'}}` после обрезки bbox. `verify_dataframe` ничего не пишет на диск.
 - `verify` бросает `cveta2.DatasetInputError`, если CSV не читается или каталог отчёта нельзя создать, а также при `clean=True` без `output_dir` и при `clean=True` для CSV со структурной ошибкой.
 - `prepare_dataset(source)` готовит датасет из каталога `fetch`, как `cveta2 verify <каталог>`. Без `output_dir` датасет пишется рядом с `source`: в `<source>-prepared`, а если он занят — в `<source>-prepared-2`, `-3` и так далее. Указанный `output_dir` не должен существовать. `options=None` означает `PrepareOptions()`.
 - `PrepareOptions(project=None, dataset_name=None, output_uri=None, api_url=None, local_roots=(), s3_roots=(), class_empty={}, clean=True)`. Незаданное значение берётся из черновика `dataset.yaml` в `source`, а `api_url` — затем из родительского датасета. Корни изображений (`local_roots`, `s3_roots`) складываются с корнями черновика и родителя.
