@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
@@ -22,6 +23,11 @@ def _validate(directory: Path, services: PublicationServices, *, force_resplit: 
     try:
         draft = services.read_draft(directory)
         attempt = replace(attempt, draft=draft)
+        if [source.identity for source in draft.definition.sources] != [
+            source.identity for source in draft.snapshot.sources
+        ]:
+            command = f"cveta2 dataset update --from-dir {shlex.quote(str(directory))}"
+            return replace(attempt, blockers=(f"Sources changed since fetch. Refresh the draft with {command}.",))
         with services.phase("Проверка родительской версии ClearML"):
             parent = services.read_parent(draft.definition.clearml, draft.expected_parent)
         with services.phase("Чтение реестра классов"):

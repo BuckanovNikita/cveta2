@@ -28,6 +28,10 @@ if TYPE_CHECKING:
 
 @pytest.fixture
 def draft(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, list[str]]:
+    return make_publication_draft(tmp_path, monkeypatch)
+
+
+def make_publication_draft(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, list[str]]:
     directory = tmp_path / "draft edits"
     directory.mkdir()
     source = {"type": "s3-csv", "uri": "s3://bucket/annotations.csv"}
@@ -279,3 +283,21 @@ def test_verify_releases_registry_and_media_only_after_waiting_progress(
 
     assert result.ready, result.blockers
     assert all(count >= 2 for count in ticks.values())
+
+
+def test_changed_source_order_requires_a_new_fetch_before_preview(draft: tuple[Path, list[str]]) -> None:
+    directory, calls = draft
+    extra = {"type": "s3-csv", "uri": "s3://bucket/second.csv"}
+    metadata = directory / "dataset.yaml"
+    definition = yaml.safe_load(metadata.read_bytes())
+    definition["sources"].insert(0, extra)
+    metadata.write_text(yaml.safe_dump(definition), encoding="utf-8")
+    history = directory / "tasks.yaml"
+    snapshot = yaml.safe_load(history.read_bytes())
+    snapshot["sources"].append(extra)
+    history.write_text(yaml.safe_dump(snapshot), encoding="utf-8")
+
+    result = ManagedDataset.open(directory).verify(for_publish=True)
+    assert not result.ready
+    assert "dataset update --from-dir" in " ".join(result.blockers)
+    assert not calls
