@@ -2,6 +2,175 @@
 
 <!-- version list -->
 
+## v0.26.0 (2026-12-02)
+
+### Bug Fixes
+
+- Preserve external image identities and detect fetch races
+  ([`b39a424`](https://github.com/BuckanovNikita/cveta2/commit/b39a424ffa1b60696625e01f848a305d136e5144))
+
+- Preserve initialization destination boundaries
+  ([`77ef58c`](https://github.com/BuckanovNikita/cveta2/commit/77ef58ca8b1074b6f84e305b27b7b84715c38d7f))
+
+- Preserve managed diagnostics and validate source provenance
+  ([`ffc69d8`](https://github.com/BuckanovNikita/cveta2/commit/ffc69d8c1ca33b91f7e93bf2330b8e1f32fbd96f))
+
+- Report source order changes before publication checks
+  ([`ee3db26`](https://github.com/BuckanovNikita/cveta2/commit/ee3db26e08c0f8bd299a4a4904f1717390cc9840))
+
+- Retain published split assignments across local updates
+  ([`30a4bab`](https://github.com/BuckanovNikita/cveta2/commit/30a4babfdf2365ec8ae965cca2d05ed691a27065))
+
+- **integration**: Check the installed configuration with doctor
+  ([`b3d5806`](https://github.com/BuckanovNikita/cveta2/commit/b3d58066838c9390bc7c40555ed7005591602804))
+
+- **integration**: Probe the configured runner workspace
+  ([#219](https://github.com/BuckanovNikita/cveta2/pull/219),
+  [`d3c3d5f`](https://github.com/BuckanovNikita/cveta2/commit/d3c3d5fa6ab47b5b19271c09087d19147c672f90))
+
+### Documentation
+
+- Align standalone command pages with team configuration and managed versions
+  ([`d2c0a87`](https://github.com/BuckanovNikita/cveta2/commit/d2c0a870c1732fe85470d2ad57ab3cf38c5e1838))
+
+- Apply cross-page review of terminology, facts and plain Russian
+  ([`ffbd3bb`](https://github.com/BuckanovNikita/cveta2/commit/ffbd3bb3d2500c71d5c9a7e5fd11511d647c56ae))
+
+- Apply the final critic's findings on dataset, formats and README
+  ([`0375404`](https://github.com/BuckanovNikita/cveta2/commit/0375404c8d1cb2211b28faffea6bab4e46f1c478))
+
+- Cover ManagedDataset in the Python API, map commands in the README, add the upgrade scenario
+  ([`9aacaaf`](https://github.com/BuckanovNikita/cveta2/commit/9aacaaf49b71d065f00d591663886d59104d2db4))
+
+- Follow source archives and the review-preserving dataset update
+  ([`adfad66`](https://github.com/BuckanovNikita/cveta2/commit/adfad6650c124209bc1c4a3edb7c9444932688f4))
+
+- Link pages to each other and reconcile dataset and setup details
+  ([`672a775`](https://github.com/BuckanovNikita/cveta2/commit/672a775c0092fd0058db9e819f33a6435510019a))
+
+- Name the class API on the dataset page and complete the stable split entry
+  ([`6c5f02d`](https://github.com/BuckanovNikita/cveta2/commit/6c5f02d3b70746cff0b7407640ebe9fcf50025cd))
+
+- Reconcile cross-page findings on configuration and fetch
+  ([`82bb0d0`](https://github.com/BuckanovNikita/cveta2/commit/82bb0d04a818afd3bd98063ed677e7a388257f21))
+
+- Record managed dataset lifecycle and publication contract
+  ([`792fae2`](https://github.com/BuckanovNikita/cveta2/commit/792fae2f1f3e5e6d67e3d45e4cfea10e39ad3abe))
+
+- Record verified setup acceptance ([#219](https://github.com/BuckanovNikita/cveta2/pull/219),
+  [`d3c3d5f`](https://github.com/BuckanovNikita/cveta2/commit/d3c3d5fa6ab47b5b19271c09087d19147c672f90))
+
+- Repair meanings and stiff sentences found by the second review of the rewrite
+  ([`3da20ef`](https://github.com/BuckanovNikita/cveta2/commit/3da20ef894213a777ca8aca9eb89363f88f3075b))
+
+- Restore two conditions narrowed by the language edits
+  ([`0826e4b`](https://github.com/BuckanovNikita/cveta2/commit/0826e4b57aaf2b6a80a530b5c75ff60eec754133))
+
+- Retain dated managed dataset live replay evidence
+  ([`80af33c`](https://github.com/BuckanovNikita/cveta2/commit/80af33c7f116d8a643583679139a3bbc874b068a))
+
+- Rewrite the Russian prose of the user pages in a natural voice
+  ([`b3fd14c`](https://github.com/BuckanovNikita/cveta2/commit/b3fd14c896c948e6962a8b705c5d5084e1b63e4a))
+
+- Unify wording across pages and break up the dense cache paragraphs
+  ([`5de535d`](https://github.com/BuckanovNikita/cveta2/commit/5de535d6076a018ca1903f3638cee3ef41c28908))
+
+- **commands**: Bring labels, merge and task pages to the command template
+  ([`52b0b8e`](https://github.com/BuckanovNikita/cveta2/commit/52b0b8ea9252d9f85fbe8a7f1213eff865e3c289))
+
+- **dataset**: Rewrite the dataset command page to the command template
+  ([`c05141d`](https://github.com/BuckanovNikita/cveta2/commit/c05141dc94993415889ab586e4361cd25fd2e989))
+
+- **glossary**: Define the managed dataset terms and correct entries against code
+  ([`d403b03`](https://github.com/BuckanovNikita/cveta2/commit/d403b033bad6b0d51557a364e3c42df2111f3f82))
+
+- **glossary**: Keep on-screen English terms and name files instead of coined Russian wordings
+  ([`bc62568`](https://github.com/BuckanovNikita/cveta2/commit/bc62568874f036bc6ea11744541fcefb7e795f71))
+
+- **managed**: Describe managed dataset files and the review workflow
+  ([`25b9e41`](https://github.com/BuckanovNikita/cveta2/commit/25b9e4107650cbab201dc5a2e6a8f74efb3a0637))
+
+- **readme**: Install through uv add only
+  ([`98aef40`](https://github.com/BuckanovNikita/cveta2/commit/98aef403fe1419e2332b52cb597eb83157a1d0f4))
+
+- **setup**: Document the wizard, migration and configuration resolution
+  ([`84b2682`](https://github.com/BuckanovNikita/cveta2/commit/84b268243cd413a341619db0aca652ee07c86217))
+
+### Features
+
+- Export whole problem images with localized CVAT review findings
+  ([`6a30b93`](https://github.com/BuckanovNikita/cveta2/commit/6a30b931f56dc45eab9482b349f9a3ecebf74c2d))
+
+- Expose review upload progress and verify CVAT issue placement
+  ([`5e71927`](https://github.com/BuckanovNikita/cveta2/commit/5e71927a09c83935a6faa47dc326f357cab0148f))
+
+- Get an independent writable checkout of a pinned dataset
+  ([`f9d5cea`](https://github.com/BuckanovNikita/cveta2/commit/f9d5ceabbfe0e5044b169ddd8c278318e52787a7))
+
+- Initialize managed datasets from ordered CVAT and S3 sources
+  ([`f51223a`](https://github.com/BuckanovNikita/cveta2/commit/f51223ad325e7ee7fe4940771d24227d8d9bc747))
+
+- Inspect managed sources and fetch selected annotation bodies
+  ([`41539f9`](https://github.com/BuckanovNikita/cveta2/commit/41539f90560a6d220115d07bc55b91bdc5dfabb3))
+
+- Keep image records out of managed task snapshots
+  ([`c4a194c`](https://github.com/BuckanovNikita/cveta2/commit/c4a194c5f1445fb140b30394648329bfd2416478))
+
+- Open and verify managed datasets offline
+  ([`665778f`](https://github.com/BuckanovNikita/cveta2/commit/665778f5be1e47f625485fcc98c0c8f2b1c6b589))
+
+- Preserve reviewed annotations across incremental dataset updates
+  ([`c8b6dcd`](https://github.com/BuckanovNikita/cveta2/commit/c8b6dcdfd32d59b4a1983d653305bb6beb339dc8))
+
+- Preview verified managed payloads with frozen registry classes
+  ([`126d9dd`](https://github.com/BuckanovNikita/cveta2/commit/126d9dd412d9327a7310302aff83a2a514e5ada6))
+
+- Publish exact managed versions and recover interrupted writes
+  ([`dc15921`](https://github.com/BuckanovNikita/cveta2/commit/dc15921405dad4a72ae562fa493f6ad6620f9243))
+
+- Snapshot managed class registry responses
+  ([`1d6059d`](https://github.com/BuckanovNikita/cveta2/commit/1d6059d0656ea1ab4e74faada42c9302f23f9137))
+
+- Update managed CVAT datasets from regular job transitions
+  ([`bd69303`](https://github.com/BuckanovNikita/cveta2/commit/bd693031c189a64300f883d391f885ef89a05c25))
+
+- Update managed datasets from pinned incremental source evidence
+  ([`b0c7417`](https://github.com/BuckanovNikita/cveta2/commit/b0c7417c54a3413c027c5a698cdb933e0497fd02))
+
+- **setup**: Verify team attachment and migrate personal configuration
+  ([#219](https://github.com/BuckanovNikita/cveta2/pull/219),
+  [`d3c3d5f`](https://github.com/BuckanovNikita/cveta2/commit/d3c3d5fa6ab47b5b19271c09087d19147c672f90))
+
+### Refactoring
+
+- **dataset**: Retire the managed dataset workflow
+  ([`966106f`](https://github.com/BuckanovNikita/cveta2/commit/966106f40056eb29a82a9675b015630efb002825))
+
+### Testing
+
+- Exercise managed fetch and preview on live CVAT and MinIO
+  ([`5f3193f`](https://github.com/BuckanovNikita/cveta2/commit/5f3193f36461352ff4a6409be766f3232a254d28))
+
+- Guard ClearML identity and manifest recovery boundaries
+  ([`078beeb`](https://github.com/BuckanovNikita/cveta2/commit/078beebf65cefb7b6613d55f59e4d664ed472367))
+
+- Replay publication recovery and document the operator workflow
+  ([`060ff06`](https://github.com/BuckanovNikita/cveta2/commit/060ff060ce359b9a2da4991c4d05775078d16922))
+
+- Replay unchanged held failed and published managed cycles
+  ([`18966f6`](https://github.com/BuckanovNikita/cveta2/commit/18966f64a3a382be2668e2bdebc4047b06dc4645))
+
+- Verify selective update reads on live CVAT and MinIO
+  ([`efc7fd0`](https://github.com/BuckanovNikita/cveta2/commit/efc7fd07efff23a82fa2bc3a3fa7b95408800bad))
+
+- Verify source archives in published managed child
+  ([`b0f97f0`](https://github.com/BuckanovNikita/cveta2/commit/b0f97f05f9ea94d18b72f0f6e80041ffed63e3a5))
+
+- **setup**: Require verified attachment in live acceptance
+  ([#219](https://github.com/BuckanovNikita/cveta2/pull/219),
+  [`d3c3d5f`](https://github.com/BuckanovNikita/cveta2/commit/d3c3d5fa6ab47b5b19271c09087d19147c672f90))
+
+
 ## v0.25.0 (2026-11-30)
 
 ### Bug Fixes
