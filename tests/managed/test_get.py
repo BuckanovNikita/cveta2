@@ -291,3 +291,17 @@ def test_get_refuses_a_version_without_a_root_file(
     assert downloaded == []
     assert not target.exists()
     assert set(tmp_path.iterdir()) == {cached.cache for cached in dataset_service.versions.values()}
+
+
+def test_get_names_the_retired_layout_of_an_earlier_version(dataset_service: _DatasetService, tmp_path: Path) -> None:
+    version = dataset_service.versions["old"]
+    version.files = ("dataset.yaml", "tasks.yaml", "dataset.csv", *_ARCHIVES)
+    downloaded: list[str] = []
+    version.on_download = downloaded.append
+    target = tmp_path / "checkout"
+
+    with pytest.raises(Cveta2Error, match=r"retired tasks\.yaml layout.*cveta2 dataset init"):
+        ManagedDataset.get(_REFERENCE, output=target)
+
+    assert downloaded == []
+    assert not target.exists()

@@ -6,7 +6,7 @@ from typing import Annotated, Self
 from pydantic import Field, field_validator
 
 from cveta2.domain.class_registry import ApiClass
-from cveta2.domain.managed.metadata import ManagedRecord
+from cveta2.domain.managed.metadata import ManagedDatasetError, ManagedRecord
 
 
 class ClassExpectation(ManagedRecord):
@@ -42,7 +42,7 @@ class SavedClasses(ManagedRecord):
     @classmethod
     def initial(cls, records: Sequence[ApiClass]) -> Self:
         """Expect a box of every class the API returned to a first fetch."""
-        return cls(classes=[_initial(record) for record in records])
+        return cls(classes=[_initial(record) for record in _distinct(records)])
 
     @property
     def records(self) -> list[ApiClass]:
@@ -55,9 +55,15 @@ class SavedClasses(ManagedRecord):
         return type(self)(
             classes=[
                 saved[record.number].model_copy(update={"api": record}) if record.number in saved else _initial(record)
-                for record in records
+                for record in _distinct(records)
             ]
         )
+
+
+def _distinct(records: Sequence[ApiClass]) -> Sequence[ApiClass]:
+    if len({record.number for record in records}) != len(records):
+        raise ManagedDatasetError("The class API returned one registry number more than once.")
+    return records
 
 
 def _initial(record: ApiClass) -> ClassExpectation:

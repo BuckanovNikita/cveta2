@@ -43,6 +43,11 @@ def _restore(pinned: "PinnedClearMLDataset", output: Path) -> None:
         with phase(f"Состав версии ClearML {pinned.receipt.version_id}"):
             advertised = pinned.manifest()
             missing = [filename for filename in ROOT_FILES if filename not in advertised]
+            if missing and "tasks.yaml" in advertised:
+                raise ManagedDatasetError(
+                    "This ClearML version uses the retired tasks.yaml layout, which is no longer read. "
+                    "Create the dataset again with cveta2 dataset init."
+                )
             if missing:
                 raise ManagedDatasetError(f"ClearML dataset is missing managed payload files: {', '.join(missing)}.")
         with phase(f"Копирование файлов ClearML {pinned.receipt.version_id}", len(advertised)) as advance:

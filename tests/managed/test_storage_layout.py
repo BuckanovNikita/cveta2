@@ -410,10 +410,13 @@ def test_generation_that_does_not_read_back_is_never_installed(
 
     with monkeypatch.context() as patch:
         patch.setattr(Path, "write_bytes", torn)
-        with pytest.raises(ManagedDatasetError, match=damaged):
+        with pytest.raises(ManagedDatasetError, match=damaged) as refused:
             parent.update(output=tmp_path / "next")
         with pytest.raises(ManagedDatasetError, match=damaged):
             initialize(tmp_path / "fresh")
+
+    assert str(tmp_path / "next" / damaged) in str(refused.value)
+    assert ".cveta2-managed-" not in str(refused.value)
 
     assert [path.name for path in tmp_path.iterdir()] == ["draft"]
     assert parent.update(output=tmp_path / "next").directory.is_dir()
@@ -456,3 +459,19 @@ def test_unreadable_task_inventory_is_refused_by_verify_and_update(tmp_path: Pat
     with pytest.raises(ManagedDatasetError, match=r"tasks\.csv"):
         parent.update(output=tmp_path / "next")
     assert not (tmp_path / "next").exists()
+
+
+def test_registry_that_repeats_a_number_stops_init_and_update(sources: Sources, tmp_path: Path) -> None:
+    sources.registry = registry()
+    parent = initialize(tmp_path / "draft")
+    sources.registry = [
+        *registry(),
+        ApiClass.model_validate({"id": 7, "number": 8, "name": "coach", "threshold": 0.5}),
+    ]
+
+    with pytest.raises(ManagedDatasetError, match="one registry number more than once"):
+        parent.update(output=tmp_path / "next")
+    with pytest.raises(ManagedDatasetError, match="one registry number more than once"):
+        initialize(tmp_path / "fresh")
+
+    assert [path.name for path in tmp_path.iterdir()] == ["draft"]

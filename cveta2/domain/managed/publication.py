@@ -82,6 +82,7 @@ class PublicationAttempt:
     """Validation evidence retained even when a publication is declined."""
 
     draft: PublicationDraft | None = None
+    classes: SavedClasses | None = None
     definition: ManagedDefinition | None = None
     validation: ValidationResult | None = None
     media: MediaInspection | None = None

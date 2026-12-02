@@ -59,8 +59,17 @@ def task_rows(sources: Sequence[ObservedSource]) -> list[tuple[str, ...]]:
     return rows
 
 
-def _refuse(position: int, reason: str) -> ManagedDatasetError:
-    return ManagedDatasetError(f"tasks.csv, row {position}: {reason}")
+class TaskRowError(ManagedDatasetError):
+    """One row of the task inventory cannot be read."""
+
+    def __init__(self, position: int, reason: str) -> None:
+        """Locate the row by its line in the file, counting the header."""
+        super().__init__(f"tasks.csv, row {position}: {reason}")
+        self.position, self.reason = position, reason
+
+
+def _refuse(position: int, reason: str) -> TaskRowError:
+    return TaskRowError(position, reason)
 
 
 def _integer(cell: str, position: int, column: str) -> int:

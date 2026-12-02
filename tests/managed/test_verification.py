@@ -143,7 +143,7 @@ def test_preview_checks_current_draft_and_freezes_every_registry_number(
     assert result.report_path.is_file()
     assert result.errors_csv.is_file()
     assert result.preview_directory is not None
-    for name in ("snapshot.yaml", "tasks.csv", "classes.yaml"):
+    for name in ("snapshot.yaml", "tasks.csv"):
         assert (result.preview_directory / name).read_bytes() == (directory / name).read_bytes()
     expected = json.loads((Path(__file__).parents[1] / "fixtures" / "class-api-sample.json").read_bytes())
     saved = [entry["api"] for entry in load_classes(result.preview_directory)]
@@ -708,6 +708,10 @@ def test_publication_preview_reports_registry_rename_since_draft(draft: tuple[Pa
     name = record["name"]
     record["name"] = "Earlier name"
     save_classes(directory, records)
+    reviewed = load_classes(directory)
+    next(entry for entry in reviewed if entry["api"]["number"] == -1).update(is_empty=True, old_names=["Older"])
+    (directory / "classes.yaml").write_text(yaml.safe_dump({"classes": reviewed}, allow_unicode=True), encoding="utf-8")
+    draft_classes = (directory / "classes.yaml").read_bytes()
 
     refreshed = dataset.verify(for_publish=True)
 
@@ -718,7 +722,10 @@ def test_publication_preview_reports_registry_rename_since_draft(draft: tuple[Pa
     frozen = ManagedDataset.open(refreshed.preview_directory).metadata.classes
     assert frozen is not None
     assert frozen["-1"].name == name
-    assert (refreshed.preview_directory / "classes.yaml").read_bytes() == (directory / "classes.yaml").read_bytes()
+    published = next(e for e in load_classes(refreshed.preview_directory) if e["api"]["number"] == -1)
+    assert published["api"]["name"] == name
+    assert (published["is_empty"], published["old_names"], published["retired"]) == (True, ["Older"], False)
+    assert (directory / "classes.yaml").read_bytes() == draft_classes
 
 
 @pytest.mark.parametrize("edited", ["classes.yaml", "snapshot.yaml"])

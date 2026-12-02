@@ -8,7 +8,7 @@ import yaml
 from pydantic import BaseModel, ValidationError
 
 from cveta2.adapters.files.strict_yaml import load_strict_yaml, validation_details
-from cveta2.domain.managed.inventory import TASK_COLUMNS, observed_tasks, task_rows
+from cveta2.domain.managed.inventory import TASK_COLUMNS, TaskRowError, observed_tasks, task_rows
 from cveta2.domain.managed.metadata import ManagedDatasetError, ManagedDefinition
 from cveta2.domain.managed.registry import SavedClasses
 from cveta2.domain.managed.snapshot import FetchMetadata, FetchSnapshot, ObservedSource
@@ -57,7 +57,10 @@ def parse_snapshot(
 ) -> FetchSnapshot:
     """Join the fetch metadata with its task inventory and cross-check the two."""
     record = _decode(metadata, name, FetchMetadata)
-    observed = observed_tasks(_task_cells(tasks, tasks_name), record.sources)
+    try:
+        observed = observed_tasks(_task_cells(tasks, tasks_name), record.sources)
+    except TaskRowError as error:
+        raise ManagedDatasetError(f"{tasks_name}, row {error.position}: {error.reason}") from None
     try:
         return FetchSnapshot.assemble(record, observed)
     except ValidationError as error:
@@ -74,11 +77,16 @@ def _dump_tasks(sources: Sequence[ObservedSource]) -> bytes:
     return stream.getvalue().encode("utf-8")
 
 
+def dump_classes(classes: SavedClasses) -> bytes:
+    """Encode ``classes.yaml`` in registry order."""
+    return _encode(classes)
+
+
 def generated_files(definition: ManagedDefinition, snapshot: FetchSnapshot, classes: SavedClasses) -> dict[str, bytes]:
     """Encode the four generated root files that accompany ``dataset.csv``."""
     return {
         "dataset.yaml": _encode(definition),
         "snapshot.yaml": _encode(snapshot.metadata),
         "tasks.csv": _dump_tasks(snapshot.sources),
-        "classes.yaml": _encode(classes),
+        "classes.yaml": dump_classes(classes),
     }

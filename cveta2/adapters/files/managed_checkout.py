@@ -43,7 +43,10 @@ def staged_directory(destination: Path, *, allow_empty: bool = False, phase: Pha
         stage.mkdir()
         yield stage
         with phase("Проверка записанного набора"):
-            read_generation(stage, phase=phase)
+            try:
+                read_generation(stage, phase=phase)
+            except ManagedDatasetError as error:
+                raise ManagedDatasetError(str(error).replace(str(stage), str(directory))) from None
         _check_output(directory, allow_empty=allow_empty)
         try:
             stage.rename(directory)
