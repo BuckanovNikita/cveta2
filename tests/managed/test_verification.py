@@ -720,3 +720,21 @@ def test_publication_preview_reports_registry_rename_since_draft(draft: tuple[Pa
     assert report["changes"]["registry_changes"] == [f"#-1 name: 'Earlier name' → {name!r}"]
     published = yaml.safe_load((refreshed.preview_directory / "tasks.yaml").read_bytes())
     assert next(entry["name"] for entry in published["classes"] if entry["number"] == -1) == name
+
+
+def test_cli_preview_logs_blocker_before_validation(
+    draft: tuple[Path, list[str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    directory, _ = draft
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    (directory / "dataset.csv").unlink()
+
+    with pytest.raises(SystemExit):
+        main(["dataset", "verify", str(directory), "--for-publish"])
+
+    output = capsys.readouterr().out
+    assert "Публикация заблокирована" in output
+    log = Path(output.splitlines()[-1].removeprefix("Журнал: "))
+    diagnostics = log.read_text(encoding="utf-8")
+    assert "required payload file is missing" in diagnostics
+    assert "errors.csv" in diagnostics

@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from typing import IO
 
-    from cveta2.domain.verification.models import Issue
+    from cveta2.domain.verification.models import Issue, ValidationResult
 
 
 @dataclass
@@ -73,6 +73,27 @@ class VerificationReport:
             unit="изображений" if names else "строк" if rows else "",
         )
         self.record(issue.model_dump_json())
+
+    def validation(self, result: "ValidationResult", *, blocked: bool = False, by_image: bool = False) -> None:
+        """Record all findings, affected positions, and proposed repairs."""
+        images: dict[int, str] | None = None
+        if by_image:
+            images = {}
+            for frame, positions in (
+                (result.clean, result.clean_row_positions),
+                (result.broken, result.broken_row_positions),
+            ):
+                if "image_name" in frame:
+                    images.update(
+                        (position, name)
+                        for position, name in zip(positions, frame["image_name"], strict=True)
+                        if isinstance(name, str) and name
+                    )
+        for issue in result.issues:
+            self.issue(issue, blocker=blocked and issue.severity == "error", images=images)
+        self.record(f"Отклонённые строки: {tuple(position + 2 for position in result.broken_row_positions)!r}")
+        self.record(f"Исправления (позиции с нуля): {result.repaired_cells!r}")
+        self.record(f"Проверки: {result.checked_checks!r}; пропущены: {result.skipped_checks!r}")
 
     def show(self, verdict: str) -> None:
         """Print blockers first and limit only the nonblocking causes."""

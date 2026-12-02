@@ -3,6 +3,7 @@
 import argparse
 import shlex
 import sys
+from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -42,8 +43,31 @@ def configure_managed_verify(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--force-resplit", action="store_true", help="Разрешить изменение опубликованных split.")
 
 
-def _show_preview(result: "ManagedPublicationPreview", directory: Path, *, force_resplit: bool) -> None:
+def _show_preview(
+    result: "ManagedPublicationPreview", directory: Path, report: VerificationReport, *, force_resplit: bool
+) -> None:
     changes = result.changes
+    report.record(f"Изменения: {asdict(changes)!r}")
+    if result.validation is not None:
+        report.validation(result.validation, by_image=True)
+    for blocker in result.blockers:
+        if blocker.startswith("Pending split for: ") and changes.missing_split_images:
+            report.finding(
+                "Pending split",
+                blocker,
+                blocker=True,
+                affected=changes.missing_split_images,
+                unit="изображений",
+            )
+        else:
+            report.finding(blocker, blocker, blocker=True)
+    verdict = "Публикация возможна" if result.ready else "Публикация заблокирована"
+    findings = len(result.validation.issues) if result.validation is not None else 0
+    report.show(
+        f"{verdict}. Замечаний — {findings}, блокирующих условий — {len(result.blockers)}, "
+        f"автоисправлений — {result.autofixes}, карантин — {len(changes.quarantined_images)} изображений."
+    )
+    report.record(f"Артефакты: {result.report_path}, {result.errors_csv}, {result.preview_directory}")
     destination = result.destination
     if destination is not None:
         storage = destination.output_uri or "хранилище по умолчанию в ClearML"
@@ -59,10 +83,6 @@ def _show_preview(result: "ManagedPublicationPreview", directory: Path, *, force
         f"Отчёт: {result.report_path}\n"
         f"CSV для проверки: {result.errors_csv}\n"
     )
-    for change in changes.registry_changes:
-        sys.stdout.write(f"Реестр классов · {change}\n")
-    for blocker in result.blockers:
-        sys.stdout.write(f"{blocker}\n")
     draft = shlex.quote(str(directory))
     force = " --force-resplit" if force_resplit else ""
     if result.ready:
@@ -86,7 +106,7 @@ def _verify_managed(args: argparse.Namespace, report: VerificationReport) -> Non
     dataset = ManagedDataset(resolve_directory(args.directory))
     if args.for_publish:
         preview = dataset.verify(for_publish=True, output=args.output, force_resplit=args.force_resplit)
-        _show_preview(preview, dataset.directory, force_resplit=args.force_resplit)
+        _show_preview(preview, dataset.directory, report, force_resplit=args.force_resplit)
         if not preview.ready:
             raise Cveta2Error("Управляемый набор пока не готов к публикации.")
         return
