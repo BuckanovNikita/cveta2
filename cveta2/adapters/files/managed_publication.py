@@ -13,16 +13,21 @@ from typing import TYPE_CHECKING
 import pandas as pd
 import yaml
 
-from cveta2.adapters.files.managed import payload_paths, read_managed, verify_version
+from cveta2.adapters.files.managed import (
+    payload_paths,
+    read_classes,
+    read_managed,
+    read_snapshot,
+    verify_version,
+)
 from cveta2.adapters.files.managed_archives import read_managed_csv, read_payload_bytes
 from cveta2.adapters.files.managed_checkout import expected_parent
-from cveta2.adapters.files.managed_yaml import parse_metadata, parse_snapshot
+from cveta2.adapters.files.managed_yaml import parse_metadata
 from cveta2.adapters.files.verification import report_dict
 from cveta2.application.ports.managed_progress import silent_phase
 from cveta2.domain.managed.metadata import ManagedDatasetError
 from cveta2.domain.managed.publication import ManagedPublicationPreview, PublicationDraft, PublicationParent
 from cveta2.domain.managed.review import ReviewRows, build_review_rows
-from cveta2.domain.managed.verification import legacy_winner_findings
 from cveta2.domain.models import CSV_COLUMNS
 from cveta2.domain.output import CSV_WRITE_OPTIONS
 
@@ -43,7 +48,7 @@ def read_publication_draft(directory: Path, *, phase: Phase = nullcontext) -> Pu
     with phase("Проверка состава и родительской версии"):
         names = payload_paths(payload.snapshot)
         parent = expected_parent(directory, payload.snapshot)
-    return PublicationDraft(payload.definition, payload.snapshot, payload.annotations, parent, names)
+    return PublicationDraft(payload.definition, payload.snapshot, payload.classes, payload.annotations, parent, names)
 
 
 def read_publication_parent(metadata: Path, annotations: Path) -> PublicationParent:
@@ -59,7 +64,7 @@ def read_publication_parent(metadata: Path, annotations: Path) -> PublicationPar
 
 
 def _stage_payload(directory: Path, preview: Path, attempt: PublicationAttempt, phase: CountedPhase) -> tuple[str, ...]:
-    if attempt.draft is None or attempt.snapshot is None or attempt.definition is None or attempt.validation is None:
+    if attempt.draft is None or attempt.definition is None or attempt.validation is None:
         return ("No verified publication payload is available.",)
     preview.mkdir()
     attempt.validation.clean.to_csv(preview / "dataset.csv", **CSV_WRITE_OPTIONS)
@@ -74,18 +79,9 @@ def _stage_payload(directory: Path, preview: Path, attempt: PublicationAttempt, 
             with phase(f"Подготовка {name}"):
                 target = preview / name
                 target.parent.mkdir(parents=True, exist_ok=True)
-                content = read_payload_bytes(directory, name)
-                if name == "tasks.yaml":
-                    snapshot = parse_snapshot(content)
-                    if snapshot != attempt.draft.snapshot:
-                        return ("tasks.yaml changed during preview. Run the verification again.",)
-                    if snapshot.has_image_history:
-                        issues = legacy_winner_findings(attempt.validation.clean, snapshot)
-                        if issues:
-                            return tuple(issue.message for issue in issues)
-                    inventory = attempt.snapshot.model_dump(mode="json", exclude_unset=True)
-                    content = yaml.safe_dump(inventory, sort_keys=False, allow_unicode=True).encode()
-                target.write_bytes(content)
+                target.write_bytes(read_payload_bytes(directory, name))
+        if (read_snapshot(preview), read_classes(preview)) != (attempt.draft.snapshot, attempt.draft.classes):
+            return ("The fetch snapshot or classes.yaml changed during preview. Run the verification again.",)
     except ManagedDatasetError as error:
         return (str(error),)
     result = verify_version(preview, phase=phase)

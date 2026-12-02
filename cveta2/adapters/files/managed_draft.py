@@ -2,9 +2,8 @@
 
 from pathlib import Path
 
-import yaml
-
 from cveta2.adapters.files.managed_archives import write_extended_csv
+from cveta2.adapters.files.managed_yaml import generated_files
 from cveta2.application.ports.managed_progress import Phase
 from cveta2.domain.managed.merge import ManagedFetch
 from cveta2.domain.managed.metadata import ManagedDatasetError, ManagedDefinition
@@ -19,14 +18,9 @@ def write_draft(
 ) -> None:
     """Write all declared files before the directory becomes visible."""
     try:
-        for name, model in (("dataset.yaml", definition), ("tasks.yaml", fetched.snapshot)):
+        for name, content in generated_files(definition, fetched.snapshot, fetched.classes).items():
             with phase(f"Запись {name}"):
-                (directory / name).write_text(
-                    yaml.safe_dump(
-                        model.model_dump(mode="json", exclude_unset=True), sort_keys=False, allow_unicode=True
-                    ),
-                    encoding="utf-8",
-                )
+                (directory / name).write_bytes(content)
         with phase("Запись dataset.csv"):
             fetched.rows.to_csv(directory / "dataset.csv", **CSV_WRITE_OPTIONS)
         for path, table in fetched.tables.items():

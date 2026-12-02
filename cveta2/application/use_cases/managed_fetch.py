@@ -17,8 +17,9 @@ from cveta2.domain.managed.merge import (
     with_task_completion,
 )
 from cveta2.domain.managed.metadata import ManagedDefinition
+from cveta2.domain.managed.registry import SavedClasses
 from cveta2.domain.managed.snapshot import (
-    REGISTRY_SNAPSHOT_VERSION,
+    SNAPSHOT_VERSION,
     ExtendedTables,
     FetchSnapshot,
     ObservedObject,
@@ -87,11 +88,10 @@ def fetch_initial(
         tables = extended_tables(groups, raw=options.raw) | originals
         snapshot = FetchSnapshot(
             format="cveta2-managed-snapshot",
-            schema_version=REGISTRY_SNAPSHOT_VERSION,
-            classes=records,
+            schema_version=SNAPSHOT_VERSION,
             observed_at=observed_at,
             expected_parent=None,
             sources=inventory,
             extended=ExtendedTables(raw=options.raw, save_tasks=options.save_tasks, archives=list(tables)),
         )
-    return ManagedFetch(retained, snapshot, tables)
+    return ManagedFetch(retained, snapshot, SavedClasses.initial(records), tables)

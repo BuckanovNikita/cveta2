@@ -2,7 +2,7 @@
 
 import shutil
 import stat
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
@@ -10,7 +10,9 @@ from typing import TYPE_CHECKING
 import yaml
 from pydantic import TypeAdapter, ValidationError
 
+from cveta2.adapters.files.managed import read_generation
 from cveta2.adapters.files.strict_yaml import load_strict_yaml, validation_details
+from cveta2.application.ports.managed_progress import Phase
 from cveta2.domain.managed.checkout import CheckoutReceipt
 from cveta2.domain.managed.metadata import ManagedDatasetError
 from cveta2.domain.models import Split
@@ -31,8 +33,8 @@ def _check_output(directory: Path, *, allow_empty: bool) -> None:
 
 
 @contextmanager
-def staged_directory(destination: Path, *, allow_empty: bool = False) -> "Iterator[Path]":
-    """Install the completed sibling stage in one rename and clean up unwritten output."""
+def staged_directory(destination: Path, *, allow_empty: bool = False, phase: Phase = nullcontext) -> "Iterator[Path]":
+    """Install the sibling stage in one rename once it reads back as a complete generation."""
     directory = destination.expanduser().absolute()
     _check_output(directory, allow_empty=allow_empty)
     directory.parent.mkdir(parents=True, exist_ok=True)
@@ -40,6 +42,8 @@ def staged_directory(destination: Path, *, allow_empty: bool = False) -> "Iterat
         stage = Path(holder) / "payload"
         stage.mkdir()
         yield stage
+        with phase("Проверка записанного набора"):
+            read_generation(stage, phase=phase)
         _check_output(directory, allow_empty=allow_empty)
         try:
             stage.rename(directory)

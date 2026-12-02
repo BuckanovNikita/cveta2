@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     import pandas as pd
 
     from cveta2.domain.managed.metadata import ManagedDefinition
+    from cveta2.domain.managed.registry import SavedClasses
     from cveta2.domain.managed.snapshot import FetchSnapshot
     from cveta2.domain.models import Split
     from cveta2.domain.storage import CloudStorageInfo
@@ -28,6 +29,7 @@ class PublicationDraft:
 
     definition: ManagedDefinition
     snapshot: FetchSnapshot
+    classes: SavedClasses
     annotations: pd.DataFrame
     expected_parent: str | None
     payload_names: tuple[str, ...]
@@ -80,7 +82,6 @@ class PublicationAttempt:
     """Validation evidence retained even when a publication is declined."""
 
     draft: PublicationDraft | None = None
-    snapshot: FetchSnapshot | None = None
     definition: ManagedDefinition | None = None
     validation: ValidationResult | None = None
     media: MediaInspection | None = None

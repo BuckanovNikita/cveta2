@@ -42,7 +42,7 @@ def _validate(directory: Path, services: PublicationServices, *, force_resplit: 
             validation = validate_annotations(draft, records, parent, media)
             changes = replace(
                 publication_changes(draft, validation, parent),
-                registry_changes=registry_differences(draft.snapshot.classes, records),
+                registry_changes=registry_differences(draft.classes.records, records),
             )
             attempt = replace(attempt, media=media.inspection, validation=validation, changes=changes)
             blockers = publication_blockers(draft, validation, changes, force_resplit=force_resplit)
@@ -54,7 +54,7 @@ def _validate(directory: Path, services: PublicationServices, *, force_resplit: 
             definition = draft.definition.model_copy(update={"classes": classes, "images": images})
     except Cveta2Error as error:
         return replace(attempt, blockers=(str(error),))
-    return replace(attempt, snapshot=draft.snapshot.with_classes(records), definition=definition, blockers=blockers)
+    return replace(attempt, definition=definition, blockers=blockers)
 
 
 def preview_publication(

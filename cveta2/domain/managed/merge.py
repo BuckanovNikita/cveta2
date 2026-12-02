@@ -8,6 +8,7 @@ import pandas as pd
 from pydantic import ValidationError
 
 from cveta2.domain.managed.metadata import ManagedDatasetError
+from cveta2.domain.managed.registry import SavedClasses
 from cveta2.domain.managed.snapshot import (
     FetchSnapshot,
     ObservedObject,
@@ -75,6 +76,7 @@ class ManagedFetch:
 
     rows: pd.DataFrame
     snapshot: FetchSnapshot
+    classes: SavedClasses
     tables: dict[str, pd.DataFrame]
 
 

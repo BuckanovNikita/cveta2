@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from decimal import Decimal
 from typing import TYPE_CHECKING
 
 from cveta2.domain.managed.snapshot import ObservedProject
-from cveta2.domain.verification.cells import is_missing, nonnegative_id, number
+from cveta2.domain.verification.cells import is_missing, nonnegative_id
 from cveta2.domain.verification.models import Issue
 from cveta2.domain.verification.validation import validate_dataframe
 
@@ -66,16 +65,6 @@ def _class_findings(frame: pd.DataFrame, definition: ManagedDefinition) -> list[
     return issues
 
 
-def _task_matches(value: object, recorded_id: int | None) -> bool:
-    if is_missing(value):
-        return recorded_id is None
-    if number(value) is None:
-        return False
-    # Compare exactly, including integral decimal notation emitted by pandas.
-    task = Decimal(str(value))
-    return task == (recorded_id if recorded_id is not None else 0)
-
-
 def _inventory_findings(frame: pd.DataFrame, snapshot: FetchSnapshot) -> list[Issue]:
     """Check task membership when all annotation sources are CVAT projects."""
     projects = [s for s in snapshot.sources if isinstance(s, ObservedProject)]
@@ -86,43 +75,13 @@ def _inventory_findings(frame: pd.DataFrame, snapshot: FetchSnapshot) -> list[Is
     return [
         Issue(
             code="unknown_source_task",
-            message="The row requires an eligible CVAT task ID from tasks.yaml.",
+            message="The row requires an eligible CVAT task ID from tasks.csv.",
             row_position=position,
             columns=("task_id",),
         )
         for position, value in enumerate(frame.reindex(columns=["task_id"]).task_id)
         if nonnegative_id(value) not in eligible
     ]
-
-
-def legacy_winner_findings(frame: pd.DataFrame, snapshot: FetchSnapshot) -> list[Issue]:
-    """Verify the per-image ownership supplied with schema v1."""
-    if "image_name" not in frame:
-        return []
-
-    winners = {candidate.image_name: candidate for candidate in snapshot.candidates if candidate.winner}
-    issues: list[Issue] = []
-    for position, (name, task) in enumerate(frame.reindex(columns=["image_name", "task_id"]).itertuples(index=False)):
-        winner = winners.get(name)
-        if winner is None or winner.outcome != "live":
-            issues.append(
-                Issue(
-                    code="missing_live_winner",
-                    message="The image has no live winner in tasks.yaml.",
-                    row_position=position,
-                    columns=("image_name",),
-                )
-            )
-        elif not _task_matches(task, winner.task_id):
-            issues.append(
-                Issue(
-                    code="winner_task_mismatch",
-                    message="The task ID disagrees with the recorded winner in tasks.yaml.",
-                    row_position=position,
-                    columns=("task_id",),
-                )
-            )
-    return issues
 
 
 def _published_row_findings(frame: pd.DataFrame) -> list[Issue]:
@@ -167,7 +126,5 @@ def verify_annotations(
     ]
     findings.extend(_published_row_findings(frame))
     findings.extend(_class_findings(frame, definition))
-    findings.extend(
-        legacy_winner_findings(frame, snapshot) if snapshot.has_image_history else _inventory_findings(frame, snapshot)
-    )
+    findings.extend(_inventory_findings(frame, snapshot))
     return tuple(findings)

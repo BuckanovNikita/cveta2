@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 
     from cveta2.application.ports.managed_progress import Phase
 
-ROOT_FILES = ("dataset.yaml", "tasks.yaml", "dataset.csv")
+ROOT_FILES = ("dataset.yaml", "snapshot.yaml", "tasks.csv", "classes.yaml", "dataset.csv")
 PARTITION_ARCHIVES = (
     "extended/obsolete.csv.tar.gz",
     "extended/in_progress.csv.tar.gz",
@@ -50,7 +50,7 @@ def archive_member_name(relative: str) -> str:
         and archive_task_id(relative) is None
         and not _source_archive(relative)
     ):
-        raise ManagedDatasetError("tasks.yaml: invalid path in extended.archives.")
+        raise ManagedDatasetError("snapshot.yaml: invalid path in extended.archives.")
     return relative.rsplit("/", 1)[-1].removesuffix(".tar.gz")
 
 

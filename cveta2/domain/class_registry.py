@@ -20,10 +20,8 @@ class ApiClass(BaseModel):
     threshold: float = Field(allow_inf_nan=False)
 
 
-def registry_differences(before: list[ApiClass] | None, after: list[ApiClass]) -> tuple[str, ...]:
+def registry_differences(before: list[ApiClass], after: list[ApiClass]) -> tuple[str, ...]:
     """Describe changes to the API response by stable registry number."""
-    if before is None:
-        return ()
     old = {entry.number: entry for entry in before}
     new = {entry.number: entry for entry in after}
     changes = []

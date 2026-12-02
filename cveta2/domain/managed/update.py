@@ -97,15 +97,7 @@ class ReviewBaseline:
         unavailable_csvs: set[int],
     ) -> "ReviewBaseline":
         """Reconstruct previous winners from immutable tasks, CSV revisions and archive rows."""
-        if snapshot.has_image_history:
-            winners = {
-                item.image_name: PriorWinner(item.task_id or 0, -item.source_index, item.outcome != "live")
-                for item in snapshot.candidates
-                if item.winner
-            }
-            return cls(snapshot.sources, winners, unavailable_csvs)
-
-        winners = {}
+        winners: dict[str, PriorWinner] = {}
 
         def record(name: str, candidate: PriorWinner) -> None:
             if name not in winners or candidate > winners[name]:

@@ -17,6 +17,7 @@ from cveta2.composition import managed_sources
 from cveta2.domain.managed.checkout import parse_reference
 from cveta2.domain.managed.merge import FetchOptions
 from cveta2.domain.managed.metadata import (
+    DEFINITION_VERSION,
     CvatProjectSource,
     ManagedDatasetError,
     ManagedDefinition,
@@ -41,7 +42,7 @@ def initialize(directory: Path, reference: str, api_url: str, sources: Sequence[
         try:
             definition = ManagedDefinition(
                 format="cveta2-managed",
-                schema_version=1,
+                schema_version=DEFINITION_VERSION,
                 clearml=parse_reference(reference),
                 api_url=api_url,
                 sources=[_selector(text) for text in sources],
@@ -49,7 +50,7 @@ def initialize(directory: Path, reference: str, api_url: str, sources: Sequence[
             )
         except ValidationError as error:
             raise ManagedDatasetError(validation_details(error)) from None
-        with staged_directory(directory) as staging, managed_sources.open_sources() as reader:
+        with staged_directory(directory, phase=phase) as staging, managed_sources.open_sources() as reader:
             fetched = fetch_initial(definition, reader, phase, options, datetime.now(UTC).isoformat())
             with phase("Поиск каталогов кэша изображений"):
                 images = ManagedImageRoots(local_root=matching_image_roots(fetched.rows, reader.roots))
