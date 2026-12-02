@@ -33,6 +33,10 @@ RAW_ARCHIVE = "extended/raw.csv.tar.gz"
 _TASK_ARCHIVE = re.compile(r"extended/\.tasks/task_([1-9][0-9]*)\.csv\.tar\.gz")
 
 
+def _source_archive(relative: str) -> bool:
+    return re.fullmatch(r"extended/sources/source_(0|[1-9][0-9]*)\.csv\.tar\.gz", relative) is not None
+
+
 def archive_task_id(relative: str) -> str | None:
     """Return the canonical task identifier for a per-task archive path."""
     match = _TASK_ARCHIVE.fullmatch(relative)
@@ -41,7 +45,11 @@ def archive_task_id(relative: str) -> str | None:
 
 def archive_member_name(relative: str) -> str:
     """Validate the archive path layout and return its sole permitted member name."""
-    if relative not in (*PARTITION_ARCHIVES, RAW_ARCHIVE) and archive_task_id(relative) is None:
+    if (
+        relative not in (*PARTITION_ARCHIVES, RAW_ARCHIVE)
+        and archive_task_id(relative) is None
+        and not _source_archive(relative)
+    ):
         raise ManagedDatasetError("tasks.yaml: invalid path in extended.archives.")
     return relative.rsplit("/", 1)[-1].removesuffix(".tar.gz")
 
@@ -125,7 +133,7 @@ def read_extended_csv(directory: Path, relative: str, *, phase: Phase = nullcont
         except (tarfile.TarError, OSError, EOFError, zlib.error, ValueError) as error:
             raise ManagedDatasetError(f"{target}: invalid tar.gz archive ({type(error).__name__}).") from error
         table = read_managed_csv(data, source=str(target))
-        if tuple(table.columns) != CSV_COLUMNS:
+        if not _source_archive(relative) and tuple(table.columns) != CSV_COLUMNS:
             raise ManagedDatasetError(f"{target}: CSV header must match the standalone fetch schema.")
         return table
 
@@ -133,7 +141,7 @@ def read_extended_csv(directory: Path, relative: str, *, phase: Phase = nullcont
 def write_extended_csv(directory: Path, relative: str, table: pd.DataFrame, *, phase: Phase = nullcontext) -> None:
     """Write one deterministic archive using the standalone fetch CSV schema."""
     expected = archive_member_name(relative)
-    if tuple(table.columns) != CSV_COLUMNS:
+    if not _source_archive(relative) and tuple(table.columns) != CSV_COLUMNS:
         raise ManagedDatasetError(f"{relative}: CSV header must match the standalone fetch schema.")
     with phase(f"Запись {relative}"):
         target = _payload_path(directory, relative, writing=True)

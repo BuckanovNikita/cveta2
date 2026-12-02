@@ -17,6 +17,7 @@ from cveta2.adapters.files.managed_archives import (
     read_payload_bytes,
 )
 from cveta2.adapters.files.managed_yaml import parse_metadata, parse_snapshot
+from cveta2.domain.managed.merge import source_archive
 from cveta2.domain.managed.metadata import ManagedDatasetError
 from cveta2.domain.managed.snapshot import ObservedProject
 from cveta2.domain.managed.verification import ManagedVerificationResult, verify_annotations
@@ -82,6 +83,9 @@ def payload_paths(snapshot: FetchSnapshot) -> tuple[str, ...]:
         raise ManagedDatasetError("tasks.yaml: duplicate path in extended.archives.")
     for relative in archives:
         archive_member_name(relative)
+    originals = {path for path in selected if path.startswith("extended/sources/")}
+    if originals and originals != {source_archive(i) for i in range(len(snapshot.sources))}:
+        raise ManagedDatasetError("tasks.yaml: source archives must correspond to the entire source inventory.")
     missing = [relative for relative in PARTITION_ARCHIVES if relative not in selected]
     if missing:
         raise ManagedDatasetError(f"tasks.yaml: missing required partition archive {', '.join(missing)}.")

@@ -316,7 +316,7 @@ _Russian_: `.cveta2/splits.yaml`
 _Avoid_: известные split
 
 **Extended tables**:
-The `extended/*.csv.tar.gz` archives of a managed directory, each holding one CSV: `obsolete`, `in_progress` and `deleted` always, `raw` with `--raw`, and `.tasks/task_<ID>` with `--save-tasks` for each read CVAT task that has rows other than deletion records. Only CVAT project sources add rows to them.
+The `extended/*.csv.tar.gz` archives of a managed directory, each holding one CSV: `obsolete`, `in_progress` and `deleted` always, `raw` with `--raw`, and `.tasks/task_<ID>` with `--save-tasks` for each read CVAT task that has rows other than deletion records. Only CVAT project sources add rows to these partition and task archives. New generations also store the original rows of each CVAT or S3 source under `extended/sources/` for incremental updates.
 _Russian_: архивы `extended/`
 _Avoid_: partition outputs (the CSV files of a full fetch), расширенные таблицы
 

@@ -100,17 +100,15 @@ class ReviewBaseline:
 
     def retain(self, item: CandidateRows, source: ObservedSource, reviewed_ids: set[int] | None) -> bool:
         """Keep reviewed rows or their absence when the same annotation still wins."""
-        if reviewed_ids is not None and reviewed_ids != {item.task_id}:
-            return False
         prior = self.winners.get(item.image_name)
         if prior is None or prior.task_id != item.task_id:
             # A retained row can identify an immutable task after its old source becomes unavailable.
-            return bool(item.task_id and reviewed_ids == {item.task_id})
+            return bool(item.outcome == "live" and item.task_id and reviewed_ids == {item.task_id})
         index = -prior.negative_index
         old_source = self.sources[index]
-        if prior.deleted or old_source.identity != source.identity:
+        if prior.deleted != (item.outcome != "live") or old_source.identity != source.identity:
             return False
-        if item.task_id:
+        if isinstance(source, ObservedProject):
             return True
         if not isinstance(source, ObservedObject) or any(i < index for i in self.unavailable_csvs):
             return False

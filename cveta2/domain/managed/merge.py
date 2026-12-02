@@ -22,6 +22,11 @@ from cveta2.domain.verification.schema import REQUIRED_COLUMNS
 _SIZE_COLUMNS = ("image_width", "image_height")
 
 
+def source_archive(index: int) -> str:
+    """Locate original rows by position in the source inventory."""
+    return f"extended/sources/source_{index}.csv.tar.gz"
+
+
 def concatenate(frames: Sequence[pd.DataFrame]) -> pd.DataFrame:
     """Combine source-ordered tables, preserving headers on an empty result."""
     if not frames:

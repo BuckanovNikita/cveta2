@@ -40,7 +40,7 @@ def test_source_unchanged_retains_removed_image_and_explicit_classes(live: Sourc
     live.tasks[9] = [box("new.jpg", "newer source", 9)]
     live.reads.clear()
     newer = parent.update(output=tmp_path / "changed")
-    assert live.reads == [FIRST, 9, SECOND]
+    assert live.reads == [9]
     assert set(pd.read_csv(newer.directory / "dataset.csv").image_name) == {"new.jpg", "other.jpg"}
 
 
@@ -52,7 +52,7 @@ def test_new_winner_restores_image_and_repartitions_older_rows(live: Sources, tm
     live.tasks[98] = [box("steel.jpg", "restored", 98)]
     live.reads.clear()
     next_dataset = parent.update(output=tmp_path / "updated")
-    assert live.reads == [FIRST, 98, SECOND]
+    assert live.reads == [98]
     current = pd.read_csv(next_dataset.directory / "dataset.csv")
     assert current.loc[current.image_name == "steel.jpg", "instance_label"].tolist() == ["restored"]
     obsolete = pd.read_csv(next_dataset.directory / "extended/obsolete.csv.tar.gz")
@@ -67,7 +67,7 @@ def test_reorder_csv_sources_replays_in_declared_order(live: Sources, tmp_path: 
     path.write_text(yaml.safe_dump(metadata))
     live.reads.clear()
     updated = dataset.update(output=tmp_path / "reordered")
-    assert live.reads == [SECOND, 12, 20, 21, FIRST]
+    assert live.reads == []
     rows = pd.read_csv(updated.directory / "dataset.csv")
     assert rows.loc[rows.image_name == "other.jpg", "instance_label"].tolist() == ["second"]
     assert [s.identity[1] for s in updated.metadata.sources] == [SECOND, 7, FIRST]
@@ -82,7 +82,7 @@ def test_removed_task_selects_unchanged_csv_fallback_and_preserves_known_split(l
     del live.tasks[20], live.tasks[12]
     live.reads.clear()
     child = parent.update(output=tmp_path / "fallback")
-    assert live.reads == [FIRST, 21, SECOND]
+    assert live.reads == []
     result = pd.read_csv(child.directory / "dataset.csv")
     assert result.loc[result.image_name == "steel.jpg", "instance_label"].tolist() == ["csv"]
     assert result.loc[result.image_name == "steel.jpg", "split"].tolist() == ["val"]
@@ -148,8 +148,9 @@ def test_new_source_rows_require_reviewer_split_on_first_and_incremental_fetch(
     )
     live.reads.clear()
     child = original.update(output=tmp_path / "updated")
-    assert live.reads == [FIRST, 12, 20, 21, SECOND]
+    assert live.reads == [SECOND]
     updated = pd.read_csv(child.directory / "dataset.csv")
+    assert updated.image_name.tolist().count("fresh.jpg") == 1
     assert updated.loc[updated.image_name == "fresh.jpg", "split"].isna().all()
 
 
@@ -190,7 +191,7 @@ def test_newly_requested_per_task_archive_contains_original_annotations(live: So
     reviewed.to_csv(path, index=False)
     live.reads.clear()
     child = parent.update(output=tmp_path / "with-extra", save_tasks=True)
-    assert live.reads == [FIRST, 12, 20, 21, SECOND]
+    assert live.reads == []
     assert pd.read_csv(child.directory / "extended/.tasks/task_20.csv.tar.gz").instance_label.tolist() == [
         "new",
         "new2",
@@ -238,7 +239,7 @@ def test_changed_job_and_newly_readable_task_refresh_partitions(
     live.tasks[12][0]["task_completed"] = False
     live.reads.clear()
     changed = original.update(output=tmp_path / "b")
-    assert live.reads == [FIRST, 12, 20, 21, SECOND]
+    assert live.reads == [12, 21]
     assert set(pd.read_csv(changed.directory / "extended/in_progress.csv.tar.gz").task_id) == {12, 21}
     assert pd.read_csv(changed.directory / "extended/obsolete.csv.tar.gz").empty
 
@@ -306,35 +307,30 @@ def test_numbered_csv_wins_by_task_id_and_reorder_breaks_a_tie(live: Sources, tm
     assert rows.loc[rows.image_name == "steel.jpg", "instance_label"].tolist() == ["second copy"]
 
 
-def test_pinned_csv_keeps_review_edits_only_for_unchanged_source_rows(
-    live: Sources, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("task_id", [None, 42])
+def test_changed_csv_keeps_review_edits_only_for_unchanged_source_rows(
+    task_id: int | None, live: Sources, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from cveta2.domain.managed.metadata import ManagedSource
-    from cveta2.domain.managed.snapshot import ObservedObject, ObservedSource
+    from cveta2.domain.managed.snapshot import ObservedSource
 
-    inspect_source, read_source = live.inspect, live.read
-    old_rows = [box("reviewed.jpg", "original"), box("revised.jpg", "before")]
+    inspect_source = live.inspect
+    old_rows = [box("reviewed.jpg", "original", task_id), box("revised.jpg", "before", task_id)]
     live.objects[FIRST] = old_rows
     revision = "v1"
 
     def inspect(source: ManagedSource) -> ObservedSource:
         observed = inspect_source(source)
-        return observed.model_copy(update={"version_id": revision}) if source.identity[1] == FIRST else observed
-
-    def read(source: ObservedSource, task_id: int | None = None) -> tuple[ObservedSource, pd.DataFrame]:
-        if isinstance(source, ObservedObject) and source.uri == FIRST and source.version_id == "v1":
-            return source, pd.DataFrame(old_rows)
-        return read_source(source, task_id)
+        return observed.model_copy(update={"etag": revision}) if source.identity[1] == FIRST else observed
 
     monkeypatch.setattr(live, "inspect", inspect)
-    monkeypatch.setattr(live, "read", read)
     parent = initialize(tmp_path / "initial")
     csv = parent.directory / "dataset.csv"
     reviewed = pd.read_csv(csv)
     reviewed.loc[reviewed.image_name.isin(["reviewed.jpg", "revised.jpg"]), "instance_label"] = "curated"
     reviewed.to_csv(csv, index=False)
     revision = "v2"
-    live.objects[FIRST] = [old_rows[0], box("revised.jpg", "after")]
+    live.objects[FIRST] = [old_rows[0], box("revised.jpg", "after", task_id)]
     updated = parent.update(output=tmp_path / "updated")
     rows = pd.read_csv(updated.directory / "dataset.csv").set_index("image_name")
     assert rows.loc["reviewed.jpg", "instance_label"] == "curated"
@@ -374,3 +370,69 @@ def test_snapshot_refreshes_full_class_api_response_on_unchanged_sources(
     assert "#-1 − Removed" in output
     assert "#0 + Added" in output
     assert first["classes"][1]["name"] == "Unused"
+
+
+def test_changed_winning_task_refreshes_only_its_images(
+    live: Sources, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from cveta2.domain.managed.metadata import ManagedSource
+    from cveta2.domain.managed.snapshot import ObservedProject, ObservedSource
+
+    parent = initialize(tmp_path / "parent")
+    path = parent.directory / "dataset.csv"
+    reviewed = pd.read_csv(path)
+    reviewed = reviewed.loc[reviewed.image_name != "steel.jpg"].assign(instance_label="reviewed")
+    pd.concat([reviewed, reviewed.assign(image_name="manual.jpg")]).to_csv(path, index=False)
+    inspect = live.inspect
+
+    def observe(source: ManagedSource) -> ObservedSource:
+        observed = inspect(source)
+        if isinstance(observed, ObservedProject):
+            for task in observed.tasks:
+                if task.task_id == 20:
+                    return observed.model_copy(
+                        update={
+                            "tasks": [
+                                t.model_copy(update={"updated_at": "2026-12-02T00:00:00Z"}) if t == task else t
+                                for t in observed.tasks
+                            ]
+                        }
+                    )
+        return observed
+
+    monkeypatch.setattr(live, "inspect", observe)
+    live.tasks[20] = [box("steel.jpg", "changed", 20)]
+    live.reads.clear()
+    child = parent.update(output=tmp_path / "child")
+    assert live.reads == [20]
+    assert pd.read_csv(child.directory / "dataset.csv").set_index("image_name").instance_label.to_dict() == {
+        "steel.jpg": "changed",
+        "other.jpg": "reviewed",
+        "manual.jpg": "reviewed",
+    }
+
+
+def test_update_from_inventory_without_source_archives(live: Sources, tmp_path: Path) -> None:
+    parent = initialize(tmp_path / "legacy", raw=True)
+    path = parent.directory / "tasks.yaml"
+    snapshot = yaml.safe_load(path.read_bytes())
+    for archive in list(snapshot["extended"]["archives"]):
+        if archive.startswith("extended/sources/"):
+            (parent.directory / archive).unlink()
+            snapshot["extended"]["archives"].remove(archive)
+    path.write_text(yaml.safe_dump(snapshot))
+    path = parent.directory / "dataset.csv"
+    reviewed = pd.read_csv(path)
+    reviewed.loc[reviewed.image_name == "other.jpg"].assign(instance_label="reviewed").to_csv(path, index=False)
+    live.tasks[30] = [box("new.jpg", "new", 30)]
+    live.reads.clear()
+    child = parent.update(output=tmp_path / "upgraded")
+    assert live.reads == [FIRST, 30, SECOND]
+    assert pd.read_csv(child.directory / "dataset.csv").set_index("image_name").instance_label.to_dict() == {
+        "other.jpg": "reviewed",
+        "new.jpg": "new",
+    }
+    live.tasks[40] = [box("another.jpg", "new", 40)]
+    live.reads.clear()
+    child.update(output=tmp_path / "next")
+    assert live.reads == [40]

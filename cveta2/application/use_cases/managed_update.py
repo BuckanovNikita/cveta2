@@ -1,7 +1,6 @@
 """Refresh a managed dataset from a task inventory and reviewed annotations."""
 
 from dataclasses import dataclass
-from functools import cached_property
 
 import pandas as pd
 
@@ -16,6 +15,7 @@ from cveta2.domain.managed.merge import (
     concatenate,
     partition_source,
     ranked_candidates,
+    source_archive,
 )
 from cveta2.domain.managed.metadata import ManagedDatasetError, ManagedDefinition
 from cveta2.domain.managed.snapshot import (
@@ -26,7 +26,7 @@ from cveta2.domain.managed.snapshot import (
     ObservedProject,
     ObservedSource,
 )
-from cveta2.domain.managed.update import ReviewBaseline, same_object
+from cveta2.domain.managed.update import PriorWinner, ReviewBaseline, same_object
 from cveta2.domain.models import Split
 from cveta2.domain.verification.cells import explicitly_true, is_missing, nonnegative_id
 
@@ -52,25 +52,31 @@ class IncrementalFetch:
         self.before = inputs.previous.snapshot.inventory()
         self.prior = {source.identity: source for source in self.before.sources}
 
-    @cached_property
-    def _raw_tasks(self) -> dict[int, pd.DataFrame]:
-        raw = self.inputs.previous.tables["extended/raw.csv.tar.gz"]
-        return {int(str(key)): group for key, group in raw.groupby(raw.task_id.map(nonnegative_id), sort=False)}
+        self.originals = {
+            source.identity: inputs.previous.tables[source_archive(i)]
+            for i, source in enumerate(self.before.sources)
+            if source_archive(i) in inputs.previous.tables
+        }
 
     def _read(self, source: ObservedSource) -> tuple[ObservedSource, pd.DataFrame]:
-        raw = self.inputs.previous.tables.get("extended/raw.csv.tar.gz")
         old = self.prior.get(source.identity)
+        raw = self.originals.get(source.identity)
+        if isinstance(source, ObservedObject) and raw is not None and same_object(old, source):
+            return source, raw
+        if raw is None:
+            raw = self.inputs.previous.tables.get("extended/raw.csv.tar.gz")
         if raw is None or not isinstance(source, ObservedProject) or not isinstance(old, ObservedProject):
             return fetch_source(self.reader, source, self.phase)
         if (old.host, old.organization) != (source.host, source.organization):
             return fetch_source(self.reader, source, self.phase)
+        by_task = {int(str(key)): group for key, group in raw.groupby(raw.task_id.map(nonnegative_id), sort=False)}
         archived = {task.task_id: task for task in old.tasks}
         parts = []
         for task in source.tasks:
             if task.outcome != "read":
                 continue
             if archived.get(task.task_id) == task:
-                rows = self._raw_tasks.get(task.task_id, raw.iloc[:0]).copy()
+                rows = by_task.get(task.task_id, raw.iloc[:0]).copy()
                 rows["task_completed"] = [None if is_missing(v) else explicitly_true(v) for v in rows.task_completed]
             else:
                 with self.phase(f"Чтение проекта {source.project_id}, задача {task.task_id}"):
@@ -135,12 +141,38 @@ class IncrementalFetch:
             }
             return self._result(sources, before.rows, tables)
 
+        originals = {}
         groups = []
         for i, source in enumerate(sources):
             observed, frame = self._read(source)
+            originals[source_archive(i)] = frame
             sources[i] = observed
             groups.append(partition_source(observed, frame, i, raw=options.raw, save_tasks=options.save_tasks))
         winners = ranked_candidates(groups, sources)
+        baseline = self._baseline(sources, groups)
+        changed_tasks = self._changed_tasks(sources)
+        reviewed_ids = {}
+        if not self.originals:
+            legacy_rows = before.rows.reindex(columns=["image_name", "task_id"])
+            reviewed_ids = {
+                name: {nonnegative_id(value) or 0 for value in group.task_id}
+                for name, group in legacy_rows.groupby("image_name", sort=False)
+            }
+        keep = set(before.rows.image_name) - winners.keys() - baseline.winners.keys()
+        fresh = []
+        for name, winner in winners.items():
+            source = sources[winner.source_index]
+            if (source.identity, winner.task_id) not in changed_tasks and baseline.retain(
+                winner, source, reviewed_ids.get(name)
+            ):
+                keep.add(name)
+            elif winner.outcome == "live":
+                fresh.append(winner.rows.assign(split=self.inputs.known_splits.get(name, "")))
+        rows = concatenate([before.rows.loc[before.rows.image_name.isin(keep)], *fresh])
+        return self._result(sources, rows, extended_tables(groups, raw=options.raw) | originals)
+
+    def _baseline(self, sources: list[ObservedSource], groups: list[SourceTables]) -> ReviewBaseline:
+        before = self.inputs.previous
         current = {source.identity: source for source in sources}
         unavailable = (
             {
@@ -151,27 +183,47 @@ class IncrementalFetch:
             if not before.snapshot.has_image_history
             else set()
         )
+        if self.originals:
+            original_groups = []
+            for index, old in enumerate(self.before.sources):
+                rows = self.originals[old.identity]
+                if isinstance(old, ObservedProject):
+                    rows = rows.copy()
+                    rows["task_completed"] = [
+                        None if is_missing(v) else explicitly_true(v) for v in rows.task_completed
+                    ]
+                original_groups.append(partition_source(old, rows, index, raw=False, save_tasks=False))
+            winners = ranked_candidates(original_groups, self.before.sources)
+            return ReviewBaseline(
+                self.before.sources,
+                {
+                    name: PriorWinner(item.task_id, -item.source_index, item.outcome != "live", item.rows)
+                    for name, item in winners.items()
+                },
+                set(),
+            )
         history = self._historical_csvs(unavailable)
         unavailable.difference_update(history)
-        baseline = ReviewBaseline.recover(
+        return ReviewBaseline.recover(
             before.snapshot,
             list(zip(sources, groups, strict=True)),
-            (before.tables["extended/raw.csv.tar.gz"],) if before.snapshot.extended.raw else before.tables.values(),
+            (before.tables["extended/raw.csv.tar.gz"],)
+            if before.snapshot.extended.raw
+            else [table for path, table in before.tables.items() if not path.startswith("extended/sources/")],
             history,
             unavailable,
         )
-        reviewed_ids = {
-            name: {nonnegative_id(value) or 0 for value in group.task_id}
-            for name, group in before.rows.reindex(columns=["image_name", "task_id"]).groupby("image_name", sort=False)
-        }
-        keep = set()
-        fresh = []
-        for name, winner in winners.items():
-            if winner.outcome != "live":
-                continue
-            if baseline.retain(winner, sources[winner.source_index], reviewed_ids.get(name)):
-                keep.add(name)
-            else:
-                fresh.append(winner.rows.assign(split=self.inputs.known_splits.get(name, "")))
-        rows = concatenate([before.rows.loc[before.rows.image_name.isin(keep)], *fresh])
-        return self._result(sources, rows, extended_tables(groups, raw=options.raw))
+
+    def _changed_tasks(self, sources: list[ObservedSource]) -> set[tuple[tuple[str, int], int]]:
+        changed_tasks = set()
+        for source in sources:
+            old = self.prior.get(source.identity)
+            if isinstance(source, ObservedProject) and isinstance(old, ObservedProject):
+                previous_tasks = {task.task_id: task for task in old.tasks}
+                for task in source.tasks:
+                    if previous_tasks.get(task.task_id) != task or (source.host, source.organization) != (
+                        old.host,
+                        old.organization,
+                    ):
+                        changed_tasks.add((source.identity, task.task_id))
+        return changed_tasks

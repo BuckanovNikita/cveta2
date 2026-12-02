@@ -16,7 +16,7 @@ from cveta2.adapters.s3 import managed_csv
 from cveta2.adapters.s3.utils import make_s3_client
 from cveta2.composition.client import CvatClient
 from cveta2.domain.managed.metadata import ManagedDatasetError
-from cveta2.domain.managed.snapshot import ObservedObject, ObservedProject
+from cveta2.domain.managed.snapshot import ObservedProject
 from tests.integration.test_e2e import _two_job_task_with_boxes
 from tests.integration.test_live_shared_cache import _oracle, _set_jobs
 from tests.integration.test_managed_dataset import Scenario, _csv_object, _first_fetch, scenario
@@ -87,12 +87,6 @@ class BodyReads:
         return result
 
 
-def replacement_reads(parent: ManagedDataset, uri: str) -> list[str]:
-    """Expect a second GET when the previous generation pins a readable MinIO version."""
-    source = next(s for s in read_snapshot(parent.directory).sources if isinstance(s, ObservedObject) and s.uri == uri)
-    return [uri, uri] if source.version_id else [uri]
-
-
 def _csv(dataset: ManagedDataset) -> pd.DataFrame:
     return pd.read_csv(dataset.directory / "dataset.csv", dtype=str, keep_default_na=False)
 
@@ -117,17 +111,17 @@ def _replace_csv(fixture: Scenario, *, collide: bool = False) -> None:
 def _check_jobs_and_fallback(base: ManagedDataset, fixture: Scenario, reads: BodyReads, output: Path) -> ManagedDataset:
     old, winning = fixture.tasks
     _set_jobs(old, stage="validation", state="in progress")
-    moved = reads.update(base, output / "job-moved", tasks={old, winning}, objects=[fixture.object_uri])
+    moved = reads.update(base, output / "job-moved", tasks={old}, objects=[])
     pd.testing.assert_frame_equal(_csv(base), _csv(moved))
     assert not read_snapshot(base.directory).same_source_history(read_snapshot(moved.directory))
     in_progress = pd.read_csv(moved.directory / "extended/in_progress.csv.tar.gz")
     assert set(in_progress.task_id) == {old}
     _set_jobs(old, stage="acceptance", state="completed")
-    finished = reads.update(moved, output / "job-finished", tasks={old, winning}, objects=[fixture.object_uri])
+    finished = reads.update(moved, output / "job-finished", tasks={old}, objects=[])
     assert pd.read_csv(finished.directory / "extended/in_progress.csv.tar.gz").empty
     with CvatClient(fixture.config) as client:
         client.delete_task(winning)
-    fallback = reads.update(finished, output / "fallback", tasks={old}, objects=[fixture.object_uri])
+    fallback = reads.update(finished, output / "fallback", tasks=set(), objects=[])
     rows = _csv(fallback)
     assert set(rows.loc[rows.image_name.isin(IMAGE_NAMES[:4]), "task_id"]) == {str(old)}
     assert rows.loc[rows.image_name == IMAGE_NAMES[1], "split"].tolist() == ["val"]
@@ -153,8 +147,8 @@ def run_incremental_updates(root: Path, fixture: Scenario, patch: pytest.MonkeyP
     replaced = reads.update(
         unchanged,
         root / "s3-replaced",
-        tasks=set(fixture.tasks),
-        objects=replacement_reads(unchanged, fixture.object_uri),
+        tasks=set(),
+        objects=[fixture.object_uri],
     )
     rows = _csv(replaced)
     assert IMAGE_NAMES[0] not in set(rows.image_name)
@@ -162,7 +156,7 @@ def run_incremental_updates(root: Path, fixture: Scenario, patch: pytest.MonkeyP
     fallback = _check_jobs_and_fallback(replaced, fixture, reads, root)
     _remove_one(fallback)
     newer = _two_job_task_with_boxes(fixture.config, fixture.projects[1], fixture.storage_id, "review-restores-image")
-    restored = reads.update(fallback, root / "restored", tasks={fixture.tasks[0], newer}, objects=[fixture.object_uri])
+    restored = reads.update(fallback, root / "restored", tasks={newer}, objects=[])
     rows = _csv(restored)
     assert set(rows.loc[rows.image_name.isin(IMAGE_NAMES[:4]), "task_id"]) == {str(newer)}
     assert rows.loc[rows.image_name == IMAGE_NAMES[0], "split"].tolist() == [""]

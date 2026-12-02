@@ -13,6 +13,7 @@ from cveta2.domain.managed.merge import (
     concatenate,
     partition_source,
     ranked_candidates,
+    source_archive,
 )
 from cveta2.domain.managed.metadata import ManagedDefinition
 from cveta2.domain.managed.snapshot import (
@@ -60,11 +61,13 @@ def fetch_initial(
     with phase("Чтение реестра классов"):
         records = reader.fetch_registry(definition.api_url)
     inventory = []
+    originals = {}
     groups = []
     for index, selector in enumerate(definition.sources):
         with phase(f"Инвентаризация {selector.type} {selector.identity[1]}"):
             observed = reader.inspect(selector)
         observed, frame = fetch_source(reader, observed, phase)
+        originals[source_archive(index)] = frame
         with phase(f"Разбор аннотаций {selector.identity[1]}"):
             groups.append(partition_source(observed, frame, index, raw=options.raw, save_tasks=options.save_tasks))
             inventory.append(observed)
@@ -73,7 +76,7 @@ def fetch_initial(
         retained = concatenate(
             [candidate.rows for candidate in winners.values() if candidate.outcome == "live"]
         ).assign(split="")
-        tables = extended_tables(groups, raw=options.raw)
+        tables = extended_tables(groups, raw=options.raw) | originals
         snapshot = FetchSnapshot(
             format="cveta2-managed-snapshot",
             schema_version=REGISTRY_SNAPSHOT_VERSION,

@@ -22,7 +22,7 @@ from cveta2.adapters.files.managed import read_snapshot
 from cveta2.composition.client import CvatClient
 from tests.integration.test_live_shared_cache import _oracle, _set_jobs
 from tests.integration.test_managed_dataset import Scenario, _csv_object, _first_fetch, scenario
-from tests.integration.test_managed_update import BodyReads, replacement_reads
+from tests.integration.test_managed_update import BodyReads
 from tests.integration.test_upload import IMAGE_NAMES
 
 __all__ = ["scenario"]
@@ -194,9 +194,7 @@ def _check_quarantines(cycle: Cycle) -> None:
     new, existing = IMAGE_NAMES[5], IMAGE_NAMES[4]
     for name in (new, existing):
         _source_csv(cycle.fixture, quarantine=name)
-        held = cycle.update(
-            f"quarantine-{name}", fetched=set(), objects=replacement_reads(cycle.parent, cycle.fixture.object_uri)
-        )
+        held = cycle.update(f"quarantine-{name}", fetched=set(), objects=[cycle.fixture.object_uri])
         outcome, review = cycle.assess(held)
         assert outcome == "held"
         assert review.changes.quarantined_images == (name,)
@@ -204,9 +202,7 @@ def _check_quarantines(cycle: Cycle) -> None:
         assert set(errors.image_name) == {name}
         assert "new" in set(errors.issue_state)
     _source_csv(cycle.fixture)
-    draft = cycle.update(
-        "missing-split", fetched=set(), objects=replacement_reads(cycle.parent, cycle.fixture.object_uri)
-    )
+    draft = cycle.update("missing-split", fetched=set(), objects=[cycle.fixture.object_uri])
     outcome, review = cycle.assess(draft)
     assert outcome == "failed"
     assert review.changes.missing_split_images == (new,)
@@ -230,7 +226,7 @@ def run_repeat_cycles(root: Path, fixture: Scenario, patch: pytest.MonkeyPatch) 
         assert cycle.assess(unchanged)[0] == "unchanged"
         initial_rows = (cycle.parent.directory / "dataset.csv").read_bytes()
         _set_jobs(fixture.tasks[0], stage="validation", state="in progress")
-        moved = cycle.update("job-only", fetched={fixture.tasks[0]}, objects=[fixture.object_uri])
+        moved = cycle.update("job-only", fetched={fixture.tasks[0]}, objects=[])
         assert cycle.assess(moved)[0] == "published"
         assert (cycle.parent.directory / "dataset.csv").read_bytes() == initial_rows
         classes = cycle.parent.metadata.classes
