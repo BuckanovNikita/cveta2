@@ -255,8 +255,9 @@ def test_reopened_deletion_blocks_csv_fallback_until_cvat_completes(
 def test_invalid_task_id_stops_after_prior_source_read(sources: Sources, tmp_path: Path) -> None:
     output = tmp_path / "draft"
     sources.objects[SECOND][0]["task_id"] = "1.5"
-    with pytest.raises(ManagedDatasetError, match=r"s3://bucket/second.csv, row 2: invalid task_id"):
+    with pytest.raises(ManagedDatasetError, match=r"s3://bucket/second.csv, row 2: invalid task_id") as caught:
         initialize(output)
+    assert "1.5" not in str(caught.value)
     assert not output.exists()
     sources.objects[SECOND][0]["task_id"] = 0
     initialize(output)

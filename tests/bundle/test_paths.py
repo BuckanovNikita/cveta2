@@ -187,3 +187,47 @@ def test_missing_files_lists_absent_image_paths(tmp_path: Path) -> None:
     deleted = tmp_path / "deleted.png"
     frame = pd.DataFrame({"image_path": [str(present), str(deleted), str(deleted), ""]})
     assert LocalRoots().missing_files(frame) == [str(deleted)]
+
+
+SECRET_URL = "s3://reader:hunter2@bucket/images/a.png"
+
+
+def _message(frame: pd.DataFrame, roots: ImageRoots) -> str:
+    with pytest.raises(UploadError) as caught:
+        LocalRoots().check_s3_paths(frame, roots)
+    return str(caught.value)
+
+
+def test_rejected_s3_image_path_is_named_by_row_without_its_value() -> None:
+    frame = pd.DataFrame({"s3_image_path": ["s3://bucket/images/ok.png", SECRET_URL]})
+    message = _message(frame, ImageRoots(s3_root=["s3://bucket/images"]))
+    assert "s3_image_path, row 3" in message
+    assert "hunter2" not in message
+    assert "reader" not in message
+
+
+def test_rejected_s3_root_is_named_by_position_without_its_value() -> None:
+    message = _message(pd.DataFrame({"s3_image_path": []}), ImageRoots(s3_root=["s3://bucket/a", SECRET_URL]))
+    assert "images.s3_root entry 2" in message
+    assert "hunter2" not in message
+
+
+def test_s3_image_path_outside_roots_is_named_by_row_without_its_value() -> None:
+    frame = pd.DataFrame({"s3_image_path": ["s3://other/private-name.png"]})
+    message = _message(frame, ImageRoots(s3_root=["s3://bucket/images"]))
+    assert "s3_image_path, row 2" in message
+    assert "outside approved S3 roots" in message
+    assert "private-name" not in message
+
+
+def test_non_string_s3_image_path_is_named_by_row_without_its_value() -> None:
+    message = _message(pd.DataFrame({"s3_image_path": [81726354]}), ImageRoots(s3_root=["s3://bucket/images"]))
+    assert "s3_image_path, row 2" in message
+    assert "81726354" not in message
+
+
+def test_unparseable_s3_image_path_is_named_by_row_without_its_value() -> None:
+    frame = pd.DataFrame({"s3_image_path": ["s3://[private-host/a.png"]})
+    message = _message(frame, ImageRoots(s3_root=["s3://bucket/images"]))
+    assert "s3_image_path, row 2" in message
+    assert "private-host" not in message
