@@ -775,11 +775,9 @@ def test_preview_cli_keeps_quarantine_and_all_archive_blockers(
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     csv_path = directory / "dataset.csv"
     frame = pd.read_csv(csv_path)
-    invalid = frame.iloc[0].to_dict()
-    invalid.update(image_name="quarantined.jpg", bbox_x_br=-4)
-    baseline = frame.iloc[0].to_dict()
+    baseline: dict[str, object] = {str(key): value for key, value in frame.iloc[0].items()}
     failures = [
-        invalid,
+        dict(baseline, image_name="quarantined.jpg", bbox_x_br=-4),
         dict(baseline, image_name="unknown.jpg", instance_label="unknown label"),
         dict(baseline, image_name="deleted.jpg", instance_shape="deleted"),
         dict(baseline, image_name="missing.jpg", image_path=str(tmp_path / "missing.jpg")),
