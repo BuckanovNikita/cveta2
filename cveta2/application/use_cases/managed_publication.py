@@ -34,8 +34,10 @@ def _validate(directory: Path, services: PublicationServices, *, force_resplit: 
             parent = services.read_parent(draft.definition.clearml, draft.expected_parent)
         with services.phase("Чтение реестра классов"):
             records = list(services.fetch_registry(draft.definition.api_url))
+        with services.phase("Синхронизация кэша изображений"):
+            caches = services.sync_media_sources(draft)
         with services.phase("Проверка изображений"):
-            media = services.inspect_media(directory, draft)
+            media = services.inspect_media(directory, draft, caches)
         with services.phase("Валидация строк, исправления и фиксация классов"):
             validation = validate_annotations(draft, records, parent, media)
             changes = replace(

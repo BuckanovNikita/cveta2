@@ -1,136 +1,175 @@
-"""Resolve project cache mirrors and inspect external managed dataset images."""
+"""Resolve exact image references in declared CVAT project caches."""
 
 from __future__ import annotations
 
 from dataclasses import replace
-from io import BytesIO
+from functools import cache
+from os import R_OK, access
+from os.path import normpath
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
-from PIL import Image
-
-from cveta2.adapters.files.dataset import first_image_holder
-from cveta2.adapters.files.image_search import cache_project_dirs, cache_project_key
-from cveta2.adapters.files.media import inspect_images, read_image_details
-from cveta2.domain.cache_folders import IMAGES_SUBDIR, project_images_relpath
-from cveta2.domain.managed.metadata import ManagedDatasetError
+from cveta2.adapters.files.image_headers import read_image_header
+from cveta2.adapters.files.image_search import cache_project_key, real_file_below
+from cveta2.adapters.files.media import inspect_images
+from cveta2.domain.cache_folders import IMAGES_SUBDIR
+from cveta2.domain.errors import Cveta2Error
 from cveta2.domain.managed.publication import PublicationMedia
-from cveta2.domain.managed.snapshot import ObservedProject
-from cveta2.domain.verification.models import Issue, MediaInspection, MediaRowFact, ValidationOptions
+from cveta2.domain.paths import _key_prefix_dir, _local_name_from_key, strip_key_prefix
+from cveta2.domain.verification.models import Issue, MediaInspection, ValidationOptions
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Sequence
 
-    from cveta2.domain.managed.publication import PublicationDraft
-
-
-def _project_mirrors(draft: PublicationDraft, cache_folders: Sequence[Path]) -> tuple[tuple[Path, ...], ...]:
-    mirrors: dict[str, list[Path]] = {}
-    for folder in cache_folders:
-        for key, path in cache_project_dirs(folder / IMAGES_SUBDIR):
-            mirrors.setdefault(key, []).append(path)
-    keys = []
-    for source in draft.snapshot.sources:
-        if isinstance(source, ObservedProject):
-            project = project_images_relpath(source.organization or "", "_", source.project_id)
-            keys.append(cache_project_key(project.parent.name, project.name))
-    unscoped = []
-    for value in draft.definition.images.local_root:
-        root = Path(value)
-        if root.parent.parent.name == IMAGES_SUBDIR:
-            key = cache_project_key(root.parent.name, root.name)
-            mirrors.setdefault(key, []).append(root)
-        else:
-            unscoped.append((root,))
-    # A recorded path may refer to an unavailable publisher cache. Put it
-    # after current mirrors so it can identify the exact relative image path
-    # without changing configured mirror precedence.
-    groups = [tuple(dict.fromkeys(mirrors[key])) for key in dict.fromkeys((*keys, *mirrors)) if key in mirrors]
-    return (*groups, *unscoped)
+    from cveta2.domain.managed.publication import PublicationDraft, PublicationImageCache
 
 
-def _local_path(raw: object, directory: Path, mirrors: tuple[tuple[Path, ...], ...]) -> str:
-    if not isinstance(raw, str) or not raw or "://" in raw:
-        return ""
-    try:
-        path = directory / Path(raw).expanduser()
-        if path.is_file():
-            return str(path)
-        for group in mirrors:
-            for root in group:
-                if path.is_relative_to(root) and path != root:
-                    relative = str(path.relative_to(root))
-                    if found := first_image_holder(group, relative, original=relative):
-                        return found
-    except (OSError, RuntimeError, ValueError):
-        return ""
+def _find_cached(roots: Sequence[Path], relative: Path) -> str:
+    for root in roots:
+        candidate = root / relative
+        try:
+            if real_file_below(root.parents[2], candidate) and access(candidate, R_OK):
+                return str(candidate)
+        except (OSError, ValueError):
+            continue
     return ""
 
 
-def _remote_uri(raw: object, name: object) -> str | None:
-    if not isinstance(raw, str) or not raw.startswith("s3://") or not isinstance(name, str):
+def _local_path(directory: Path, raw: str, name: str, by_root: dict[Path, tuple[Path, ...]]) -> str:
+    if not raw or "://" in raw:
+        return ""
+    try:
+        path = Path(normpath((directory / Path(raw).expanduser()).absolute()))
+    except (OSError, RuntimeError, ValueError):
+        return ""
+    if path.name != name:
+        return ""
+    for root, copies in by_root.items():
+        if path != root and path.is_relative_to(root):
+            same_name = tuple(copy for copy in copies if copy.name == root.name)
+            renamed = tuple(copy for copy in copies if copy.name != root.name)
+            return _find_cached((*same_name, *renamed), path.relative_to(root))
+    return ""
+
+
+def _alternate_key(key: str, relative: str, sync_prefix: str, ignored_prefix: str | None) -> str | None:
+    if not ignored_prefix:
+        return None
+    # A cached name can be the unstripped key or the suffix of a longer key.
+    other = relative if relative != key else _key_prefix_dir(ignored_prefix) + relative
+    if sync_prefix and not other.startswith(_key_prefix_dir(sync_prefix)):
+        return None
+    return other if strip_key_prefix(other, ignored_prefix) == relative else None
+
+
+def _s3_reference(uri: str, name: str) -> tuple[str, str] | None:
+    if not uri.startswith("s3://") or not name or any(char in uri for char in "?#"):
         return None
     try:
-        parts = urlsplit(raw)
+        parts = urlsplit(uri)
     except ValueError:
         return None
     if (
         not parts.netloc
         or parts.netloc != parts.hostname
-        or any(char in raw for char in "?#")
+        or f"s3://{parts.netloc}{parts.path}" != uri
         or parts.path.rsplit("/", 1)[-1] != name
-        or not name
     ):
         return None
-    return raw
+    return parts.netloc, parts.path.removeprefix("/")
 
 
-def _inspect_external(uri: str, position: int, read_external: Callable[[str], bytes]) -> MediaRowFact:
-    try:
-        size, image_format = read_image_details(BytesIO(read_external(uri)))
-    except (ManagedDatasetError, OSError, Image.DecompressionBombError, SyntaxError, ValueError) as error:
-        message = (
-            str(error)
-            if isinstance(error, ManagedDatasetError)
-            else f"Cannot inspect external image ({type(error).__name__})."
-        )
-        issue = Issue(
-            code="media_unreadable",
-            message=message,
-            row_position=position,
-            columns=("s3_image_path",),
-        )
-        return MediaRowFact(position, canonical_path=uri, issues=(issue,))
-    return MediaRowFact(position, canonical_path=uri, size=size, image_format=image_format)
+def _cached_s3_key(uri: str, name: str, projects: Sequence[PublicationImageCache]) -> tuple[str, bool]:
+    reference = _s3_reference(uri, name)
+    if reference is None:
+        return "", False
+    bucket, key = reference
+    matches: dict[str, str] = {}
+    ambiguous = False
+    for project in projects:
+        storage = project.storage
+        if storage is None or storage.bucket != bucket:
+            continue
+        if storage.prefix and not key.startswith(_key_prefix_dir(storage.prefix)):
+            continue
+        try:
+            relative = _local_name_from_key(key, project.ignored_prefix or storage.prefix, original=key)
+        except Cveta2Error:
+            continue
+        current = tuple(root for root in project.roots if root.name == project.current_directory_name)
+        found = _find_cached(current, Path(relative))
+        if not found:
+            continue
+        if other := _alternate_key(key, relative, storage.prefix, project.ignored_prefix):
+            listed = project.listed_keys
+            if listed is None or (key in listed and other in listed):
+                ambiguous = True
+                continue
+            if key not in listed:
+                continue
+        matches.setdefault(storage.endpoint_url, found)
+    return ("", True) if ambiguous or len(matches) > 1 else (next(iter(matches.values()), ""), False)
 
 
-def _at_position(fact: MediaRowFact, position: int) -> MediaRowFact:
-    issues = tuple(issue.model_copy(update={"row_position": position}) for issue in fact.issues)
-    return replace(fact, row_position=position, issues=issues)
+def _cached_roots(draft: PublicationDraft, projects: Sequence[PublicationImageCache]) -> dict[Path, tuple[Path, ...]]:
+    by_root = {root: project.roots for project in projects for root in project.roots}
+    for root, copies in tuple(by_root.items()):
+        folder = root.parents[2]
+        try:
+            alias = folder.resolve() / root.relative_to(folder)
+        except (OSError, RuntimeError):
+            continue
+        by_root.setdefault(alias, copies)
+    by_key = {project.key: project.roots for project in projects}
+    for value in draft.definition.images.local_root:
+        root = Path(value)
+        if root.parent.parent.name == IMAGES_SUBDIR:
+            key = cache_project_key(root.parent.name, root.name)
+            if key in by_key:
+                # A recorded root from another machine can identify a relative path.
+                by_root.setdefault(root, by_key[key])
+    return by_root
 
 
 def inspect_publication_media(
-    directory: Path, draft: PublicationDraft, cache_folders: Sequence[Path], read_external: Callable[[str], bytes]
+    directory: Path, draft: PublicationDraft, projects: Sequence[PublicationImageCache]
 ) -> PublicationMedia:
-    """Reuse local image inspection and read each missing S3 image once."""
-    mirrors = _project_mirrors(draft, cache_folders)
+    """Check local headers after resolving exact paths and keys, including cache copies."""
+    by_root = _cached_roots(draft, projects)
+
+    @cache
+    def resolve(path: str, uri: str, name: str) -> tuple[str, bool]:
+        if found := _local_path(directory, path, name, by_root):
+            return found, False
+        return _cached_s3_key(uri, name, projects)
+
     working = draft.annotations.copy()
-    paths = tuple(_local_path(raw, directory, mirrors) for raw in working.reindex(columns=["image_path"])["image_path"])
+    references = working.reindex(columns=["image_path", "s3_image_path", "image_name"])
+    resolved = tuple(
+        resolve(*(value if isinstance(value, str) else "" for value in row))
+        for row in references.itertuples(index=False, name=None)
+    )
+    paths = tuple(path for path, _ in resolved)
     working["image_path"] = list(paths)
-    local = inspect_images(working, profile="clearml-yolo", options=ValidationOptions(check_images=True))
-    if not local.rows:
-        return PublicationMedia(local, paths, mirrors)
-    uri_rows = working.reindex(columns=["s3_image_path", "image_name"]).itertuples(index=False, name=None)
-    cached: dict[str, MediaRowFact] = {}
-    facts: list[MediaRowFact] = []
-    for fact, (uri_value, name) in zip(local.rows, uri_rows, strict=True):
-        position = fact.row_position
-        uri = _remote_uri(uri_value, name) if fact.size is None else None
-        if uri is None:
+    local = inspect_images(
+        working, profile="clearml-yolo", options=ValidationOptions(check_images=True), read_image=read_image_header
+    )
+    facts = []
+    for fact in local.rows:
+        path, ambiguous = resolved[fact.row_position]
+        if path:
             facts.append(fact)
             continue
-        if uri not in cached:
-            cached[uri] = _inspect_external(uri, position, read_external)
-        facts.append(_at_position(cached[uri], position))
-    return PublicationMedia(MediaInspection(tuple(facts)), paths, mirrors)
+        issue = Issue(
+            code="media_ambiguous" if ambiguous else "media_unreadable",
+            message=(
+                "The S3 image key cannot be uniquely matched to a CVAT project cache file."
+                if ambiguous
+                else "No exact image path or S3 key resolves to a file in a declared CVAT project cache."
+            ),
+            row_position=fact.row_position,
+            columns=("image_path", "s3_image_path"),
+        )
+        facts.append(replace(fact, issues=(issue,)))
+    return PublicationMedia(MediaInspection(tuple(facts)), paths, tuple(project.roots for project in projects))

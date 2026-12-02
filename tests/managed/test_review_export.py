@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pandas as pd
@@ -15,8 +16,6 @@ from cveta2.domain.upload import BBOX_COLUMNS
 from tests.managed.test_verification import make_publication_draft
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     import pytest
 
 
@@ -65,9 +64,9 @@ def test_review_exports_all_uploadable_boxes_and_only_actionable_findings(
 
 def test_unplaceable_review_finding_is_preserved_in_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     directory, _ = make_publication_draft(tmp_path, monkeypatch)
-    (tmp_path / "val.jpg").unlink()
     annotations = directory / "dataset.csv"
     rows = pd.read_csv(annotations)
+    Path(str(rows.loc[1, "image_path"])).unlink()
     rows.loc[rows["image_name"].eq("val.jpg"), "bbox_x_tl"] = 2
     rows.to_csv(annotations, index=False)
 

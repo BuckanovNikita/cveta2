@@ -18,11 +18,13 @@ from cveta2.domain.verification.models import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from typing import BinaryIO
 
     import pandas as pd
 
 _URI_SCHEME = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
+type ImageReader = Callable[[Path], tuple[tuple[int, int], str | None]]
 
 
 def resolve_image_path(name: str, value: object, options: ValidationOptions) -> Path | None:
@@ -53,11 +55,12 @@ def read_image_details(source: Path | BinaryIO) -> tuple[tuple[int, int], str | 
         return (width, height), image.format
 
 
-def _decode(
+def _read_details(
     path: Path,
+    read_image: ImageReader,
 ) -> tuple[tuple[int, int] | None, str | None, str | None, str | None]:
     try:
-        size, image_format = read_image_details(path)
+        size, image_format = read_image(path)
     except FileNotFoundError as error:
         return None, None, "media_missing", f"Image does not exist: {path}: {error}"
     except (
@@ -73,8 +76,14 @@ def _decode(
         return size, image_format, None, None
 
 
-def inspect_images(frame: pd.DataFrame, *, profile: Profile, options: ValidationOptions) -> MediaInspection:
-    """Resolve every row and decode each canonical file once when requested."""
+def inspect_images(
+    frame: pd.DataFrame,
+    *,
+    profile: Profile,
+    options: ValidationOptions,
+    read_image: ImageReader = read_image_details,
+) -> MediaInspection:
+    """Resolve every row and inspect each canonical file once when requested."""
     facts: list[MediaRowFact] = []
     cache: dict[Path, tuple[tuple[int, int] | None, str | None, str | None, str | None]] = {}
     if not frame.columns.is_unique or "image_name" not in frame:
@@ -128,7 +137,7 @@ def inspect_images(frame: pd.DataFrame, *, profile: Profile, options: Validation
                 )
             else:
                 if path not in cache:
-                    cache[path] = _decode(path)
+                    cache[path] = _read_details(path, read_image)
                 size, image_format, code, message = cache[path]
                 if code is not None and message is not None:
                     issues.append(

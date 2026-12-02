@@ -335,7 +335,7 @@ _Avoid_: pinned parent, base version, ожидаемая родительска�
 _Russian_: локальная проверка
 
 **Publication check**:
-`dataset verify --for-publish`, which checks the current files of a managed directory against the expected parent, the class registry and the images, and writes the review directory. `dataset publish` runs the same check again before it creates a version.
+`dataset verify --for-publish`, which checks the current files of a managed directory against the expected parent, class registry and image headers, and writes the review directory. The check syncs the image caches of its declared CVAT projects into shared cache folders. `dataset publish` runs the same check before it creates a version.
 _Russian_: проверка перед публикацией
 _Avoid_: dry run, pre-flight
 

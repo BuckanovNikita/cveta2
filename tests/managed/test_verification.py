@@ -5,13 +5,14 @@ from __future__ import annotations
 import json
 import shlex
 import threading
+from contextlib import nullcontext
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, override
 
 import pandas as pd
 import pytest
 import yaml
-from botocore.exceptions import NoCredentialsError
+from botocore.exceptions import ClientError, NoCredentialsError
 from PIL import Image
 from pydantic import TypeAdapter
 
@@ -20,11 +21,20 @@ from cveta2.adapters.class_api.http import HttpClassApi
 from cveta2.adapters.clearml.bundle import ClearMLStore
 from cveta2.adapters.files.managed_archives import PARTITION_ARCHIVES, write_extended_csv
 from cveta2.domain.bundle.models import ApiClass, DatasetParent, UploadError
+from cveta2.domain.models import ProjectInfo
+from cveta2.domain.storage import CloudStorageInfo
 from cveta2.interfaces.cli import main
+from tests.fixtures.fake_cvat_api import FakeCvatApi
+from tests.fixtures.fake_cvat_project import LoadedFixtures
+from tests.fixtures.fake_s3 import FakeS3Client
+from tests.helpers import write_split_config_yaml
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from typing import Any
+
     from cveta2.adapters.execution.progress import ProgressEvent
-    from cveta2.domain.managed.publication import PublicationDraft, PublicationMedia
+    from cveta2.domain.managed.publication import PublicationDraft, PublicationImageCache, PublicationMedia
 
 
 @pytest.fixture
@@ -36,18 +46,37 @@ def make_publication_draft(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> t
     directory = tmp_path / "draft edits"
     directory.mkdir()
     source = {"type": "s3-csv", "uri": "s3://bucket/annotations.csv"}
+    project = {"type": "cvat-project", "project_id": 123}
+    observed_project = {
+        **project,
+        "host": "https://cvat.example",
+        "organization": "steel",
+        "labels_digest": "b" * 64,
+        "ignored_task_ids": [],
+        "tasks": [],
+    }
+    cache = tmp_path / "shared" / "images" / "steel" / "Steel.123"
+    cache.mkdir(parents=True)
+    write_split_config_yaml(
+        tmp_path / "config.yaml",
+        project_ids={"steel": 123},
+        cvat={"host": "https://cvat.example", "organization": "steel", "username": "test", "password": "test"},
+        global_sections={"cache_folders": [str(tmp_path / "shared")]},
+    )
+    cvat = FakeCvatApi(LoadedFixtures(ProjectInfo(id=123, name="Steel"), [], [], {}))
+    monkeypatch.setattr("cveta2.composition.client.open_sdk_api", lambda *_: nullcontext(cvat))
     definition = {
         "format": "cveta2-managed",
         "schema_version": 1,
         "clearml": {"project": "Quality/Steel", "dataset": "defects", "output_uri": "s3://bucket/versions"},
         "api_url": "https://registry.example/classes",
-        "sources": [source],
+        "sources": [source, project],
         "images": {"local_root": []},
     }
     candidates = []
     rows = []
     for split in ("train", "val"):
-        image_path = tmp_path / f"{split}.jpg"
+        image_path = cache / f"{split}.jpg"
         Image.new("RGB", (40, 40)).save(image_path)
         candidates.append(
             {
@@ -79,7 +108,7 @@ def make_publication_draft(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> t
         "schema_version": 1,
         "observed_at": "2026-01-01T00:00:00Z",
         "expected_parent": None,
-        "sources": [{**source, "etag": "v1"}],
+        "sources": [{**source, "etag": "v1"}, observed_project],
         "candidates": candidates,
         "extended": {"raw": False, "save_tasks": False, "archives": list(PARTITION_ARCHIVES)},
     }
@@ -138,6 +167,99 @@ def test_preview_checks_current_draft_and_freezes_every_registry_number(
     assert not classes["0"].is_empty
     assert preview.verify().ready
     assert (directory / "dataset.csv").read_bytes() == original
+
+
+def test_publication_accepts_readable_jpeg_header_without_pixels(draft: tuple[Path, list[str]]) -> None:
+    directory, _ = draft
+    rows = pd.read_csv(directory / "dataset.csv")
+    train_image = Path(str(rows.loc[0, "image_path"]))
+    jpeg = train_image.read_bytes()
+    scan = jpeg.index(b"\xff\xda")
+    scan_header_length = int.from_bytes(jpeg[scan + 2 : scan + 4])
+    train_image.write_bytes(jpeg[: scan + 2 + scan_header_length])
+
+    result = ManagedDataset.open(directory).verify(for_publish=True)
+
+    assert result.ready, result.blockers
+    assert result.autofixes == 2
+    assert result.changes.quarantined_images == ()
+
+
+def _add_cvat_source(directory: Path, project_id: int) -> None:
+    for path in (directory / "dataset.yaml", directory / "tasks.yaml"):
+        payload = yaml.safe_load(path.read_bytes())
+        project = {"type": "cvat-project", "project_id": project_id}
+        if path.name == "tasks.yaml":
+            project = {**payload["sources"][1], **project}
+        payload["sources"].append(project)
+        path.write_text(yaml.safe_dump(payload))
+
+
+def test_publication_syncs_full_cvat_root_before_inspection(
+    draft: tuple[Path, list[str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory, _ = draft
+    csv = directory / "dataset.csv"
+    rows = pd.read_csv(csv)
+    kept, missing = (Path(value) for value in rows["image_path"])
+    jpeg = missing.read_bytes()
+    missing.unlink()
+    rows["image_path"] = [str(kept), ""]
+    rows["s3_image_path"] = ["", "s3://mirror/full/nested/val.jpg"]
+    rows.to_csv(csv, index=False)
+    original = csv.read_bytes()
+    _add_cvat_source(directory, 456)
+
+    config = tmp_path / "config-projects.yaml"
+    settings = yaml.safe_load(config.read_bytes())
+    settings["projects"]["steel"].update(sync_root="s3://mirror/full", ignored_prefix="untouched")
+    settings["projects"]["other"] = {"id": 456, "sync_root": "extra"}
+    config.write_text(yaml.safe_dump(settings))
+    cloud = CloudStorageInfo(id=1, bucket="bucket", prefix="native", endpoint_url="https://s3.example")
+    cvat = FakeCvatApi(LoadedFixtures(ProjectInfo(id=123, name="Steel"), [], [], {}), cloud_storage=cloud)
+    cvat.other_projects = [ProjectInfo(id=456, name="Other")]
+    monkeypatch.setattr("cveta2.composition.client.open_sdk_api", lambda *_: nullcontext(cvat))
+    val_key = "mirror/full/nested/val.jpg"
+    s3 = FakeS3Client({val_key: jpeg, "mirror/full/unreferenced": b"cache me", "bucket/extra/asset": b"extra"})
+
+    def s3_client(endpoint: str) -> FakeS3Client:
+        assert endpoint == "https://s3.example"
+        return s3
+
+    monkeypatch.setattr("cveta2.adapters.s3.download.make_s3_client", s3_client)
+    dataset = ManagedDataset.open(directory)
+    calls_at_inspection: list[str] = []
+
+    def observe(event: ProgressEvent) -> None:
+        if event.stage == "Проверка изображений" and event.status == "started":
+            calls_at_inspection.extend(s3.get_calls)
+
+    with ManagedDataset.observe_progress(observe):
+        cold = dataset.verify(for_publish=True)
+
+    assert cold.ready, cold.blockers
+    assert [(call["Bucket"], call["Prefix"]) for call in s3.list_requests] == [
+        ("mirror", "full/"),
+        ("bucket", "extra/"),
+    ]
+    assert set(s3.get_calls) == {val_key, "mirror/full/unreferenced", "bucket/extra/asset"}
+    assert calls_at_inspection == s3.get_calls
+    assert (missing.parent / "full" / "unreferenced").read_bytes() == b"cache me"
+    assert cold.preview_directory is not None
+    val_path = missing.parent / "full" / "nested" / "val.jpg"
+    assert pd.read_csv(cold.preview_directory / "dataset.csv").loc[1, "image_path"] == str(val_path)
+    assert ManagedDataset.open(cold.preview_directory).metadata.images.local_root == [str(missing.parent)]
+    s3.get_calls.clear()
+    s3.list_requests.clear()
+    s3.objects[val_key] = b"new remote bytes"
+
+    warm = dataset.verify(for_publish=True)
+
+    assert warm.ready, warm.blockers
+    assert len(s3.list_requests) == 2
+    assert s3.get_calls == []
+    assert val_path.read_bytes() == jpeg
+    assert csv.read_bytes() == original
 
 
 def test_preview_replaces_earlier_attempt_and_lists_unassigned_splits(
@@ -255,26 +377,170 @@ def test_registry_failure_keeps_report_with_no_preview(
     assert not result.ready
 
 
-def test_missing_s3_credentials_keep_failed_review_diagnostics(
-    draft: tuple[Path, list[str]], monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("failed_operation", ["listing", "transfer", "project lookup"])
+def test_cache_failures_warn_and_keep_available_publication_images(
+    draft: tuple[Path, list[str]], monkeypatch: pytest.MonkeyPatch, capture_logs: list[str], failed_operation: str
+) -> None:
+    directory, _ = draft
+    project_id = 456 if failed_operation == "project lookup" else 123
+    cloud = CloudStorageInfo(id=1, bucket="bucket", prefix="images", endpoint_url="https://s3.example")
+    cvat = FakeCvatApi(LoadedFixtures(ProjectInfo(id=project_id, name="Steel"), [], [], {}), cloud_storage=cloud)
+    monkeypatch.setattr("cveta2.composition.client.open_sdk_api", lambda *_: nullcontext(cvat))
+
+    class FailedS3(FakeS3Client):
+        @override
+        def list_objects_v2(self, **kwargs: str) -> dict[str, Any]:
+            if failed_operation == "listing":
+                raise NoCredentialsError
+            return super().list_objects_v2(**kwargs)
+
+        @override
+        def get_object(self, *, Bucket: str, Key: str) -> dict[str, Any]:
+            raise ClientError({"Error": {"Code": "AccessDenied", "Message": f"{Bucket}/{Key}"}}, "GetObject")
+
+    s3 = FailedS3({"bucket/images/uncached.jpg": b"unavailable"})
+    monkeypatch.setattr("cveta2.adapters.s3.download.make_s3_client", lambda _: s3)
+    result = ManagedDataset.open(directory).verify(for_publish=True)
+
+    assert result.ready, result.blockers
+    assert any("Проект CVAT 123" in line and "синхронизация кэша" in line for line in capture_logs)
+
+
+@pytest.mark.parametrize("missing", ["CVAT project", "cache_folders"])
+def test_publication_requires_declared_projects_and_shared_cache(
+    draft: tuple[Path, list[str]], tmp_path: Path, missing: str
+) -> None:
+    directory, _ = draft
+    if missing == "CVAT project":
+        for path in (directory / "dataset.yaml", directory / "tasks.yaml"):
+            data = yaml.safe_load(path.read_bytes())
+            data["sources"].pop()
+            path.write_text(yaml.safe_dump(data))
+    else:
+        config = tmp_path / "config-projects.yaml"
+        data = yaml.safe_load(config.read_bytes())
+        del data["cache_folders"]
+        config.write_text(yaml.safe_dump(data))
+
+    result = ManagedDataset.open(directory).verify(for_publish=True)
+
+    assert not result.ready
+    assert any(missing in blocker for blocker in result.blockers)
+    assert result.report_path.is_file()
+    assert result.errors_csv.is_file()
+
+
+def test_publication_quarantines_images_with_unresolvable_cache_references(
+    draft: tuple[Path, list[str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     directory, _ = draft
     csv = directory / "dataset.csv"
     rows = pd.read_csv(csv)
-    rows["image_path"] = ""
-    rows["s3_image_path"] = "s3://bucket/images/" + rows["image_name"]
-    rows.to_csv(csv, index=False)
+    base = rows.iloc[0].to_dict() | {"split": "test"}
+    project_cache = Path(base["image_path"]).parent
+    outside = tmp_path / "outside.jpg"
+    Image.new("RGB", (40, 40)).save(outside)
+    sibling = project_cache / "images-other" / "wrong.jpg"
+    sibling.parent.mkdir()
+    Image.new("RGB", (40, 40)).save(sibling)
+    Image.new("RGB", (40, 40)).save(project_cache / "reformatted.jpg")
+    corrupt = project_cache / "corrupt.jpg"
+    corrupt.write_bytes(b"not an image")
+    additions = [
+        base | {"image_name": "outside.jpg", "image_path": str(outside)},
+        base | {"image_name": "wrong.jpg", "image_path": "", "s3_image_path": "s3://bucket/images-other/wrong.jpg"},
+        base
+        | {"image_name": "reformatted.jpg", "image_path": "", "s3_image_path": "s3://bucket/images/re\nformatted.jpg"},
+        base | {"image_name": "corrupt.jpg", "image_path": str(corrupt)},
+    ]
+    pd.concat([rows, pd.DataFrame(additions)], ignore_index=True).to_csv(csv, index=False)
+    cloud = CloudStorageInfo(id=1, bucket="bucket", prefix="images", endpoint_url="https://s3.example")
+    cvat = FakeCvatApi(LoadedFixtures(ProjectInfo(id=123, name="Steel"), [], [], {}), cloud_storage=cloud)
+    monkeypatch.setattr("cveta2.composition.client.open_sdk_api", lambda *_: nullcontext(cvat))
+    s3 = FakeS3Client({"bucket/images-other/wrong.jpg": sibling.read_bytes()})
+    monkeypatch.setattr("cveta2.adapters.s3.download.make_s3_client", lambda _: s3)
 
-    def unavailable() -> None:
-        raise NoCredentialsError
-
-    monkeypatch.setattr("cveta2.adapters.s3.managed_media.make_s3_client", unavailable)
     result = ManagedDataset.open(directory).verify(for_publish=True)
 
-    assert not result.ready
+    assert result.ready, result.blockers
+    assert result.changes.quarantined_images == ("corrupt.jpg", "outside.jpg", "reformatted.jpg", "wrong.jpg")
+    assert s3.get_calls == []
+
+
+def test_publication_reports_same_key_on_different_endpoints_as_ambiguous(
+    draft: tuple[Path, list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory, _ = draft
+    _add_cvat_source(directory, 456)
+    csv = directory / "dataset.csv"
+    rows = pd.read_csv(csv)
+    base = rows.iloc[0].to_dict()
+    steel = Path(base["image_path"]).parent
+    other = steel.with_name("Other.456")
+    other.mkdir()
+    for root in (steel, other):
+        Image.new("RGB", (40, 40)).save(root / "duplicate.jpg")
+    rows = pd.concat(
+        [rows, pd.DataFrame([base | {"image_name": "duplicate.jpg", "image_path": "", "split": "test"}])],
+        ignore_index=True,
+    )
+    rows.loc[2, "s3_image_path"] = "s3://bucket/images/duplicate.jpg"
+    rows.to_csv(csv, index=False)
+    cvat = FakeCvatApi(LoadedFixtures(ProjectInfo(id=123, name="Steel"), [], [], {}))
+    cvat.other_projects = [ProjectInfo(id=456, name="Other")]
+
+    def storage(project_id: int) -> CloudStorageInfo:
+        return CloudStorageInfo(
+            id=project_id, bucket="bucket", prefix="images", endpoint_url=f"https://s3-{project_id}.example"
+        )
+
+    monkeypatch.setattr(cvat, "get_project_cloud_storage", storage)
+    monkeypatch.setattr("cveta2.composition.client.open_sdk_api", lambda *_: nullcontext(cvat))
+    monkeypatch.setattr("cveta2.adapters.s3.download.make_s3_client", lambda _: FakeS3Client())
+
+    result = ManagedDataset.open(directory).verify(for_publish=True)
+
+    assert result.ready, result.blockers
+    assert result.changes.quarantined_images == ("duplicate.jpg",)
     report = json.loads(result.report_path.read_bytes())
-    assert any("NoCredentialsError" in issue["message"] for issue in report["issues"])
-    assert result.errors_csv.is_file()
+    assert any(issue["code"] == "media_ambiguous" for issue in report["issues"])
+
+
+@pytest.mark.parametrize("listed_requested_key", [False, True])
+def test_publication_does_not_confuse_s3_keys_with_the_same_cache_destination(
+    draft: tuple[Path, list[str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, listed_requested_key: bool
+) -> None:
+    directory, _ = draft
+    csv = directory / "dataset.csv"
+    rows = pd.read_csv(csv)
+    base = rows.iloc[0].to_dict()
+    image = Path(base["image_path"])
+    cache_path = image.parent / "full" / "duplicate.jpg"
+    cache_path.parent.mkdir()
+    cache_path.write_bytes(image.read_bytes())
+    duplicate = base | {
+        "image_name": "duplicate.jpg",
+        "image_path": "",
+        "split": "test",
+        "s3_image_path": "s3://bucket/full/duplicate.jpg",
+    }
+    pd.concat([rows, pd.DataFrame([duplicate])], ignore_index=True).to_csv(csv, index=False)
+    config = tmp_path / "config-projects.yaml"
+    settings = yaml.safe_load(config.read_bytes())
+    settings["projects"]["steel"]["ignored_prefix"] = "full/alt"
+    config.write_text(yaml.safe_dump(settings))
+    cloud = CloudStorageInfo(id=1, bucket="bucket", prefix="full", endpoint_url="https://s3.example")
+    cvat = FakeCvatApi(LoadedFixtures(ProjectInfo(id=123, name="Steel"), [], [], {}), cloud_storage=cloud)
+    monkeypatch.setattr("cveta2.composition.client.open_sdk_api", lambda *_: nullcontext(cvat))
+    s3 = FakeS3Client({"bucket/full/alt/full/duplicate.jpg": image.read_bytes()})
+    if listed_requested_key:
+        s3.objects["bucket/full/duplicate.jpg"] = image.read_bytes()
+    monkeypatch.setattr("cveta2.adapters.s3.download.make_s3_client", lambda _: s3)
+
+    result = ManagedDataset.open(directory).verify(for_publish=True)
+
+    assert result.ready, result.blockers
+    assert result.changes.quarantined_images == ("duplicate.jpg",)
 
 
 def test_verify_releases_registry_and_media_only_after_waiting_progress(
@@ -300,9 +566,11 @@ def test_verify_releases_registry_and_media_only_after_waiting_progress(
         assert reached[registry].wait(3)
         return fetch(api, url)
 
-    def wait_on_media(path: Path, draft: PublicationDraft) -> PublicationMedia:
+    def wait_on_media(
+        path: Path, draft: PublicationDraft, projects: Sequence[PublicationImageCache]
+    ) -> PublicationMedia:
         assert reached[media].wait(3)
-        return inspect(path, draft)
+        return inspect(path, draft, projects)
 
     monkeypatch.setattr(HttpClassApi, "fetch", wait_on_registry)
     monkeypatch.setattr(managed_publication, "_inspect_media", wait_on_media)
@@ -347,6 +615,72 @@ def test_preview_resolves_publisher_cache_paths_through_current_project_mirrors(
     assert finalized.images.local_root == [str(path) for path in mirrors]
     copies = pd.read_csv(result.preview_directory / "dataset.csv")
     assert copies["image_path"].tolist() == [str(mirrors[0] / "nested" / name) for name in rows["image_name"]]
+
+
+def test_old_project_directory_does_not_shadow_exact_current_cache_path_or_key(
+    draft: tuple[Path, list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory, _ = draft
+    csv = directory / "dataset.csv"
+    rows = pd.read_csv(csv)
+    current = Path(str(rows.loc[0, "image_path"])).parent
+    previous = current.with_name("Earlier name.123")
+    previous.mkdir()
+    for name in ("train.jpg", "val.jpg"):
+        (previous / name).write_bytes(b"corrupt old copy")
+    rows.loc[1, "image_path"] = ""
+    rows.loc[1, "s3_image_path"] = "s3://bucket/images/val.jpg"
+    rows.to_csv(csv, index=False)
+    cloud = CloudStorageInfo(id=1, bucket="bucket", prefix="images", endpoint_url="https://s3.example")
+    cvat = FakeCvatApi(LoadedFixtures(ProjectInfo(id=123, name="Steel"), [], [], {}), cloud_storage=cloud)
+    monkeypatch.setattr("cveta2.composition.client.open_sdk_api", lambda *_: nullcontext(cvat))
+    monkeypatch.setattr("cveta2.adapters.s3.download.make_s3_client", lambda _: FakeS3Client())
+
+    result = ManagedDataset.open(directory).verify(for_publish=True)
+
+    assert result.ready, result.blockers
+    assert result.preview_directory is not None
+    preview = pd.read_csv(result.preview_directory / "dataset.csv")
+    assert preview["image_path"].tolist() == [str(current / "train.jpg"), str(current / "val.jpg")]
+
+
+def test_publication_reads_real_paths_through_a_shared_cache_root_alias(
+    draft: tuple[Path, list[str]], tmp_path: Path
+) -> None:
+    directory, _ = draft
+    alias = tmp_path / "shared-alias"
+    alias.symlink_to(tmp_path / "shared", target_is_directory=True)
+    config = tmp_path / "config-projects.yaml"
+    settings = yaml.safe_load(config.read_bytes())
+    settings["cache_folders"] = [str(alias)]
+    config.write_text(yaml.safe_dump(settings))
+
+    result = ManagedDataset.open(directory).verify(for_publish=True)
+
+    assert result.ready, result.blockers
+    assert result.preview_directory is not None
+    preview = pd.read_csv(result.preview_directory / "dataset.csv")
+    assert preview["image_path"].tolist() == [
+        str(alias / "images" / "steel" / "Steel.123" / name) for name in ("train.jpg", "val.jpg")
+    ]
+
+
+def test_publication_does_not_sync_project_id_from_a_different_cvat_server(
+    draft: tuple[Path, list[str]], monkeypatch: pytest.MonkeyPatch, capture_logs: list[str]
+) -> None:
+    directory, _ = draft
+    tasks = directory / "tasks.yaml"
+    history = yaml.safe_load(tasks.read_bytes())
+    history["sources"][1]["host"] = "https://snapshot.example"
+    tasks.write_text(yaml.safe_dump(history))
+    cvat = FakeCvatApi(LoadedFixtures(ProjectInfo(id=123, name="Steel"), [], [], {}))
+    monkeypatch.setattr("cveta2.composition.client.open_sdk_api", lambda *_: nullcontext(cvat))
+
+    result = ManagedDataset.open(directory).verify(for_publish=True)
+
+    assert result.ready, result.blockers
+    assert cvat.call_counts["get_project"] == 0
+    assert any("Проект CVAT 123" in line and "отличаются от снимка" in line for line in capture_logs)
 
 
 def test_changed_source_order_requires_a_new_fetch_before_preview(draft: tuple[Path, list[str]]) -> None:
