@@ -24,6 +24,17 @@ def _counted(events: "list[ProgressEvent]") -> set[tuple[str, int, int | None]]:
     return {(e.stage, e.completed, e.total) for e in events if e.status == "finished" and e.total is not None}
 
 
+def _drop_source_archives(directory: Path, **recorded: str) -> None:
+    """Turn a draft into one written before source archives existed."""
+    path = directory / "tasks.yaml"
+    snapshot = yaml.safe_load(path.read_bytes())
+    for archive in list(snapshot["extended"]["archives"]):
+        if archive.startswith("extended/sources/"):
+            (directory / archive).unlink()
+            snapshot["extended"]["archives"].remove(archive)
+    path.write_text(yaml.safe_dump(snapshot | recorded))
+
+
 @pytest.fixture
 def live(monkeypatch: pytest.MonkeyPatch) -> Sources:
     reader = Sources()
@@ -131,14 +142,7 @@ def test_cli_update_reports_the_parent_and_sources_read_without_their_archives(
     live: Sources, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     parent = initialize(tmp_path / "legacy")
-    path = parent.directory / "tasks.yaml"
-    snapshot = yaml.safe_load(path.read_bytes())
-    for archive in list(snapshot["extended"]["archives"]):
-        if archive.startswith("extended/sources/"):
-            (parent.directory / archive).unlink()
-            snapshot["extended"]["archives"].remove(archive)
-    snapshot["expected_parent"] = "0123456789abcdef0123456789abcdef"
-    path.write_text(yaml.safe_dump(snapshot))
+    _drop_source_archives(parent.directory, expected_parent="0123456789abcdef0123456789abcdef")
     live.tasks[30] = [box("new.jpg", "new", 30)]
     output = tmp_path / "next"
     capsys.readouterr()
@@ -151,6 +155,38 @@ def test_cli_update_reports_the_parent_and_sources_read_without_their_archives(
     assert shown.endswith(
         f"Родительская версия ClearML: 0123456789abcdef0123456789abcdef\nОбновлённый черновик: {output}\n"
     )
+
+
+@pytest.mark.parametrize("expired", [False, True])
+def test_cli_update_reports_whether_the_previous_csv_version_was_still_readable(
+    live: Sources, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], *, expired: bool
+) -> None:
+    version, gone = "v1", False
+    unversioned, read = live.inspect, live.read
+
+    def inspect(source: ManagedSource) -> ObservedSource:
+        observed = unversioned(source)
+        if isinstance(observed, ObservedObject) and observed.uri == FIRST:
+            return observed.model_copy(update={"version_id": version})
+        return observed
+
+    def read_version(source: ObservedSource, task_id: int | None = None) -> tuple[ObservedSource, pd.DataFrame]:
+        if gone and isinstance(source, ObservedObject) and source.version_id == "v1":
+            raise ManagedDatasetError("S3 no longer serves this version.")
+        return read(source, task_id)
+
+    monkeypatch.setattr(live, "inspect", inspect)
+    monkeypatch.setattr(live, "read", read_version)
+    parent = initialize(tmp_path / "legacy")
+    _drop_source_archives(parent.directory)
+    version, gone = "v2", expired
+    output = tmp_path / "next"
+    capsys.readouterr()
+    main(["dataset", "update", "--from-dir", str(parent.directory), "--output", str(output)])
+    shown = capsys.readouterr().out
+    outcome = "0/1 · failed" if expired else "1/1 · finished"
+    assert f"Чтение предыдущей версии CSV {FIRST} · {outcome}" in shown
+    assert shown.endswith(f"Обновлённый черновик: {output}\n")
 
 
 def test_new_winner_restores_image_and_repartitions_older_rows(live: Sources, tmp_path: Path) -> None:

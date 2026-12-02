@@ -204,14 +204,14 @@ class IncrementalFetch:
             old = self.before.sources[index]
             if not isinstance(old, ObservedObject) or not old.version_id:
                 continue
-            with self.phase(f"Чтение предыдущей версии CSV {old.uri}", 1) as advance:
-                try:
+            try:
+                with self.phase(f"Чтение предыдущей версии CSV {old.uri}", 1) as advance:
                     _, rows = self.reader.read(old)
-                except ManagedDatasetError:
-                    # An expired version cannot establish ownership of a taskless row.
-                    continue
-                advance()
-                history[index] = partition_source(old, rows, index, raw=False, save_tasks=False)
+                    advance()
+            except ManagedDatasetError:
+                # An expired version cannot establish ownership of a taskless row. Its stage ends as failed.
+                continue
+            history[index] = partition_source(old, rows, index, raw=False, save_tasks=False)
         return history
 
     def _result(
