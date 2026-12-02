@@ -305,3 +305,18 @@ def test_get_names_the_retired_layout_of_an_earlier_version(dataset_service: _Da
 
     assert downloaded == []
     assert not target.exists()
+
+
+def test_get_does_not_call_a_standalone_bundle_version_a_retired_layout(
+    dataset_service: _DatasetService, tmp_path: Path
+) -> None:
+    version = dataset_service.versions["old"]
+    version.files = ("dataset.csv", "dataset.yaml", "tasks.yaml", "sources.tar.gz")
+    target = tmp_path / "checkout"
+
+    with pytest.raises(Cveta2Error) as refused:
+        ManagedDataset.get(_REFERENCE, output=target)
+
+    assert "missing managed payload files: snapshot.yaml, tasks.csv, classes.yaml." in str(refused.value)
+    assert "retired" not in str(refused.value)
+    assert not target.exists()

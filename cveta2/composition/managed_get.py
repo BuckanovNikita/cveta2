@@ -6,7 +6,12 @@ from typing import TYPE_CHECKING
 from cveta2.adapters.clearml.bundle import ClearMLStore
 from cveta2.adapters.execution.progress import phase
 from cveta2.adapters.files.managed import payload_paths, read_metadata, read_snapshot, resolve_directory
-from cveta2.adapters.files.managed_archives import ROOT_FILES, read_managed_csv, read_payload_bytes
+from cveta2.adapters.files.managed_archives import (
+    PARTITION_ARCHIVES,
+    ROOT_FILES,
+    read_managed_csv,
+    read_payload_bytes,
+)
 from cveta2.adapters.files.managed_checkout import (
     copy_checkout_file,
     staged_directory,
@@ -43,7 +48,7 @@ def _restore(pinned: "PinnedClearMLDataset", output: Path) -> None:
         with phase(f"Состав версии ClearML {pinned.receipt.version_id}"):
             advertised = pinned.manifest()
             missing = [filename for filename in ROOT_FILES if filename not in advertised]
-            if missing and "tasks.yaml" in advertised:
+            if missing and {"tasks.yaml", *PARTITION_ARCHIVES} <= set(advertised):
                 raise ManagedDatasetError(
                     "This ClearML version uses the retired tasks.yaml layout, which is no longer read. "
                     "Create the dataset again with cveta2 dataset init."
