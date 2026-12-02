@@ -43,7 +43,7 @@ from cveta2.domain.paths import (
 from cveta2.domain.storage import CloudStorageInfo, DownloadStats
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Iterable, Sequence
     from pathlib import Path
     from typing import Self
 
@@ -670,18 +670,25 @@ class S3Syncer:
         syncer._store = store  # noqa: SLF001 - this factory owns the new instance
         return syncer
 
-    def sync(self, cs_info: "CloudStorageInfo") -> "DownloadStats":
+    def sync(
+        self, cs_info: "CloudStorageInfo", *, on_listed: "Callable[[Iterable[str]], None] | None" = None
+    ) -> "DownloadStats":
         """List all objects under *cs_info* prefix and download missing ones.
 
         Returns counters of downloaded / cached / copied / failed files.
+        The optional observer receives the exact keys before any destination checks or transfers.
         """
         with s3_operation("синхронизация", cs_info.bucket, cs_info.prefix):
-            return self._sync(cs_info)
+            return self._sync(cs_info, on_listed)
 
-    def _sync(self, cs_info: "CloudStorageInfo") -> "DownloadStats":
+    def _sync(
+        self, cs_info: "CloudStorageInfo", on_listed: "Callable[[Iterable[str]], None] | None"
+    ) -> "DownloadStats":
         """List and download the objects missing locally; see :meth:`sync`."""
         s3 = make_s3_client(cs_info.endpoint_url or None)
         objects = list_s3_objects(s3, cs_info.bucket, cs_info.prefix)
+        if on_listed is not None:
+            on_listed(key for key, _ in objects)
         if not objects:
             logger.info(f"Нет объектов в s3://{cs_info.bucket}/{cs_info.prefix}")
             return DownloadStats(total=0)

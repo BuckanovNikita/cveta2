@@ -443,11 +443,14 @@ def test_publication_quarantines_images_with_unresolvable_cache_references(
     sibling = project_cache / "images-other" / "wrong.jpg"
     sibling.parent.mkdir()
     Image.new("RGB", (40, 40)).save(sibling)
+    Image.new("RGB", (40, 40)).save(project_cache / "reformatted.jpg")
     corrupt = project_cache / "corrupt.jpg"
     corrupt.write_bytes(b"not an image")
     additions = [
         base | {"image_name": "outside.jpg", "image_path": str(outside)},
         base | {"image_name": "wrong.jpg", "image_path": "", "s3_image_path": "s3://bucket/images-other/wrong.jpg"},
+        base
+        | {"image_name": "reformatted.jpg", "image_path": "", "s3_image_path": "s3://bucket/images/re\nformatted.jpg"},
         base | {"image_name": "corrupt.jpg", "image_path": str(corrupt)},
     ]
     pd.concat([rows, pd.DataFrame(additions)], ignore_index=True).to_csv(csv, index=False)
@@ -460,7 +463,7 @@ def test_publication_quarantines_images_with_unresolvable_cache_references(
     result = ManagedDataset.open(directory).verify(for_publish=True)
 
     assert result.ready, result.blockers
-    assert result.changes.quarantined_images == ("corrupt.jpg", "outside.jpg", "wrong.jpg")
+    assert result.changes.quarantined_images == ("corrupt.jpg", "outside.jpg", "reformatted.jpg", "wrong.jpg")
     assert s3.get_calls == []
 
 
@@ -501,6 +504,43 @@ def test_publication_reports_same_key_on_different_endpoints_as_ambiguous(
     assert result.changes.quarantined_images == ("duplicate.jpg",)
     report = json.loads(result.report_path.read_bytes())
     assert any(issue["code"] == "media_ambiguous" for issue in report["issues"])
+
+
+@pytest.mark.parametrize("listed_requested_key", [False, True])
+def test_publication_does_not_confuse_s3_keys_with_the_same_cache_destination(
+    draft: tuple[Path, list[str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, listed_requested_key: bool
+) -> None:
+    directory, _ = draft
+    csv = directory / "dataset.csv"
+    rows = pd.read_csv(csv)
+    base = rows.iloc[0].to_dict()
+    image = Path(base["image_path"])
+    cache_path = image.parent / "full" / "duplicate.jpg"
+    cache_path.parent.mkdir()
+    cache_path.write_bytes(image.read_bytes())
+    duplicate = base | {
+        "image_name": "duplicate.jpg",
+        "image_path": "",
+        "split": "test",
+        "s3_image_path": "s3://bucket/full/duplicate.jpg",
+    }
+    pd.concat([rows, pd.DataFrame([duplicate])], ignore_index=True).to_csv(csv, index=False)
+    config = tmp_path / "config-projects.yaml"
+    settings = yaml.safe_load(config.read_bytes())
+    settings["projects"]["steel"]["ignored_prefix"] = "full/alt"
+    config.write_text(yaml.safe_dump(settings))
+    cloud = CloudStorageInfo(id=1, bucket="bucket", prefix="full", endpoint_url="https://s3.example")
+    cvat = FakeCvatApi(LoadedFixtures(ProjectInfo(id=123, name="Steel"), [], [], {}), cloud_storage=cloud)
+    monkeypatch.setattr("cveta2.composition.client.open_sdk_api", lambda *_: nullcontext(cvat))
+    s3 = FakeS3Client({"bucket/full/alt/full/duplicate.jpg": image.read_bytes()})
+    if listed_requested_key:
+        s3.objects["bucket/full/duplicate.jpg"] = image.read_bytes()
+    monkeypatch.setattr("cveta2.adapters.s3.download.make_s3_client", lambda _: s3)
+
+    result = ManagedDataset.open(directory).verify(for_publish=True)
+
+    assert result.ready, result.blockers
+    assert result.changes.quarantined_images == ("duplicate.jpg",)
 
 
 def test_verify_releases_registry_and_media_only_after_waiting_progress(
@@ -575,6 +615,72 @@ def test_preview_resolves_publisher_cache_paths_through_current_project_mirrors(
     assert finalized.images.local_root == [str(path) for path in mirrors]
     copies = pd.read_csv(result.preview_directory / "dataset.csv")
     assert copies["image_path"].tolist() == [str(mirrors[0] / "nested" / name) for name in rows["image_name"]]
+
+
+def test_old_project_directory_does_not_shadow_exact_current_cache_path_or_key(
+    draft: tuple[Path, list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory, _ = draft
+    csv = directory / "dataset.csv"
+    rows = pd.read_csv(csv)
+    current = Path(str(rows.loc[0, "image_path"])).parent
+    previous = current.with_name("Earlier name.123")
+    previous.mkdir()
+    for name in ("train.jpg", "val.jpg"):
+        (previous / name).write_bytes(b"corrupt old copy")
+    rows.loc[1, "image_path"] = ""
+    rows.loc[1, "s3_image_path"] = "s3://bucket/images/val.jpg"
+    rows.to_csv(csv, index=False)
+    cloud = CloudStorageInfo(id=1, bucket="bucket", prefix="images", endpoint_url="https://s3.example")
+    cvat = FakeCvatApi(LoadedFixtures(ProjectInfo(id=123, name="Steel"), [], [], {}), cloud_storage=cloud)
+    monkeypatch.setattr("cveta2.composition.client.open_sdk_api", lambda *_: nullcontext(cvat))
+    monkeypatch.setattr("cveta2.adapters.s3.download.make_s3_client", lambda _: FakeS3Client())
+
+    result = ManagedDataset.open(directory).verify(for_publish=True)
+
+    assert result.ready, result.blockers
+    assert result.preview_directory is not None
+    preview = pd.read_csv(result.preview_directory / "dataset.csv")
+    assert preview["image_path"].tolist() == [str(current / "train.jpg"), str(current / "val.jpg")]
+
+
+def test_publication_reads_real_paths_through_a_shared_cache_root_alias(
+    draft: tuple[Path, list[str]], tmp_path: Path
+) -> None:
+    directory, _ = draft
+    alias = tmp_path / "shared-alias"
+    alias.symlink_to(tmp_path / "shared", target_is_directory=True)
+    config = tmp_path / "config-projects.yaml"
+    settings = yaml.safe_load(config.read_bytes())
+    settings["cache_folders"] = [str(alias)]
+    config.write_text(yaml.safe_dump(settings))
+
+    result = ManagedDataset.open(directory).verify(for_publish=True)
+
+    assert result.ready, result.blockers
+    assert result.preview_directory is not None
+    preview = pd.read_csv(result.preview_directory / "dataset.csv")
+    assert preview["image_path"].tolist() == [
+        str(alias / "images" / "steel" / "Steel.123" / name) for name in ("train.jpg", "val.jpg")
+    ]
+
+
+def test_publication_does_not_sync_project_id_from_a_different_cvat_server(
+    draft: tuple[Path, list[str]], monkeypatch: pytest.MonkeyPatch, capture_logs: list[str]
+) -> None:
+    directory, _ = draft
+    tasks = directory / "tasks.yaml"
+    history = yaml.safe_load(tasks.read_bytes())
+    history["sources"][1]["host"] = "https://snapshot.example"
+    tasks.write_text(yaml.safe_dump(history))
+    cvat = FakeCvatApi(LoadedFixtures(ProjectInfo(id=123, name="Steel"), [], [], {}))
+    monkeypatch.setattr("cveta2.composition.client.open_sdk_api", lambda *_: nullcontext(cvat))
+
+    result = ManagedDataset.open(directory).verify(for_publish=True)
+
+    assert result.ready, result.blockers
+    assert cvat.call_counts["get_project"] == 0
+    assert any("Проект CVAT 123" in line and "отличаются от снимка" in line for line in capture_logs)
 
 
 def test_changed_source_order_requires_a_new_fetch_before_preview(draft: tuple[Path, list[str]]) -> None:

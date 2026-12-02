@@ -16,6 +16,7 @@ from cveta2.adapters.clearml.bundle import ClearMLStore, ManagedPublishRequest
 from cveta2.adapters.config.cache_locations import resolve_cache_locations
 from cveta2.adapters.config.settings import CacheConfig
 from cveta2.adapters.execution.progress import phase
+from cveta2.adapters.files.cache_folders import FolderImageStore
 from cveta2.adapters.files.image_search import cache_project_dirs, cache_project_key
 from cveta2.adapters.files.managed_images import matching_image_roots
 from cveta2.adapters.files.managed_media import inspect_publication_media
@@ -25,6 +26,7 @@ from cveta2.adapters.files.managed_publication import (
     write_publication_preview,
 )
 from cveta2.adapters.files.managed_publish_state import LocalPublishState
+from cveta2.adapters.s3.download import S3Syncer
 from cveta2.adapters.s3.errors import s3_failures_as_errors
 from cveta2.application.ports.managed_publication import PublicationServices, PublishServices
 from cveta2.application.use_cases.managed_publication import preview_publication as preview
@@ -39,7 +41,7 @@ from cveta2.domain.managed.publication import PublicationImageCache
 from cveta2.domain.managed.snapshot import ObservedProject
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Sequence
+    from collections.abc import Callable, Iterable, Iterator, Sequence
     from pathlib import Path
 
     from cveta2.application.ports.cache_folders import CacheFolders
@@ -92,18 +94,28 @@ def _sync_project(
     cache = PublicationImageCache(cache_project_key(relative.parent.name, relative.name), (), None, None)
     if client is None:
         return cache
+    if client.host.rstrip("/") != source.host.rstrip("/") or client.organization != source.organization:
+        logger.warning(f"Проект CVAT {project_id}: текущий сервер или организация отличаются от снимка источника.")
+        return cache
+
+    def record_keys(keys: Iterable[str]) -> None:
+        nonlocal cache
+        cache = replace(cache, listed_keys=frozenset(keys))
+
     try:
         project = client.get_project(project_id)
         relative = project_images_relpath(client.organization or "", project.name, project_id)
-        cache = replace(cache, key=cache_project_key(relative.parent.name, relative.name))
+        cache = replace(cache, current_directory_name=relative.name)
         storage = project_cloud_storage(client, project_id, project.name)
         if storage is None:
             logger.warning(f"Проект CVAT {project_id}: cloud storage не найден — пропускаем синхронизацию.")
             return cache
         ignored_prefix = settings.for_project(project.name, project_id).ignored_prefix
         cache = replace(cache, storage=storage, ignored_prefix=ignored_prefix)
+        store = FolderImageStore(folders, relative)
+        syncer = S3Syncer.for_folders(store, ignored_prefix=ignored_prefix)
         with s3_failures_as_errors():
-            stats = client.sync_project_images_to_folders(project_id, folders, relative, storage, ignored_prefix)
+            stats = syncer.sync(storage, on_listed=record_keys if ignored_prefix else None)
         if stats.failed:
             logger.warning(f"Проект CVAT {project_id}: синхронизация кэша изображений: {stats.summary()}")
     except (Cveta2Error, OSError) as error:

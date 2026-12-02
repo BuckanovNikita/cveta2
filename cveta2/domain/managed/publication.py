@@ -49,6 +49,8 @@ class PublicationImageCache:
     roots: tuple[Path, ...]
     storage: CloudStorageInfo | None
     ignored_prefix: str | None
+    listed_keys: frozenset[str] | None = None
+    current_directory_name: str | None = None
 
 
 @dataclass(frozen=True)
