@@ -11,6 +11,7 @@ import pytest
 
 from cveta2.adapters.execution import progress
 from cveta2.adapters.execution.progress import ProgressEvent, observe_progress, phase
+from cveta2.interfaces import managed_progress
 from cveta2.interfaces.managed_progress import command_progress
 
 _TIMER = re.compile(r"\((\d+\.\d)s\)")
@@ -47,6 +48,9 @@ class Terminal(io.StringIO):
 def hold_terminal(monkeypatch: pytest.MonkeyPatch, stage: str) -> Terminal:
     """Attach stdout to a terminal whose clock advances ten seconds per reading."""
     terminal = Terminal(stage)
+    # The stand-in has no window size, so an inherited one would shorten the watched stage names.
+    monkeypatch.delenv("COLUMNS", raising=False)
+    monkeypatch.delenv("LINES", raising=False)
     monkeypatch.setattr(sys, "stdout", terminal)
     monkeypatch.setattr(progress, "monotonic", count(0, 10).__next__)
     return terminal
@@ -165,17 +169,45 @@ def test_terminal_shows_elapsed_time_while_one_counted_item_is_held(monkeypatch:
 def test_terminal_keeps_the_timer_and_counter_of_a_long_stage_on_a_narrow_screen(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    uri = "s3://example-bucket/" + "annotations/" * 12 + "extra.csv"
+    terminal = hold_terminal(monkeypatch, "Чтение CSV s3://example-bucket")
     monkeypatch.setenv("COLUMNS", "80")
     monkeypatch.setenv("LINES", "24")
-    uri = "s3://example-bucket/" + "annotations/" * 12 + "extra.csv"
-    terminal = hold_terminal(monkeypatch, "s3://example-bucket")
-    with observe_progress(interval=0.01), command_progress(), phase("update"), phase("sources", 3) as advance:
+    with (
+        observe_progress(interval=0.01),
+        command_progress(),
+        phase(f"Обновление {uri}"),
+        phase("sources", 3) as advance,
+    ):
         advance()
         with phase(f"Чтение CSV {uri}"):
             assert terminal.updated.wait(3)
             frames = terminal.frames()
-    assert all(len(frame) < 80 for frame in frames)
     assert all("1/3" in frame and _TIMER.search(frame) for frame in frames)
+    assert all(len(row) < 80 for redraw in terminal.getvalue().split("\r") for row in redraw.rstrip().splitlines())
+
+
+def test_terminal_reporting_zero_columns_keeps_the_whole_stage_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    terminal = hold_terminal(monkeypatch, "Проверка управляемого датасета")
+    # tqdm reads the width of a stream without a window as COLUMNS - 1.
+    monkeypatch.setenv("COLUMNS", "1")
+    monkeypatch.setenv("LINES", "24")
+    with observe_progress(interval=0.01), command_progress(), phase("Проверка управляемого датасета"):
+        assert terminal.updated.wait(3)
+
+
+def test_terminal_restores_a_stage_with_the_time_its_inner_step_took(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = 0.0
+    terminal = Terminal("tasks")
+    monkeypatch.delenv("COLUMNS", raising=False)
+    monkeypatch.setattr(sys, "stdout", terminal)
+    monkeypatch.setattr(managed_progress, "monotonic", lambda: now)
+    with command_progress(), phase("update"), phase("tasks", 4):
+        with phase("download"):
+            now = 60.0
+        restored = terminal.getvalue().split("\r")[-1]
+    assert "tasks (60.0s)" in restored
+    assert "0/4" in restored
 
 
 @pytest.mark.parametrize("interactive", [False, True])

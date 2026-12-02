@@ -45,7 +45,8 @@ def _active_stage(stack: list[tuple[ProgressEvent, float]]) -> ProgressEvent:
 def _label(active: ProgressEvent, width: int | None) -> str:
     """Shorten a long stage name so that its timer and counter stay on the screen."""
     timer = f" ({active.elapsed:.1f}s)"
-    if width is None:
+    if not width:
+        # A stream or a terminal without a window size gives no limit to fit.
         return active.stage + timer
     counter = 0 if active.total is None else len(f": 100%|| {active.total}/{active.total}") + _BAR_WIDTH
     room = max(width - len(timer) - counter, 1)
@@ -104,7 +105,8 @@ class _TerminalLine:
             return
         active = _active_stage(self.stack)
         if self.bar is None:
-            self.bar = tqdm(file=self.stream, leave=False, dynamic_ncols=True, bar_format="{desc}", desc=active.stage)
+            # The bar starts empty: tqdm would draw a given name before it is shortened to the screen.
+            self.bar = tqdm(file=self.stream, leave=False, dynamic_ncols=True, bar_format="{desc}")
         _refresh(self.bar, active, advanced=event.status == "advanced")
 
     def close(self) -> None:
