@@ -311,7 +311,7 @@ def _subdirectories(directory: Path) -> list[Path]:
     return sorted(found)
 
 
-def _project_key(organization: str, project: str) -> str:
+def cache_project_key(organization: str, project: str) -> str:
     """Return what identifies the CVAT project of the directory ``<organization>/<project>``.
 
     A project directory is named ``<name>.<ID>``, and a rename in CVAT leaves
@@ -340,7 +340,7 @@ def cache_project_dirs(images_root: Path) -> list[tuple[str, Path]]:
         _warn_unreadable(images_root, _link_error())
         return []
     return [
-        (_project_key(organization.name, project.name), project)
+        (cache_project_key(organization.name, project.name), project)
         for organization in _subdirectories(images_root)
         for project in _subdirectories(organization)
     ]

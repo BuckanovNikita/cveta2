@@ -26,13 +26,6 @@ from cveta2.domain.bundle.models import (
     UploadError,
 )
 from cveta2.domain.bundle.preparation import PUBLISHED_NAMES, SOURCE_NAMES, MissingDecisions, PrepareOptions
-from cveta2.domain.managed.models import (
-    ClearMLDestination,
-    CvatIdentity,
-    DatasetDefinition,
-    ManagedMetadata,
-    SourceDefinition,
-)
 from cveta2.domain.verification.models import DatasetInputError
 from tests.bundle.conftest import API_URL, DATASET, PROJECT, Scenario, Store, api_class, write_draft
 
@@ -65,13 +58,12 @@ def _splits(path: Path) -> dict[str, str]:
     return dict(zip(frame["image_name"], frame["split"], strict=True))
 
 
-def _set_parent(  # noqa: PLR0913 - keyword-only parent facts of one test setup.
+def _set_parent(
     store: Store,
     tmp_path: Path,
     *,
     classes: dict[str, ClassInfo] | None = None,
     images: ImageRoots | None = None,
-    managed: ManagedMetadata | None = None,
     published_rows: str | None = None,
 ) -> None:
     """Make the store's latest version of the scenario's destination a parent with these facts."""
@@ -79,7 +71,6 @@ def _set_parent(  # noqa: PLR0913 - keyword-only parent facts of one test setup.
         api_url=API_URL,
         classes=classes or {"cat": ClassInfo(prod_id=7)},
         images=images or ImageRoots(),
-        managed=managed,
     )
     path = tmp_path / "parent.yaml"
     path.write_text(yaml.safe_dump(metadata.model_dump(mode="json"), sort_keys=False), encoding="utf-8")
@@ -124,7 +115,6 @@ def test_bundle_layout_has_archive_and_no_preparation_record(scenario: Scenario,
     assert report["dropped_local_roots"] == []
     assert report["split_prefilled"] == 0
     assert upload_dataset(prepared, services).dataset_id == "child"
-    assert store.files == PUBLISHED_NAMES
     assert set(store.published) == set(PUBLISHED_NAMES)
     assert {p.name: p.read_bytes() for p in source.iterdir()} == original
 
@@ -286,24 +276,6 @@ def test_missing_draft_local_root_without_rows_is_skipped(
     assert "/nonexistent/root" not in yaml.safe_load((prepared / "dataset.yaml").read_text())["images"]["local_root"]
     assert result.dropped_local_roots == ()
     assert len([m for m in capture_logs if "/nonexistent/root" in m]) == 1
-
-
-def test_managed_parent_is_refused_at_preparation(scenario: Scenario, tmp_path: Path) -> None:
-    source, options, services, store, _classes = scenario
-    managed = ManagedMetadata(
-        name="demo",
-        definition_hash="0" * 64,
-        definition=DatasetDefinition(
-            sources=[SourceDefinition(name="cvat", type="cvat", project="demo")],
-            clearml=ClearMLDestination(project=PROJECT, dataset=DATASET),
-            api_url=API_URL,
-        ),
-        cvat=CvatIdentity(host="https://cvat.example.org"),
-    )
-    _set_parent(store, tmp_path, managed=managed)
-    with pytest.raises(UploadError, match=r"parent-id.*управляем"):
-        prepare_dataset(source, tmp_path / "prepared", options, services)
-    assert not (tmp_path / "prepared").exists()
 
 
 def test_empty_split_prepares_payload_with_pending(scenario: Scenario, tmp_path: Path) -> None:
@@ -592,10 +564,8 @@ def test_private_stage_is_removed_on_publication_failure(
         _parent: str | None,
         directory: Path,
         *,
-        files: tuple[str, ...],
         output_uri: str | None = None,
     ) -> Publication:
-        assert files
         assert output_uri is None
         stages.append(directory)
         assert directory.is_dir()

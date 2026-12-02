@@ -37,19 +37,14 @@ def test_request_timeout_must_be_finite_and_non_negative(value: float | None) ->
             CvatConfig(request_timeout=value)
 
 
-def test_selected_config_credential_hint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    selected = tmp_path / "selected.yaml"
-    selected.write_text("cvat:\n  host: https://cvat.example\n")
-    monkeypatch.setenv("CVETA2_CONFIG", str(tmp_path / "ambient.yaml"))
-    with pytest.raises(MissingCredentialsError) as error:
-        CvatConfig.load(selected).require_credentials()
-    assert str(selected) in str(error.value)
-    assert "ambient.yaml" not in str(error.value)
+def test_missing_credentials_point_to_verified_setup(tmp_path: Path) -> None:
+    with pytest.raises(MissingCredentialsError, match="cveta2 setup"):
+        CvatConfig.load(tmp_path / "selected.yaml").require_credentials()
 
 
 def test_cli_typed_config_has_no_traceback(tmp_path: Path) -> None:
     cfg = tmp_path / "bad.yaml"
-    cfg.write_text("cvat:\n  host: https://cvat.example\n  request_timeout: -1\n")
+    cfg.write_text("schema_version: 2\nglobal_config: team.yaml\ncvat: {password: [1, 2]}\n")
     result = subprocess.run(  # noqa: S603 - fixed module with isolated arguments
         [
             sys.executable,
@@ -68,7 +63,7 @@ def test_cli_typed_config_has_no_traceback(tmp_path: Path) -> None:
     )
     assert result.returncode != 0
     assert "Traceback" not in result.stderr
-    assert "request_timeout" in result.stderr
+    assert "CVAT" in result.stderr
 
 
 @pytest.mark.parametrize(
@@ -91,7 +86,7 @@ def test_malformed_yaml_reports_location_without_credential_values(
     message = str(caught.value)
     assert str(config) in message
     assert category in message
-    assert f"строка {line}, столбец {column}" in message
+    assert f"line {line}, column {column}" in message
     assert "DO_NOT_LOG_SECRET" not in message
     assert "password" not in message
     assert isinstance(caught.value.__cause__, yaml.YAMLError)
@@ -108,7 +103,7 @@ def test_malformed_yaml_reports_location_without_credential_values(
                 context="DO_NOT_LOG_SECRET",
                 context_mark=Mark("DO_NOT_LOG_SECRET", 0, 4, 6, None, 0),
             ),
-            ", строка 5, столбец 7",
+            ", line 5, column 7",
         ),
     ],
     ids=["unmarked", "missing-marks", "context-mark-only"],
@@ -126,7 +121,7 @@ def test_yaml_diagnostic_uses_only_category_and_available_location(
     with pytest.raises(Cveta2Error) as caught:
         CvatConfig.from_file(config)
 
-    assert str(caught.value) == (f"Ошибка чтения YAML-конфигурации {config}: {type(error).__name__}{location}.")
+    assert str(caught.value) == (f"Cannot read configuration {config}: {type(error).__name__}{location}")
     assert caught.value.__cause__ is error
 
 
@@ -148,7 +143,7 @@ def test_cli_malformed_config_omits_credential_values(tmp_path: Path) -> None:
 
     assert result.returncode != 0
     assert str(config) in result.stderr
-    assert "строка 3, столбец 1" in result.stderr
+    assert "line 3, column 1" in result.stderr
     assert "Traceback" not in result.stderr
     assert "DO_NOT_LOG_SECRET" not in result.stdout + result.stderr
 
@@ -205,8 +200,8 @@ def test_doctor_optional_failure_succeeds(monkeypatch: pytest.MonkeyPatch) -> No
 @pytest.mark.parametrize(("credentials", "code"), [(True, 0), (False, 1)])
 def test_doctor_subprocess_exit_contract(tmp_path: Path, code: int, *, credentials: bool) -> None:
     config = tmp_path / "doctor.yaml"
-    config.write_text(
-        "cvat:\n  host: https://cvat.example\n" + ("  username: user\n  password: pass\n" if credentials else "")
+    write_split_config_yaml(
+        config, project_ids={}, cvat={"username": "user", "password": "pass"} if credentials else {}
     )
     environment = {
         **os.environ,
@@ -263,37 +258,9 @@ def test_invalid_environment_timeout_rejected(monkeypatch: pytest.MonkeyPatch, r
         CvatConfig.from_env()
 
 
-def test_doctor_malformed_optional_image_cache_subprocess(tmp_path: Path) -> None:
-    config = tmp_path / "doctor.yaml"
-    config.write_text(
-        "cvat:\n  host: https://cvat.example\n  username: user\n  password: pass\nimage_cache:\n  project: 123\n"
-    )
-    environment = {
-        **os.environ,
-        "CVETA2_CONFIG": str(config),
-        "AWS_EC2_METADATA_DISABLED": "true",
-        "AWS_SHARED_CREDENTIALS_FILE": str(tmp_path / "absent"),
-        "AWS_CONFIG_FILE": str(tmp_path / "absent-config"),
-        "CVAT_USERNAME": "",
-        "CVAT_PASSWORD": "",
-    }
-    result = subprocess.run(
-        [sys.executable, "-m", "cveta2.cli", "doctor"],
-        env=environment,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=20,
-    )
-    assert result.returncode == 0
-    assert "Traceback" not in result.stderr
-    assert "image_cache" in result.stderr
-    assert "необязательная" in result.stderr
-
-
 def test_doctor_optional_validation_failure_subprocess(tmp_path: Path) -> None:
     config = tmp_path / "doctor.yaml"
-    config.write_text("cvat:\n  host: https://cvat.example\n  username: user\n  password: pass\n")
+    write_split_config_yaml(config, project_ids={}, cvat={"username": "user", "password": "pass"})
     script = """
 from cveta2.adapters.config.settings import ImageCacheConfig
 from cveta2.interfaces.cli import main
@@ -335,28 +302,23 @@ def test_unreadable_personal_config_is_a_typed_cli_error(
     config.write_text("cvat:\n  host: https://cvat.example\n  password: DO_NOT_LOG_SECRET\n")
     target = config if locked == "file" else config.parent
     target.chmod(0)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.delenv("CVETA2_NO_INTERACTIVE", raising=False)
     monkeypatch.setenv("CVETA2_CONFIG", str(config))
     try:
         with pytest.raises(SystemExit) as exit_info:
-            CliApp().run(["setup", "--list"])
+            CliApp().run(["setup"])
     finally:
         target.chmod(0o700)
     assert str(config) in str(exit_info.value.code)
     assert "DO_NOT_LOG_SECRET" not in str(exit_info.value.code)
 
 
-def test_unwritable_personal_config_keeps_the_os_error_as_cause(tmp_path: Path) -> None:
-    directory = tmp_path / "locked"
-    directory.mkdir()
-    config = directory / "config.yaml"
-    directory.chmod(0o500)
-    try:
-        with pytest.raises(Cveta2Error) as caught:
-            CvatConfig(host="https://cvat.example", username="u", password="p").save_to_file(config)
-    finally:
-        directory.chmod(0o700)
-    assert str(config) in str(caught.value)
-    assert isinstance(caught.value.__cause__, PermissionError)
+def test_direct_credential_save_requires_verified_setup(tmp_path: Path) -> None:
+    config = tmp_path / "personal.yaml"
+    with pytest.raises(Cveta2Error, match="cveta2 setup"):
+        CvatConfig(host="https://cvat.example", username="u", password="p").save_to_file(config)
+    assert not config.exists()
 
 
 @pytest.mark.parametrize(
@@ -374,7 +336,9 @@ def test_shared_yaml_diagnostics_name_the_file_and_location(
     shared = tmp_path / "shared.yaml"
     shared.write_text(document, encoding="utf-8")
     personal = tmp_path / "personal.yaml"
-    personal.write_text(f"schema_version: 1\nglobal_config: {shared}\n", encoding="utf-8")
+    personal.write_text(
+        f"schema_version: 2\nglobal_config: {shared}\ncvat: {{username: user, password: pass}}\n", encoding="utf-8"
+    )
 
     with pytest.raises(Cveta2Error) as caught:
         CvatConfig.load(personal)
@@ -391,7 +355,7 @@ def test_missing_host_names_the_selected_config(tmp_path: Path, monkeypatch: pyt
     from cveta2.interfaces.commands._helpers import require_host
 
     selected = tmp_path / "selected.yaml"
-    selected.write_text("cvat:\n  username: user\n", encoding="utf-8")
+
     monkeypatch.setenv("CVETA2_CONFIG", str(tmp_path / "ambient.yaml"))
 
     with pytest.raises(MissingHostError) as caught:

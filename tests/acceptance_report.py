@@ -12,11 +12,7 @@ if TYPE_CHECKING:
     import pytest
 
 REQUIRED = (
-    "tests/integration/test_managed_dataset.py::test_live_mixed_sources_publish_exact_payload_and_reuse_completed_tasks",
-    "tests/integration/test_managed_dataset.py::test_live_packaged_dataset_fetch[normal]",
-    "tests/integration/test_managed_dataset.py::test_live_packaged_dataset_fetch[ignored-tasks]",
-    "tests/integration/test_managed_dataset.py::test_live_packaged_dataset_fetch[invalid-source]",
-    "tests/integration/test_live_from_cvat.py",
+    "tests/integration/test_live_setup_attachment.py",
     "tests/integration/test_live_shared_cache.py",
 )
 _reports: dict[str, dict[str, str]] = {}

@@ -4,8 +4,7 @@ import pytest
 from pydantic import ValidationError
 
 from cveta2.domain.bundle.models import ApiClass, ClassInfo, DatasetMetadata, ImageRoots
-from cveta2.domain.class_registry import registry_fingerprint
-from cveta2.domain.managed.models import ClearMLDestination
+from cveta2.domain.configuration.models import ClearMLDestination
 
 
 @pytest.mark.parametrize("enabled", ["techClass", "isPeriodical", "isCritical"])
@@ -30,7 +29,7 @@ def test_registry_aliases_preserve_external_records(enabled: str) -> None:
     assert ApiClass.model_validate_json(parsed.model_dump_json()) == parsed
 
 
-def test_missing_registry_flags_read_as_false_and_hash_like_explicit_false() -> None:
+def test_missing_registry_flags_read_as_false() -> None:
     explicit = {
         "id": 626,
         "number": 102,
@@ -46,7 +45,7 @@ def test_missing_registry_flags_read_as_false_and_hash_like_explicit_false() -> 
 
     assert (parsed.tech_class, parsed.is_periodical, parsed.is_critical) == (False, False, False)
     assert parsed.model_dump(mode="json") == explicit
-    assert registry_fingerprint([parsed]) == registry_fingerprint([ApiClass.model_validate(explicit)])
+    assert parsed == ApiClass.model_validate(explicit)
 
 
 @pytest.mark.parametrize("flag", ["techClass", "isPeriodical", "isCritical"])

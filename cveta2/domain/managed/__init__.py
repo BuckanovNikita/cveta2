@@ -1,1 +1,1 @@
-"""Managed dataset definitions and pure source policies."""
+"""Portable managed dataset definitions and source evidence."""

@@ -1466,8 +1466,8 @@ class Session:
                 what="initializing the seeded runner configuration",
             )
             self.validate_services(runner=True)
-            result = kubectl("-n", self.namespace, "exec", "deployment/runner", "--", "cveta2", "dataset", "list")
-            if result.returncode or "managed" not in result.stdout:
+            result = kubectl("-n", self.namespace, "exec", "deployment/runner", "--", "cveta2", "doctor")
+            if result.returncode:
                 fail(f"installed CLI could not load the generated configuration in {self.namespace}.")
         self.validate_services()
         log(f"Session {self.namespace} is ready:")

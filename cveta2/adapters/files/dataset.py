@@ -71,7 +71,7 @@ def read_dataset_csv(
     return df
 
 
-def _first_holder(directories: Sequence[Path], local_rel: str, *, original: str) -> str | None:
+def first_image_holder(directories: Sequence[Path], local_rel: str, *, original: str) -> str | None:
     """Name *local_rel* in the first of *directories* that holds it as a regular file this user can read.
 
     The path keeps the spelling of the directory and is not resolved, so one
@@ -112,7 +112,7 @@ def populate_record_paths(
 
     One directory gives the resolved path of the existing file.  Several
     directories give the path in the first of them that holds the file,
-    spelled as that directory was given (see :func:`_first_holder`).
+    spelled as that directory was given (see :func:`first_image_holder`).
 
     Records are per annotation, not per image, so an image carrying ten
     boxes used to cost ten identical ``exists``/``resolve`` pairs.  They are
@@ -133,7 +133,7 @@ def populate_record_paths(
                     local = _confined_destination(images_dir, local_rel, original=frame_ref)
                     resolved[local_rel] = str(local.resolve()) if local.exists() else None
                 else:
-                    resolved[local_rel] = _first_holder(images_dir, local_rel, original=frame_ref)
+                    resolved[local_rel] = first_image_holder(images_dir, local_rel, original=frame_ref)
             found = resolved[local_rel]
             if found is not None:
                 record.image_path = found

@@ -46,13 +46,17 @@ spec:
         env:
         - name: INTEGRATION_RUN_TAG
           valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
-        - {name: CVAT_HOST, value: "http://cvat-backend-service:8080"}
+        - {name: INTEGRATION_CVAT_HOST, value: "http://cvat-backend-service:8080"}
         - name: CVAT_USERNAME
           valueFrom: {secretKeyRef: {name: cvat-user, key: username}}
         - name: CVAT_PASSWORD
           valueFrom: {secretKeyRef: {name: cvat-user, key: password}}
-        - name: CVAT_ORGANIZATION
+        - name: INTEGRATION_CVAT_ORGANIZATION
           valueFrom: {secretKeyRef: {name: cvat-user, key: organization}}
+        - {name: CVAT_HOST, value: "https://unreachable.invalid"}
+        - {name: CVAT_ORGANIZATION, value: obsolete}
+        - {name: CVETA2_PROJECT_CONFIG, value: /workspace/missing.yaml}
+        - {name: CVETA2_CLEARML, value: obsolete}
         - {name: CVETA2_CONFIG, value: /workspace/personal.yaml}
         - {name: CVETA2_GLOBAL_CONFIG, value: /workspace/global.yaml}
         - {name: CLASS_API_URL, value: "http://class-api:8080/classes.json"}

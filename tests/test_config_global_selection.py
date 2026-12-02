@@ -5,10 +5,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from cveta2.adapters.config.project import project_config_path, read_config
-from cveta2.domain.managed.models import ManagedError
-from cveta2.interfaces.commands.setup import run_setup
-from tests.helpers import parse_cli_args
+from cveta2.adapters.config.project import project_config_path
+from cveta2.domain.configuration.models import ConfigurationError
 
 
 def _write(path: Path, data: dict[str, object]) -> Path:
@@ -24,20 +22,19 @@ def _global(path: Path) -> Path:
             "schema_version": 1,
             "cvat": {"host": "https://cvat.example", "organization": "team"},
             "projects": {"main": {"id": 7, "name": "Main project"}},
-            "datasets": {},
         },
     )
 
 
 def _personal(path: Path, **keys: str) -> Path:
-    return _write(path, {"schema_version": 1, "cvat": {"username": "alice"}, **keys})
+    return _write(path, {"schema_version": 2, "cvat": {"username": "alice", "password": "pass"}, **keys})
 
 
 def test_new_spellings_select_the_global_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     flag = _global(tmp_path / "flag.yaml")
     env = _global(tmp_path / "env.yaml")
     key = _global(tmp_path / "team" / "key.yaml")
-    cfg = _write(tmp_path / "personal.yaml", {"cvat": {"username": "alice"}})
+    cfg = tmp_path / "personal.yaml"
 
     assert project_config_path(cfg, flag) == flag.resolve()
 
@@ -62,28 +59,13 @@ def test_precedence_flag_then_env_then_key(tmp_path: Path, monkeypatch: pytest.M
     assert project_config_path(cfg) == key.resolve()
 
 
-def test_attachment_writes_global_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    new = _global(tmp_path / "new.yaml")
-    cfg = _write(tmp_path / "personal.yaml", {"cvat": {"username": "alice"}})
-    monkeypatch.setenv("CVETA2_NO_INTERACTIVE", "true")
-
-    run_setup(parse_cli_args("setup", "--config", str(cfg), "--global-config", str(new)))
-
-    assert read_config(cfg) == {
-        "cvat": {"username": "alice"},
-        "schema_version": 1,
-        "global_config": str(new.resolve()),
-    }
-
-
-def test_a_versioned_personal_file_without_a_reference_names_the_key_and_the_command(
+def test_a_versioned_personal_file_without_a_reference_names_setup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("CVETA2_GLOBAL_CONFIG", raising=False)
     cfg = _personal(tmp_path / "personal.yaml")
 
-    with pytest.raises(ManagedError) as caught:
+    with pytest.raises(ConfigurationError) as caught:
         project_config_path(cfg)
 
-    assert "global_config" in str(caught.value)
-    assert "cveta2 setup --global-config PATH" in str(caught.value)
+    assert "cveta2 setup" in str(caught.value)

@@ -10,8 +10,8 @@ from detection_dataset_contract import SCHEMA_VERSION
 from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
 
 from cveta2.domain.class_registry import ApiClass as ApiClass  # noqa: PLC0414 - preserve the existing model import.
+from cveta2.domain.configuration.models import ClearMLDestination, has_url_userinfo
 from cveta2.domain.errors import Cveta2Error
-from cveta2.domain.managed.models import ClearMLDestination, ManagedMetadata, ManagedSnapshot, has_url_userinfo
 from cveta2.domain.verification.models import ValidationResult
 
 
@@ -58,7 +58,6 @@ class DatasetMetadata(BaseModel):
     api_url: str
     classes: dict[str, ClassInfo]
     images: ImageRoots = Field(default_factory=ImageRoots)
-    managed: ManagedMetadata | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @field_validator("schema_version")
     @staticmethod
@@ -101,7 +100,6 @@ class TaskManifest(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
     included: list[int]
     obsolete: list[int]
-    managed: ManagedSnapshot | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 @dataclass(frozen=True)
@@ -167,16 +165,3 @@ class Publication:
 
     dataset_id: str
     version: str | None
-
-
-@dataclass(frozen=True)
-class UploadRequest:
-    """Source and explicit bundle publication choices."""
-
-    source: Path
-    project: str
-    dataset_name: str | None = None
-    api_url: str | None = None
-    local_roots: tuple[str, ...] = ()
-    s3_roots: tuple[str, ...] = ()
-    output_dir: Path | None = None

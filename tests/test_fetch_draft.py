@@ -14,7 +14,7 @@ from cveta2.application.use_cases.fetch_draft import DraftServices, write_fetch_
 from cveta2.domain.bundle.draft import DatasetDraft, build_draft
 from cveta2.domain.bundle.models import UploadError
 from cveta2.domain.class_registry import ApiClass
-from cveta2.domain.managed.models import ClearMLDestination, PublicationSettings
+from cveta2.domain.configuration.models import ClearMLDestination, PublicationSettings
 from cveta2.domain.storage import CloudStorageInfo
 
 STORAGE = CloudStorageInfo(id=1, bucket="my-bucket", prefix="images", endpoint_url="http://minio:9000")
@@ -129,13 +129,13 @@ def test_known_settings_write_draft_without_gap_warnings(tmp_path: Path, capture
     assert capture_logs == []
 
 
-def test_missing_publication_warns_with_setup_command(tmp_path: Path, capture_logs: list[str]) -> None:
+def test_missing_publication_names_the_team_setting_and_verify(tmp_path: Path, capture_logs: list[str]) -> None:
     classes = FakeClassApi()
 
     draft = write(tmp_path, publication=None, storage=None, classes=classes)
 
     (warning,) = capture_logs
-    assert "cveta2 setup --global --project 'Retail shelves'" in warning
+    assert "publication" in warning
     assert "cveta2 verify" in warning
     assert draft.clearml is None
     assert draft.api_url is None
@@ -153,7 +153,7 @@ def test_missing_publication_keeps_the_storage_output_uri(tmp_path: Path, captur
     assert yaml.safe_load((tmp_path / "dataset.yaml").read_text())["clearml"] == {
         "output_uri": "s3://my-bucket/.clearml"
     }
-    assert len(matching(capture_logs, "cveta2 setup --global")) == 1
+    assert len(matching(capture_logs, "publication")) == 1
 
 
 def test_no_images_warns_about_local_root(tmp_path: Path, capture_logs: list[str]) -> None:

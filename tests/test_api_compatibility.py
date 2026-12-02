@@ -31,9 +31,6 @@ def test_every_package_name_resolves(name: str) -> None:
     [
         ("prepare_dataset", "PreparedDataset"),
         ("upload_dataset", "Publication"),
-        ("prepare_managed_dataset", "PreparationSummary"),
-        ("report_dataset_errors", "FeedbackOutcome"),
-        ("publish_dataset", "Publication"),
     ],
 )
 def test_dataset_functions_return_public_types(function: str, result: str) -> None:

@@ -4,8 +4,8 @@ import itertools
 
 import pytest
 
-from cveta2.domain.managed.models import ProjectDefinition
-from cveta2.domain.managed.project_keys import assign_project_keys, project_key_for
+from cveta2.domain.configuration.models import ProjectDefinition
+from cveta2.domain.configuration.project_keys import assign_project_keys, project_key_for
 from cveta2.domain.models import ProjectInfo
 
 

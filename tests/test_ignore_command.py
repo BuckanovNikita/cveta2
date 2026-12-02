@@ -18,8 +18,8 @@ import pytest
 from cveta2.adapters.config.project import SharedConfigConflictError
 from cveta2.adapters.config.settings import IgnoreConfig
 from cveta2.cli import main
+from cveta2.domain.configuration.models import ConfigurationError
 from cveta2.domain.errors import TaskNotFoundError
-from cveta2.domain.managed.models import MigrationRequired
 from cveta2.interfaces.commands.ignore import run_ignore
 from tests.fixtures.fake_cvat_api import FakeCvatApi
 from tests.helpers import (
@@ -180,7 +180,7 @@ class TestAdd:
         """
         write_test_config(test_config)
 
-        with pytest.raises(MigrationRequired):
+        with pytest.raises(ConfigurationError):
             _run(fake, "--add", str(fake.tasks[0].id))
 
         assert not any("добавлена" in line for line in capture_info_logs)
@@ -328,7 +328,7 @@ class TestInteractive:
             patch(_ASK_CHECKBOX, return_value=[fake.tasks[0].id]),
             patch(_ASK_TEXT, return_value=""),
             patch(_ASK_CONFIRM, return_value=False),
-            pytest.raises(MigrationRequired),
+            pytest.raises(ConfigurationError),
         ):
             _run(fake)
 

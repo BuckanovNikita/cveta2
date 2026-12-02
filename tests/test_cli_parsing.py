@@ -159,12 +159,13 @@ _PARSE_CASES: list[tuple[list[str], dict[str, object]]] = [
         },
     ),
     (
-        ["upload", "-p", "proj", "-d", "ds.csv", "--labels", "car", "person"],
+        ["upload", "-p", "proj", "-d", "ds.csv", "--labels", "car", "person", "--segment-size", "1"],
         {
             "command": "upload",
             "project": "proj",
             "dataset": "ds.csv",
             "labels": ["car", "person"],
+            "segment_size": 1,
         },
     ),
     (
@@ -251,11 +252,7 @@ _PARSE_CASES: list[tuple[list[str], dict[str, object]]] = [
     ),
     (["doctor"], {"command": "doctor", "cache": False}),
     (["doctor", "--cache"], {"command": "doctor", "cache": True}),
-    (
-        ["setup", "--global", "-p", "retail", "--empty-class", "1", "--empty-class", "2"],
-        {"global_scope": True, "project": "retail", "empty_classes": [1, 2]},
-    ),
-    (["setup", "--unset", "sync-root", "s3-root"], {"unset": ["sync-root", "s3-root"]}),
+    (["setup"], {"command": "setup"}),
     (
         ["verify", "in", "--clearml-project", "P"],
         {"input": "in", "clearml_project": "P", "clean": False, "no_clean": False},
@@ -277,6 +274,7 @@ _PARSE_ERROR_CASES: list[list[str]] = [
     ["convert", "--to-yolo", "--from-yolo", "-o", "out"],
     ["merge", "--old", "a.csv", "--new", "b.csv"],
     ["upload", "-p", "proj"],
+    ["upload", "-d", "ds.csv", "--segment-size", "0"],
     ["whats-new", "-p", "proj"],
     ["task"],
     ["task", "mark-deleted", "-p", "proj", "--frame", "1"],
@@ -306,6 +304,7 @@ def test_upload_parser_preserves_optional_defaults(dataset_flag: str) -> None:
     assert args.complete is False
     assert args.mark_all_deleted is False
     assert args.resume is False
+    assert args.segment_size is None
 
 
 @pytest.mark.parametrize(

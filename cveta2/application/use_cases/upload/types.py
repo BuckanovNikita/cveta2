@@ -1,12 +1,14 @@
 """Resolved upload values and application-owned effect dependencies."""
 
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import pandas as pd
 
 from cveta2.application.ports.cache import CacheInvalidator
+from cveta2.application.ports.managed_progress import Phase
 from cveta2.application.ports.manifests import ManifestStore
 from cveta2.application.ports.storage import UploadStorage
 from cveta2.application.ports.workflow_files import UploadFiles
@@ -26,6 +28,7 @@ class UploadDependencies:
     invalidate: CacheInvalidator
     sleep: Callable[[float], None]
     """Blocks for the given seconds; resume waits with it before re-reading a task."""
+    phase: Phase = nullcontext
 
 
 @dataclass(frozen=True)

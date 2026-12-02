@@ -3,7 +3,8 @@
 import threading
 import time
 from collections.abc import Callable, Sequence
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, nullcontext
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
@@ -19,6 +20,7 @@ from cveta2.adapters.config.settings import (
     resolve_images_cache_dir,
 )
 from cveta2.adapters.execution.concurrency import Workers, run_concurrent
+from cveta2.adapters.execution.progress import phase
 from cveta2.adapters.files.bundle import LocalBundleFiles
 from cveta2.adapters.files.manifests import LocalManifestStore
 from cveta2.adapters.files.task_output import LocalWorkflowFiles
@@ -241,7 +243,13 @@ def upload_cvat_dataset(
     """
     if folders is None:
         folders = _checked_cache_folders(config_path)
-    return upload.upload_dataset(client, request, deps=upload_dependencies(config_path=config_path, folders=folders))
+    dependencies = upload_dependencies(config_path=config_path, folders=folders)
+    annotations = request.plan.annotations
+    review = "issue_state" in annotations.columns and annotations["issue_state"].eq("new").any()
+    if review:
+        dependencies = replace(dependencies, phase=phase)
+    with phase(f"Загрузка результатов проверки в CVAT ({request.task_name})") if review else nullcontext():
+        return upload.upload_dataset(client, request, deps=dependencies)
 
 
 def read_exclude_names(in_progress_path: str | None) -> set[str]:

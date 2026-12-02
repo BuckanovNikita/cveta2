@@ -17,6 +17,8 @@ from cveta2.adapters.class_api.http import HttpClassApi
 from cveta2.adapters.clearml.bundle import ClearMLStore, S3Roots
 from cveta2.domain.bundle.models import DatasetParent, UploadCancelled, UploadError
 
+BUNDLE_FILES = ("dataset.csv", "dataset.yaml", "tasks.yaml", "sources.tar.gz")
+
 _SAMPLE = Path(__file__).parent.parent / "fixtures" / "class-api-sample.json"
 
 
@@ -148,9 +150,9 @@ def sdk(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> SimpleNamespace:
     child.list_files.side_effect = [
         ["old.csv", "external.jpg"],
         [],
-        ["dataset.csv", "dataset.yaml", "tasks.yaml"],
-        ["dataset.csv", "dataset.yaml", "tasks.yaml"],
-        ["dataset.csv", "dataset.yaml", "tasks.yaml"],
+        list(BUNDLE_FILES),
+        list(BUNDLE_FILES),
+        list(BUNDLE_FILES),
     ]
     child.upload.return_value = True
     child.is_dirty.return_value = False
@@ -161,24 +163,6 @@ def sdk(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> SimpleNamespace:
     storage.list.return_value = ["s3://bucket/images/a.jpg"]
     monkeypatch.setitem(sys.modules, "clearml", SimpleNamespace(Dataset=factory, StorageManager=storage))
     return SimpleNamespace(factory=factory, parent=parent, child=child, storage=storage)
-
-
-def test_names_are_exact_project_finalized_and_not_archived(
-    sdk: SimpleNamespace,
-) -> None:
-    sdk.factory.list_datasets.return_value += [
-        {"project": "project/child", "name": "wrong"},
-        {"project": "project", "name": "dataset"},
-        {"project": "project", "name": "other"},
-    ]
-    assert ClearMLStore().names("project") == ["dataset", "other"]
-    sdk.factory.list_datasets.assert_called_once_with(
-        dataset_project="project",
-        only_completed=True,
-        recursive_project_search=False,
-        include_archived=False,
-    )
-    sdk.factory.create.assert_not_called()
 
 
 def test_latest_downloads_only_metadata_without_links(sdk: SimpleNamespace, tmp_path: Path) -> None:
@@ -200,8 +184,14 @@ def test_latest_downloads_only_metadata_without_links(sdk: SimpleNamespace, tmp_
 def test_latest_absence_is_determined_by_successful_listing(
     sdk: SimpleNamespace,
 ) -> None:
-    sdk.factory.list_datasets.return_value = []
+    sdk.factory.list_datasets.return_value = [
+        {"project": "project/child", "name": "dataset"},
+        {"project": "project", "name": "other"},
+    ]
     assert ClearMLStore().latest("project", "dataset") is None
+    sdk.factory.list_datasets.assert_called_once_with(
+        dataset_project="project", only_completed=True, recursive_project_search=False, include_archived=False
+    )
     sdk.factory.get.assert_not_called()
 
 
@@ -233,19 +223,15 @@ def test_latest_does_not_download_when_metadata_absent(sdk: SimpleNamespace) -> 
     sdk.parent.get_local_copy.assert_not_called()
 
 
-THREE = ("dataset.csv", "dataset.yaml", "tasks.yaml")
-FOUR = (*THREE, "sources.tar.gz")
-
-
 @pytest.fixture
 def bundle(tmp_path: Path) -> Path:
-    for filename in (*FOUR, "report.json"):
+    for filename in (*BUNDLE_FILES, "report.json"):
         (tmp_path / filename).write_text(filename)
     return tmp_path
 
 
 def test_publication_replaces_child_manifest_preserves_parent(sdk: SimpleNamespace, bundle: Path) -> None:
-    result = ClearMLStore().publish("project", "dataset", "parent", bundle, files=THREE)
+    result = ClearMLStore().publish("project", "dataset", "parent", bundle)
     assert result.dataset_id == "child"
     assert result.version == "1.0.1"
     sdk.factory.create.assert_called_once_with(
@@ -253,7 +239,7 @@ def test_publication_replaces_child_manifest_preserves_parent(sdk: SimpleNamespa
     )
     sdk.child.remove_files.assert_called_once_with(dataset_path="*", recursive=True)
     assert [call.kwargs["path"] for call in sdk.child.add_files.call_args_list] == [
-        str(bundle / name) for name in THREE
+        str(bundle / name) for name in BUNDLE_FILES
     ]
     sdk.child.upload.assert_called_once_with(retries=0)
     sdk.child.finalize.assert_called_once_with(raise_on_error=True, auto_upload=False)
@@ -263,10 +249,7 @@ def test_publication_replaces_child_manifest_preserves_parent(sdk: SimpleNamespa
 
 
 def test_publication_of_four_files_passes_output_uri(sdk: SimpleNamespace, bundle: Path) -> None:
-    sdk.child.list_files.side_effect = [["old.csv"], [], list(FOUR), list(FOUR), list(FOUR)]
-    result = ClearMLStore().publish(
-        "project", "dataset", "parent", bundle, files=FOUR, output_uri="s3://bucket/.clearml"
-    )
+    result = ClearMLStore().publish("project", "dataset", "parent", bundle, output_uri="s3://bucket/.clearml")
     assert result.dataset_id == "child"
     sdk.factory.create.assert_called_once_with(
         dataset_project="project",
@@ -274,7 +257,9 @@ def test_publication_of_four_files_passes_output_uri(sdk: SimpleNamespace, bundl
         parent_datasets=["parent"],
         output_uri="s3://bucket/.clearml",
     )
-    assert [call.kwargs["path"] for call in sdk.child.add_files.call_args_list] == [str(bundle / name) for name in FOUR]
+    assert [call.kwargs["path"] for call in sdk.child.add_files.call_args_list] == [
+        str(bundle / name) for name in BUNDLE_FILES
+    ]
 
 
 @pytest.mark.parametrize("stage", ["upload", "finalize"])
@@ -288,7 +273,7 @@ def test_publication_failure_reports_created_id_without_retry(
     else:
         operation.return_value = failure
     with pytest.raises(UploadError, match="child"):
-        ClearMLStore().publish("project", "dataset", "parent", bundle, files=THREE)
+        ClearMLStore().publish("project", "dataset", "parent", bundle)
     sdk.factory.create.assert_called_once()
     operation.assert_called_once()
     if stage == "upload":
@@ -302,7 +287,7 @@ def test_interrupted_publication_retains_created_id_and_does_not_retry(
     operation = getattr(sdk.child, stage)
     operation.side_effect = KeyboardInterrupt
     with pytest.raises(UploadCancelled, match="child") as caught:
-        ClearMLStore().publish("project", "dataset", "parent", bundle, files=THREE)
+        ClearMLStore().publish("project", "dataset", "parent", bundle)
     assert "inspect" in str(caught.value).lower()
     operation.assert_called_once()
     sdk.factory.create.assert_called_once()
@@ -313,15 +298,16 @@ def test_interrupted_publication_retains_created_id_and_does_not_retry(
 def test_publication_rejects_manifest_survivors(sdk: SimpleNamespace, bundle: Path) -> None:
     sdk.child.list_files.side_effect = [["external.jpg"], ["external.jpg"]]
     with pytest.raises(UploadError, match="child"):
-        ClearMLStore().publish("project", "dataset", "parent", bundle, files=THREE)
+        ClearMLStore().publish("project", "dataset", "parent", bundle)
     sdk.child.upload.assert_not_called()
 
 
-@pytest.mark.parametrize("files", [THREE, FOUR])
-def test_missing_bundle_file_blocks_before_creation(sdk: SimpleNamespace, bundle: Path, files: tuple[str, ...]) -> None:
-    (bundle / "tasks.yaml").unlink()
-    with pytest.raises(UploadError, match=r"tasks\.yaml"):
-        ClearMLStore().publish("project", "dataset", None, bundle, files=files)
+@pytest.mark.parametrize("filename", BUNDLE_FILES)
+def test_missing_bundle_file_blocks_before_creation(sdk: SimpleNamespace, bundle: Path, filename: str) -> None:
+    (bundle / filename).unlink()
+    with pytest.raises(UploadError, match="Required upload file is missing") as failure:
+        ClearMLStore().publish("project", "dataset", None, bundle)
+    assert filename in str(failure.value)
     sdk.factory.create.assert_not_called()
 
 
@@ -362,14 +348,14 @@ def test_s3_sdk_error_is_actionable(sdk: SimpleNamespace) -> None:
 def test_sdk_upload_none_success_requires_no_pending_files(sdk: SimpleNamespace, bundle: Path) -> None:
     # ClearML's normal successful upload returns None, despite its bool annotation.
     sdk.child.upload.return_value = None
-    assert ClearMLStore().publish("project", "dataset", None, bundle, files=THREE).dataset_id == "child"
+    assert ClearMLStore().publish("project", "dataset", None, bundle).dataset_id == "child"
     assert sdk.factory.create.call_args.kwargs["parent_datasets"] == []
 
 
 def test_dirty_upload_blocks_finalization(sdk: SimpleNamespace, bundle: Path) -> None:
     sdk.child.is_dirty.return_value = True
     with pytest.raises(UploadError, match="child"):
-        ClearMLStore().publish("project", "dataset", "parent", bundle, files=THREE)
+        ClearMLStore().publish("project", "dataset", "parent", bundle)
     sdk.child.finalize.assert_not_called()
 
 
@@ -377,24 +363,24 @@ def test_upload_losing_a_file_blocks_finalization(sdk: SimpleNamespace, bundle: 
     sdk.child.list_files.side_effect = [
         [],
         [],
-        ["dataset.csv", "dataset.yaml", "tasks.yaml"],
+        list(BUNDLE_FILES),
         ["dataset.csv", "dataset.yaml"],
     ]
     with pytest.raises(UploadError, match="child"):
-        ClearMLStore().publish("project", "dataset", None, bundle, files=THREE)
+        ClearMLStore().publish("project", "dataset", None, bundle)
     sdk.child.finalize.assert_not_called()
 
 
 def test_false_final_state_is_failure(sdk: SimpleNamespace, bundle: Path) -> None:
     sdk.child.is_final.return_value = False
     with pytest.raises(UploadError, match="child"):
-        ClearMLStore().publish("project", "dataset", None, bundle, files=THREE)
+        ClearMLStore().publish("project", "dataset", None, bundle)
 
 
 def test_parent_id_returned_as_child_is_never_mutated(sdk: SimpleNamespace, bundle: Path) -> None:
     sdk.child.id = "parent"
     with pytest.raises(UploadError, match="refusing mutation"):
-        ClearMLStore().publish("project", "dataset", "parent", bundle, files=THREE)
+        ClearMLStore().publish("project", "dataset", "parent", bundle)
     sdk.child.list_files.assert_not_called()
     sdk.child.remove_files.assert_not_called()
     sdk.child.add_files.assert_not_called()

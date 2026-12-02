@@ -13,7 +13,7 @@ from cveta2.application.use_cases.upload import (
     build_upload_plan,
     split_deleted_rows,
 )
-from cveta2.composition.configuration import UploadConfig, resolve_cache_locations, warn_ignored_personal_paths
+from cveta2.composition.configuration import UploadConfig
 from cveta2.composition.files import read_dataset_csv
 from cveta2.composition.workflows import (
     build_search_dirs,
@@ -68,7 +68,6 @@ def upload(  # noqa: PLR0913
     )
     config_path = _config_path(connection)
     upload_cfg = UploadConfig.load(config_path)
-    warn_ignored_personal_paths(resolve_cache_locations(config_path).ignored_personal_paths)
     with _open(connection) as c:
         project_id, project_name = resolve_project_spec(c, project)
         # One folder set per call: checked here, before any CVAT write, then searched and invalidated.

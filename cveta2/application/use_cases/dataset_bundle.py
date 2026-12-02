@@ -22,7 +22,6 @@ from cveta2.domain.bundle.models import (
     UploadError,
 )
 from cveta2.domain.bundle.preparation import (
-    PUBLISHED_NAMES,
     SOURCES_ARCHIVE,
     BundleProposal,
     CurrentBundle,
@@ -40,7 +39,7 @@ from cveta2.domain.bundle.validation import (
     trainability_gaps,
     validate_bundle,
 )
-from cveta2.domain.managed.models import ClearMLDestination, hide_url_userinfo
+from cveta2.domain.configuration.models import ClearMLDestination, hide_url_userinfo
 from cveta2.domain.models import Split
 from cveta2.domain.verification.models import ValidationOptions
 
@@ -184,7 +183,7 @@ def _split_missing(count: int, directory: Path) -> str:
     return f"заполните split у {count} изображений в {directory / 'dataset.csv'}"
 
 
-def split_pending(clean: pd.DataFrame, directory: Path) -> list[str]:
+def _split_pending(clean: pd.DataFrame, directory: Path) -> list[str]:
     """Return the empty-split line, or else the unmet training requirements, of rows written to *directory*.
 
     The gaps are not listed while some split is still empty.
@@ -198,7 +197,7 @@ def _pending(
     clean: pd.DataFrame, directory: Path, parent: DatasetParent | None, published: Mapping[str, Split] | None
 ) -> tuple[str, ...]:
     """Split conditions ``upload-dataset`` enforces that the clean rows do not meet yet."""
-    pending = split_pending(clean, directory)
+    pending = _split_pending(clean, directory)
     if parent is not None and published and (changes := changed_splits(clean, published)):
         images = len({name for name, _old, _new in changes})
         pending.append(
@@ -249,11 +248,6 @@ def prepare_dataset(
     destination = _new_destination(options, draft)
     parent = services.datasets.latest(destination.project, destination.dataset)
     previous = _parent_metadata(parent, services)
-    if parent is not None and previous is not None and previous.managed is not None:
-        raise UploadError(
-            f"Родитель {parent.dataset_id} принадлежит управляемому датасету; "
-            "выберите другое имя или используйте cveta2 dataset."
-        )
     # From here on ``frame`` is what is validated and written; ``snapshot`` keeps the fetched bytes.
     published = _published(parent, services)
     frame, split_prefilled = _prefill(snapshot.tables.dataset, published)
@@ -336,14 +330,6 @@ def _check_recorded_parent(
         raise UploadError(
             f"После verify появилась новая версия {destination.project}/{destination.dataset}: "
             f"сейчас последняя {_version(*current)}, verify видел {_version(*seen)}. Запустите cveta2 verify заново."
-        )
-
-
-def _refuse_managed(parent: DatasetParent | None, previous: DatasetMetadata | None) -> None:
-    if parent is not None and previous is not None and previous.managed is not None:
-        raise UploadError(
-            f"Родитель {parent.dataset_id} — управляемый датасет (в его dataset.yaml есть блок managed); "
-            "его версии публикует cveta2 dataset publish. Выберите другое clearml.dataset в dataset.yaml."
         )
 
 
@@ -471,7 +457,6 @@ def upload_dataset(directory: Path, services: BundleServices, *, force_resplit: 
     _warn_previous_publication(bundle)
     _check_recorded_parent(bundle, destination, parent)
     previous = _parent_metadata(parent, services)
-    _refuse_managed(parent, previous)
     _check_classes(bundle.metadata, previous, services)
     _check_roots(bundle, destination, services)
     _check_rows(bundle, parent, services, force_resplit=force_resplit)
@@ -484,7 +469,6 @@ def upload_dataset(directory: Path, services: BundleServices, *, force_resplit: 
             destination.dataset,
             parent.dataset_id if parent else None,
             staged,
-            files=PUBLISHED_NAMES,
             output_uri=destination.output_uri,
         )
     try:

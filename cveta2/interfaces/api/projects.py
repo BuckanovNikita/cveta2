@@ -10,7 +10,6 @@ from cveta2.composition.configuration import (
     CacheConfig,
     IgnoreConfig,
     resolve_cache_locations,
-    warn_ignored_personal_paths,
 )
 from cveta2.composition.conversion import compute_baseline, merge_datasets
 from cveta2.composition.files import open_cache_folders, read_dataset_csv
@@ -83,7 +82,6 @@ def s3_sync(
     """
     config_path = _config_path(connection)
     locations = resolve_cache_locations(config_path)
-    warn_ignored_personal_paths(locations.ignored_personal_paths)
     if target_dir is None and not locations.configured:
         raise Cveta2Error("s3_sync: передайте target_dir= или задайте cache_folders в общей конфигурации.")
     with _open(connection) as c:

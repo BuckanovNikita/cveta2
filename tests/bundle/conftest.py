@@ -46,16 +46,12 @@ class Store:
     def __init__(self) -> None:
         """Initialize an empty remote lineage."""
         self.directory: Path | None = None
-        self.files: tuple[str, ...] = ()
         self.output_uri: str | None = None
         self.parent: DatasetParent | None = None
         self.parent_id: str | None = None
         self.parent_files: dict[str, Path] = {}
         self.published: dict[str, bytes] = {}
         self.calls = 0
-
-    def names(self, _project: str) -> list[str]:
-        return []
 
     def latest(self, _project: str, _name: str) -> DatasetParent | None:
         return self.parent
@@ -67,11 +63,9 @@ class Store:
         parent_id: str | None,
         directory: Path,
         *,
-        files: tuple[str, ...],
         output_uri: str | None = None,
     ) -> Publication:
         self.directory = directory
-        self.files = files
         self.output_uri = output_uri
         self.parent_id = parent_id
         self.calls += 1

@@ -1,9 +1,11 @@
 """Local path identity and cached image inspection at the filesystem boundary."""
 
+from __future__ import annotations
+
 import re
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import pandas as pd
 from PIL import Image, UnidentifiedImageError
 
 from cveta2.domain.verification.cells import is_missing
@@ -14,6 +16,11 @@ from cveta2.domain.verification.models import (
     Profile,
     ValidationOptions,
 )
+
+if TYPE_CHECKING:
+    from typing import BinaryIO
+
+    import pandas as pd
 
 _URI_SCHEME = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
 
@@ -36,16 +43,21 @@ def resolve_image_path(name: str, value: object, options: ValidationOptions) -> 
     return path.resolve()
 
 
+def read_image_details(source: Path | BinaryIO) -> tuple[tuple[int, int], str | None]:
+    """Decode the image and return its original oriented size and file format."""
+    with Image.open(source) as image:
+        width, height = image.size
+        if image.getexif().get(274) in (5, 6, 7, 8):
+            width, height = height, width
+        image.load()
+        return (width, height), image.format
+
+
 def _decode(
     path: Path,
 ) -> tuple[tuple[int, int] | None, str | None, str | None, str | None]:
     try:
-        with Image.open(path) as image:
-            width, height = image.size
-            image_format = image.format
-            if image.getexif().get(274) in (5, 6, 7, 8):
-                width, height = height, width
-            image.load()
+        size, image_format = read_image_details(path)
     except FileNotFoundError as error:
         return None, None, "media_missing", f"Image does not exist: {path}: {error}"
     except (
@@ -58,7 +70,7 @@ def _decode(
         return None, None, "media_unreadable", f"Cannot read image {path}: {error}"
 
     else:
-        return (width, height), image_format, None, None
+        return size, image_format, None, None
 
 
 def inspect_images(frame: pd.DataFrame, *, profile: Profile, options: ValidationOptions) -> MediaInspection:

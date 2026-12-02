@@ -6,7 +6,7 @@ A configuration or dataset diagnostic may be pasted into a shared issue. Identif
 
 ## URL credentials
 
-Configuration, command-line flags, source snapshots and dataset metadata can all carry URLs. A password can contain an unescaped slash, causing a conventional URL parser to stop reading the authority early. The credential check therefore also detects a colon before the last `@`. It can reject a legitimate URL such as `https://host:8080/a@b`. The cost of renaming such a path was accepted to keep credentials out of logs and published metadata. review interfaces tests (`tests/test_review_interfaces.py`)
+Configuration, command-line flags and dataset metadata can all carry URLs. A password can contain an unescaped slash, causing a conventional URL parser to stop reading the authority early. The credential check therefore also detects a colon before the last `@`. It can reject a legitimate URL such as `https://host:8080/a@b`. The cost of renaming such a path was accepted to keep credentials out of logs and published metadata. review interfaces tests (`tests/test_review_interfaces.py`)
 
 ## Observed exception at the snapshot
 

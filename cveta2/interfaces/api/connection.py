@@ -8,7 +8,7 @@ from cveta2.composition.client import CvatClient
 from cveta2.composition.configuration import (
     CvatConfig,
     NetworkConfig,
-    optional_project_config,
+    optional_global_config,
 )
 from cveta2.composition.runtime import configure_data_timeout, configure_network
 from cveta2.domain.errors import Cveta2Error, MissingHostError
@@ -26,7 +26,7 @@ def _open(connection: "Connection | None") -> "Iterator[CvatClient]":
     preset.  Never prompts.
     """
     conn = connection or Connection()
-    shared = optional_project_config(conn.config_path)
+    shared = optional_global_config(conn.config_path)
     if shared is not None:
         if conn.host is not None and conn.host.rstrip("/") != shared.cvat.host:
             raise Cveta2Error("Explicit host cannot override shared CVAT identity")
@@ -57,9 +57,7 @@ def _open(connection: "Connection | None") -> "Iterator[CvatClient]":
     if conn.organization is not None:
         cfg = cfg.model_copy(update={"organization": conn.organization or None})
     if not cfg.host:
-        raise MissingHostError(
-            "Хост CVAT не настроен. Передайте host= или задайте CVAT_HOST (либо cvat.host в конфигурации)."
-        )
+        raise MissingHostError("Хост CVAT не настроен. Передайте host= или задайте cvat.host в конфигурации.")
     configure_data_timeout(cfg.request_timeout)
     configure_network(NetworkConfig.resolve(conn.config_path))
     with CvatClient(cfg) as opened:

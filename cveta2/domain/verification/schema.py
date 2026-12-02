@@ -14,6 +14,7 @@ from cveta2.domain.verification.cells import integer, is_missing, number
 from cveta2.domain.verification.models import DatasetInputError, Issue, Profile
 
 BOX_COLUMNS = ("bbox_x_tl", "bbox_y_tl", "bbox_x_br", "bbox_y_br")
+_CLIP_LIMIT = 10
 CVETA_COLUMNS = (
     "image_name",
     "image_width",
@@ -194,6 +195,26 @@ def valid_box_geometry(coordinates: tuple[float, float, float, float], profile: 
         and (profile == "cveta2" or area > minimum)
         and all(map(isfinite, (width, height, area)))
     )
+
+
+def clip_training_box(
+    coordinates: tuple[float, float, float, float], size: tuple[float, float]
+) -> tuple[float, float, float, float] | None:
+    """Repair small boundary overflows without accepting invalid train geometry."""
+    if not valid_box_geometry(coordinates, "clearml-yolo"):
+        return None
+    left, top, right, bottom = coordinates
+    width, height = size
+    overflow = max(0, -left, -top, right - width, bottom - height)
+    if not 0 < overflow < _CLIP_LIMIT:
+        return None
+    clipped = (
+        min(width, max(0, left)),
+        min(height, max(0, top)),
+        min(width, max(0, right)),
+        min(height, max(0, bottom)),
+    )
+    return clipped if valid_box_geometry(clipped, "clearml-yolo") else None
 
 
 def _valid_dimensions(frame: pd.DataFrame, profile: Profile) -> "pd.Series[bool]":

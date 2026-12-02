@@ -116,20 +116,3 @@ def test_run_doctor_binary_clearml_configuration_only_warns(
 
     unreadable = f"ClearML: файл конфигурации не читается ({config_file}): UnicodeDecodeError"
     assert capture_logs == [f"doctor: необязательная проверка ClearML недоступна: {unreadable}"]
-
-
-def test_run_setup_requires_interactive(tmp_path: Path) -> None:
-    """run_setup raises when interactive mode is disabled."""
-    from cveta2.domain.errors import InteractiveModeRequiredError
-    from cveta2.interfaces.commands.setup import run_setup
-    from tests.helpers import parse_cli_args
-
-    args = parse_cli_args("setup", "--config", str(tmp_path / "fake-config.yaml"))
-    with (
-        patch(
-            "cveta2.interfaces.commands.setup.require_interactive",
-            side_effect=InteractiveModeRequiredError("non-interactive"),
-        ),
-        pytest.raises(InteractiveModeRequiredError),
-    ):
-        run_setup(args)

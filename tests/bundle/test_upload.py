@@ -18,13 +18,6 @@ from cveta2.application.ports.dataset_bundle import BundleServices
 from cveta2.application.use_cases.dataset_bundle import prepare_dataset, upload_dataset
 from cveta2.domain.bundle.models import ClassInfo, DatasetMetadata, DatasetParent, UploadError
 from cveta2.domain.bundle.preparation import PUBLISHED_NAMES, PrepareOptions
-from cveta2.domain.managed.models import (
-    ClearMLDestination,
-    CvatIdentity,
-    DatasetDefinition,
-    ManagedMetadata,
-    SourceDefinition,
-)
 from tests.bundle.conftest import API_URL, DATASET, PROJECT, Scenario, Storage, api_class
 
 
@@ -67,8 +60,8 @@ def _clearml(data: dict[str, object]) -> dict[str, str]:
     return cast("dict[str, str]", data["clearml"])
 
 
-def _parent_metadata(path: Path, *, managed: ManagedMetadata | None = None) -> Path:
-    metadata = DatasetMetadata(api_url=API_URL, classes={"cat": ClassInfo(prod_id=7)}, managed=managed)
+def _parent_metadata(path: Path) -> Path:
+    metadata = DatasetMetadata(api_url=API_URL, classes={"cat": ClassInfo(prod_id=7)})
     path.write_text(yaml.safe_dump(metadata.model_dump(mode="json"), sort_keys=False), encoding="utf-8")
     return path
 
@@ -83,7 +76,6 @@ def test_upload_publishes_four_files_with_output_uri_and_writes_publication_json
     publication = upload_dataset(prepared, services)
     assert publication.dataset_id == "child"
     assert yaml.safe_load(store.published["dataset.yaml"])["schema_version"] == 1
-    assert store.files == PUBLISHED_NAMES
     assert set(store.published) == set(PUBLISHED_NAMES)
     assert {name: store.published[name] for name in expected} == expected
     assert store.published["tasks.yaml"] == (prepared / "tasks.yaml").read_bytes()
@@ -408,28 +400,6 @@ def test_parent_change_during_checks_refuses(
     with pytest.raises(UploadError, match="изменился во время проверок"):
         upload_dataset(prepared, services)
     assert checks == 2
-    assert store.calls == 0
-
-
-def test_managed_parent_is_refused(scenario: Scenario, tmp_path: Path) -> None:
-    _source, _options, services, store, _classes = scenario
-    prepared = _prepare(scenario, tmp_path)
-    destination = ClearMLDestination(project=PROJECT, dataset=DATASET)
-    managed = ManagedMetadata(
-        name="demo",
-        definition_hash="0" * 64,
-        definition=DatasetDefinition(
-            sources=[SourceDefinition(name="cvat", type="cvat", project="demo")],
-            clearml=destination,
-            api_url=API_URL,
-        ),
-        cvat=CvatIdentity(host="https://cvat.example.org"),
-    )
-    path = _parent_metadata(tmp_path / "parent.yaml", managed=managed)
-    store.parent = DatasetParent("managed-id", PROJECT, DATASET, "3", path)
-    _edit_report(prepared, lambda data: data.update(parent={"id": "managed-id", "version": "3"}))
-    with pytest.raises(UploadError, match="managed"):
-        upload_dataset(prepared, services)
     assert store.calls == 0
 
 

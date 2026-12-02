@@ -10,11 +10,11 @@ import yaml
 from botocore.exceptions import ClientError
 
 import cveta2
+from cveta2.domain.configuration.models import MigrationRequired
 from cveta2.domain.errors import (
     Cveta2Error,
     TaskNotFoundError,
 )
-from cveta2.domain.managed.models import MigrationRequired
 from cveta2.domain.models import CSV_COLUMNS
 from cveta2.interfaces.api.fetch import _resolve_images_dir
 from tests.fixtures.fake_s3 import FakeS3Client
@@ -66,15 +66,18 @@ class TestImagesDirResolution:
         ``resolve_images_cache_dir`` gets both arguments intact; dropping
         or nulling either one lands on the final ``raise`` instead.
         """
-        cache_dir = tmp_path / "cached-images"
-        config = write_config_yaml(tmp_path / "explicit.yaml", image_cache={"proj": str(cache_dir)})
-
-        assert _resolve_images_dir(None, "proj", config, download_images=True) == cache_dir
+        config = write_split_config_yaml(
+            tmp_path / "explicit.yaml", project_ids={"proj": 3}, global_sections={"cache_folders": [str(tmp_path)]}
+        )
+        assert (
+            _resolve_images_dir(None, "proj", config, download_images=True, project_id=3)
+            == tmp_path / "images" / "%empty" / "proj.3"
+        )
 
     def test_project_without_image_cache_raises(self, tmp_path: "Path") -> None:
-        config = write_config_yaml(tmp_path / "explicit.yaml", image_cache={"proj": str(tmp_path)})
+        config = tmp_path / "absent.yaml"
 
-        with pytest.raises(Cveta2Error, match="image_cache"):
+        with pytest.raises(Cveta2Error, match="images_dir"):
             _resolve_images_dir(None, "other", config, download_images=True)
 
 
@@ -122,7 +125,7 @@ class TestFetchApi:
         original = config.read_bytes()
         _api, connection = _scoped(fake, config_path=config)
         monkeypatch.setenv("CVETA2_CLEARML", legacy_switch)
-        with pytest.raises(MigrationRequired, match="migrate-config"):
+        with pytest.raises(MigrationRequired, match="cveta2 setup"):
             cveta2.fetch(
                 fake.project.id,
                 tmp_path / "out",
@@ -401,10 +404,8 @@ class TestFetchEntryPoints:
         images_dir.mkdir()
         for frame in fake.task_data[fake.tasks[0].id][0].frames:
             (images_dir / frame.name).write_bytes(b"jpeg")
-        config = write_config_yaml(tmp_path / "cache.yaml", image_cache={fake.project.name: str(images_dir)})
-        _api, connection = _scoped(fake, config_path=config)
-
-        df, _ids = _run_entry(entry, fake, tmp_path / "out", connection)
+        _api, connection = _scoped(fake, config_path=tmp_path / "absent.yaml")
+        df, _ids = _run_entry(entry, fake, tmp_path / "out", connection, images_dir=images_dir)
 
         assert not df.empty
         assert df["image_path"].notna().all()
@@ -412,7 +413,7 @@ class TestFetchEntryPoints:
     def test_downloads_by_default_and_need_a_configured_image_cache(
         self, normal_fake: "LoadedFixtures", tmp_path: "Path", entry: str
     ) -> None:
-        with pytest.raises(Cveta2Error, match="image_cache"):
+        with pytest.raises(Cveta2Error, match="images_dir"):
             _run_entry(entry, normal_fake, tmp_path / "out", fake_connection(normal_fake))
 
     def test_images_dir_with_download_disabled_raises(
@@ -478,9 +479,9 @@ class TestFetchCacheModes:
     ) -> "tuple[_ProjectScopedApi, cveta2.Connection, Path]":
         monkeypatch.setenv("CVETA2_DISABLE_CACHE", "false")
         tasks_root = tmp_path / "task-cache"
-        config = write_config_yaml(
-            tmp_path / "cache.yaml",
-            cache={"projects": {fake.project.name: {"tasks_root": str(tasks_root)}}},
+        tasks_root.mkdir()
+        config = write_split_config_yaml(
+            tmp_path / "cache.yaml", project_ids={}, global_sections={"cache_folders": [str(tasks_root)]}
         )
         api, connection = _scoped(fake, config_path=config)
         return api, connection, tasks_root
@@ -666,24 +667,6 @@ def test_api_fetch_task_uses_cache_folders_without_images_dir(
     paths = [value for value in df["image_path"] if isinstance(value, str) and value]
     assert paths
     assert all(path.startswith(str(a / "images")) for path in paths)
-
-
-@pytest.mark.parametrize("entry", _ENTRY_POINTS)
-def test_api_fetch_warns_once_for_ignored_personal_paths(
-    normal_fake: "LoadedFixtures", tmp_path: "Path", isolated_config_path: "Path", entry: str, capture_logs: list[str]
-) -> None:
-    fake = normal_fake
-    (tmp_path / "a").mkdir()
-    _folders_config(isolated_config_path, fake, [tmp_path / "a"], cache={"images_root": "/sentinel-root/images"})
-
-    _api, connection = _scoped(fake)
-
-    _run_entry(entry, fake, tmp_path / "out", connection, download_images=False)
-
-    leftovers = [m for m in capture_logs if "(cache_folders):" in m]
-    assert len(leftovers) == 1
-    assert "cache.images_root" in leftovers[0]
-    assert "/sentinel-root" not in leftovers[0]
 
 
 @pytest.mark.parametrize("entry", _ENTRY_POINTS)

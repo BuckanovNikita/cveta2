@@ -4,7 +4,6 @@ Nothing here fails the fetch: every gap, an unwritable draft and an unusable
 class registry are warnings, so the CSVs already written stay the result.
 """
 
-import shlex
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,7 +17,7 @@ from cveta2.domain.bundle.classes import registry_classes
 from cveta2.domain.bundle.draft import DatasetDraft, build_draft
 from cveta2.domain.bundle.models import DatasetMetadata, UploadError
 from cveta2.domain.bundle.validation import excluded_class_rows, missing_active_classes
-from cveta2.domain.managed.models import PublicationSettings
+from cveta2.domain.configuration.models import PublicationSettings
 from cveta2.domain.storage import CloudStorageInfo
 from cveta2.domain.verification.cells import is_missing
 
@@ -66,10 +65,8 @@ def _warn_gaps(draft: DatasetDraft, dataset: pd.DataFrame, project_name: str, *,
     if draft.api_url is None:
         logger.warning(
             f"Для проекта {project_name!r} в конфигурации нет настроек публикации: в черновике dataset.yaml "
-            "нет назначения ClearML и API классов. Задайте их: "
-            f"cveta2 setup --global --project {shlex.quote(project_name)} "
-            "--clearml-project … --dataset-name … --api-url …, "
-            "или передайте их флагами cveta2 verify (--clearml-project, --dataset-name, --api-url)."
+            "нет назначения ClearML и API классов. Заполните publication в описании проекта общей конфигурации "
+            "или передайте значения команде cveta2 verify (--clearml-project, --dataset-name, --api-url)."
         )
     if draft.images is None or not draft.images.local_root:
         logger.warning(

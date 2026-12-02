@@ -4,14 +4,12 @@ import argparse
 import sys
 from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, version
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
-from loguru import logger
 from pydantic import ValidationError
 
 from cveta2.composition.runtime import cli_external_failures
 from cveta2.domain.errors import Cveta2Error
-from cveta2.interfaces.commands._preflight import migrate_before_command
 from cveta2.interfaces.commands.convert import configure_convert, run_convert
 from cveta2.interfaces.commands.doctor import configure_doctor, run_doctor
 from cveta2.interfaces.commands.fetch import (
@@ -22,7 +20,16 @@ from cveta2.interfaces.commands.fetch import (
 )
 from cveta2.interfaces.commands.ignore import configure_ignore, run_ignore
 from cveta2.interfaces.commands.labels import configure_labels, run_labels
-from cveta2.interfaces.commands.managed import configure_managed, run_managed
+from cveta2.interfaces.commands.managed import (
+    configure_managed_get,
+    configure_managed_publish,
+    configure_managed_verify,
+    run_managed_get,
+    run_managed_publish,
+    run_managed_verify,
+)
+from cveta2.interfaces.commands.managed_init import configure_managed_init, run_managed_init
+from cveta2.interfaces.commands.managed_update import configure_managed_update, run_managed_update
 from cveta2.interfaces.commands.merge import configure_merge, run_merge
 from cveta2.interfaces.commands.s3_sync import configure_s3_sync, run_s3_sync
 from cveta2.interfaces.commands.setup import configure_setup, run_setup
@@ -50,30 +57,14 @@ if TYPE_CHECKING:
 
 
 @dataclass(frozen=True, slots=True)
-class OperationalFailure:
-    """How a command ends when the operation itself fails: a logged caption and an exit status."""
-
-    caption: str
-    status: int
-
-
-@dataclass(frozen=True, slots=True)
 class CommandSpec:
-    """One CLI subcommand: name, help, argument wiring, handler and pre-flight mode.
-
-    Without *operational_failure* a failed command ends with its message and status 1.
-    ``preflight`` says what a blocked migration of the personal file does before the handler:
-    ``"stop"`` ends the command as any other failure of it does, and ``"warn"`` (commands that
-    never read the personal file) only warns.
-    """
+    """One CLI command and its argument configuration and handler."""
 
     name: str
     help: str
     handler: "Callable[[argparse.Namespace], None] | None" = None
     configure: "Callable[[argparse.ArgumentParser], None] | None" = None
     subcommands: "tuple[CommandSpec, ...]" = ()
-    operational_failure: OperationalFailure | None = None
-    preflight: Literal["stop", "warn"] = "stop"
 
 
 def _command_specs() -> "tuple[CommandSpec, ...]":
@@ -85,25 +76,45 @@ def _command_specs() -> "tuple[CommandSpec, ...]":
     return (
         CommandSpec(
             "dataset",
-            "Управление наборами CVAT/S3 и версиями ClearML.",
-            run_managed,
-            configure_managed,
-            # Status 1 belongs to an unready preparation, so a failed operation takes 2.
-            operational_failure=OperationalFailure("Ошибка операции с набором данных", 2),
+            "Работа с управляемыми наборами данных.",
+            subcommands=(
+                CommandSpec(
+                    "update",
+                    "Обновить черновик по изменённым источникам.",
+                    run_managed_update,
+                    configure_managed_update,
+                ),
+                CommandSpec(
+                    "get",
+                    "Получить рабочую копию версии ClearML.",
+                    run_managed_get,
+                    configure_managed_get,
+                ),
+                CommandSpec(
+                    "init", "Получить первый черновик из источников.", run_managed_init, configure_managed_init
+                ),
+                CommandSpec(
+                    "verify",
+                    "Проверить управляемый набор локально.",
+                    run_managed_verify,
+                    configure_managed_verify,
+                ),
+                CommandSpec(
+                    "publish", "Проверить и опубликовать черновик.", run_managed_publish, configure_managed_publish
+                ),
+            ),
         ),
         CommandSpec(
             "verify",
             "Проверить CSV или подготовить набор.",
             run_verify,
             configure_verify,
-            preflight="warn",
         ),
         CommandSpec(
             "upload-dataset",
             "Опубликовать проверенный набор в ClearML.",
             run_upload_dataset,
             configure_upload_dataset,
-            preflight="warn",
         ),
         CommandSpec(
             "fetch",
@@ -119,14 +130,13 @@ def _command_specs() -> "tuple[CommandSpec, ...]":
         ),
         CommandSpec(
             "setup",
-            "Настроить личную и общую конфигурацию.",
+            "Подключить личную конфигурацию к общей и проверить доступ к CVAT и каталогам кэша.",
             run_setup,
             configure_setup,
         ),
         CommandSpec(
             "s3-sync",
-            "Sync images from S3 cloud storage to local cache for every "
-            "project configured under image_cache or cache.projects.",
+            "Sync one project’s S3 images to the shared cache folders.",
             run_s3_sync,
             configure_s3_sync,
         ),
@@ -141,7 +151,6 @@ def _command_specs() -> "tuple[CommandSpec, ...]":
             "Merge two dataset CSV files. For images in both, new annotations win.",
             run_merge,
             configure_merge,
-            preflight="warn",
         ),
         CommandSpec(
             "ignore",
@@ -219,9 +228,7 @@ def _register(
         for sub in spec.subcommands:
             _register(nested, sub)
     else:
-        parser.set_defaults(
-            handler=spec.handler, operational_failure=spec.operational_failure, preflight=spec.preflight
-        )
+        parser.set_defaults(handler=spec.handler)
 
 
 class CliApp:
@@ -241,7 +248,6 @@ class CliApp:
             # A checkout can run with just the dependencies installed.
             installed_version = "cveta2 (uninstalled source tree)"
         parser.add_argument("--version", action="version", version=installed_version)
-        parser.set_defaults(personal_migration=None)
         subparsers = parser.add_subparsers(dest="command", required=True)
         for spec in _command_specs():
             _register(subparsers, spec)
@@ -253,25 +259,14 @@ class CliApp:
         Domain errors (:class:`Cveta2Error`), configuration validation errors
         and operating-system errors (:class:`OSError`, named by class) raised by any command surface
         here as a clean ``sys.exit`` message with status 1, so individual
-        commands never embed exit plumbing.  A command with an
-        ``operational_failure`` logs them under its caption and exits with its
-        status instead.  External SDK failures (S3) are translated to such
+        commands never embed exit plumbing. External SDK failures (S3) are translated to such
         errors first; the Python API keeps raising them unchanged.
-        An older personal file is migrated first (``args.personal_migration``);
-        a blocked migration ends the command like any other failure of it.
         """
         handler: Callable[[argparse.Namespace], None] = args.handler
-        failure: OperationalFailure | None = args.operational_failure
         try:
             with cli_external_failures():
-                mode: Literal["stop", "warn"] = getattr(args, "preflight", "stop")
-                args.personal_migration = migrate_before_command(args, obstacle=mode)
                 handler(args)
         except (Cveta2Error, ValidationError, OSError) as error:
-            if failure is not None:
-                reason = _invalid_fields(error) if isinstance(error, ValidationError) else str(error)
-                logger.error(f"{failure.caption}: {reason}")
-                raise SystemExit(failure.status) from error
             if isinstance(error, Cveta2Error):
                 sys.exit(str(error))
             if isinstance(error, OSError):

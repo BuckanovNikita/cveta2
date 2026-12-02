@@ -14,7 +14,7 @@ from cveta2.domain.bundle.draft import (
 )
 from cveta2.domain.bundle.models import ClassInfo, DatasetMetadata, ImageRoots, UploadError
 from cveta2.domain.bundle.preparation import PrepareOptions
-from cveta2.domain.managed.models import ClearMLDestination, PublicationSettings
+from cveta2.domain.configuration.models import ClearMLDestination, PublicationSettings
 from cveta2.domain.storage import CloudStorageInfo
 
 STORAGE = CloudStorageInfo(id=1, bucket="my-bucket", prefix="images", endpoint_url="http://minio:9000")

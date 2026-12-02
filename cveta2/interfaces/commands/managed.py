@@ -1,158 +1,124 @@
-"""Russian presentation for managed dataset operations and shared selection."""
+"""Command-line presentation for managed datasets."""
 
 import argparse
-import json
-import os
+import shlex
 import sys
 from pathlib import Path
-from typing import TextIO
+from typing import TYPE_CHECKING
 
-from cveta2.interfaces import managed_datasets
-from cveta2.interfaces.commands._helpers import global_config_from_args
-from cveta2.interfaces.commands._parsers import add_global_config_arg
+from cveta2.composition.managed import resolve_directory
+from cveta2.domain.errors import Cveta2Error
+from cveta2.domain.managed.publication import ManagedPublicationError
+from cveta2.domain.output import preview_names
+from cveta2.interfaces.managed_dataset import ManagedDataset
 
-
-def configure_managed(parser: argparse.ArgumentParser) -> None:
-    """Declare the managed group without mapping override flags."""
-    commands = parser.add_subparsers(dest="dataset_operation", required=True)
-    for operation in (
-        "list",
-        "show",
-        "versions",
-        "fetch",
-        "prepare",
-        "diff",
-        "report-errors",
-        "publish",
-    ):
-        command = commands.add_parser(operation)
-        command.add_argument("--config", type=Path, help="Личный файл конфигурации.")
-        add_global_config_arg(command)
-        command.add_argument("--json", action="store_true", help="Вывести только JSON в stdout, сообщения — в stderr.")
-        if operation in {"show", "versions", "fetch", "prepare"}:
-            command.add_argument("name", help="Имя набора из общего файла.")
-        if operation in {"fetch", "prepare"}:
-            command.add_argument("--output-dir", type=Path, required=True)
-        if operation == "fetch":
-            command.add_argument("--refresh", action="store_true", help="Прочитать аннотации заново.")
-        if operation == "prepare":
-            command.add_argument("csv", type=Path, help="CSV после пользовательского преобразования.")
-            command.add_argument(
-                "--source",
-                type=Path,
-                required=True,
-                help="Каталог полного managed fetch.",
-            )
-            cleanup = command.add_mutually_exclusive_group()
-            cleanup.add_argument(
-                "--clean",
-                action="store_true",
-                dest="clean",
-                default=True,
-                help="Оставлено для совместимости: очистка включена по умолчанию.",
-            )
-            cleanup.add_argument(
-                "--no-clean",
-                action="store_false",
-                dest="clean",
-                help="Не удалять отклонённые строки: подготовка остановится, если очистка нужна.",
-            )
-            command.add_argument(
-                "--first",
-                action="store_true",
-                help="Начать управляемую историю: последнюю версию без managed не использовать.",
-            )
-        if operation == "diff":
-            command.add_argument("old", help="Каталог/CSV или ID версии ClearML.")
-            command.add_argument("new", help="Каталог/CSV или ID версии ClearML.")
-        if operation in {"report-errors", "publish"}:
-            command.add_argument("prepared", type=Path, help="Каталог проверенной подготовки.")
-        if operation == "publish":
-            command.add_argument(
-                "--force-resplit",
-                action="store_true",
-                help=(
-                    "Разрешить split, отличный от опубликованного в родительской версии; "
-                    "опубликованные назначения заменятся значениями из dataset.csv."
-                ),
-            )
+if TYPE_CHECKING:
+    from cveta2.domain.managed.publication import ManagedPublicationPreview
 
 
-def run_managed(args: argparse.Namespace) -> None:
-    """Print the result as JSON; exit 1 for an unready preparation, 2 for a failed feedback delivery.
-
-    An operational failure leaves stdout empty: the CLI boundary reports it with the
-    status the command registry assigns to this group.
-    """
-    output = _stdout_for_json_only() if args.json else sys.stdout
-    result, status = _dispatch(args)
-    output.write(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
-    output.flush()
-    if status:
-        raise SystemExit(status)
+def configure_managed_get(parser: argparse.ArgumentParser) -> None:
+    """Accept an exact project/name reference or one ClearML version ID."""
+    selector = parser.add_mutually_exclusive_group(required=True)
+    selector.add_argument("reference", nargs="?", help="Проект[/Подпроект...]/Имя набора ClearML.")
+    selector.add_argument("--from-version", dest="version_id", help="Идентификатор версии ClearML.")
+    parser.add_argument("--output", type=Path, help="Каталог копии (по умолчанию имя набора).")
 
 
-def _stdout_for_json_only() -> TextIO:
-    """Return the real stdout and leave descriptor 1 on stderr until the process ends.
-
-    SDK worker threads and exit hooks can print after the operation has returned,
-    through handlers bound to descriptor 1 before dispatch. The redirection is
-    never undone, so only the returned stream reaches the caller's stdout.
-    """
-    if _redirection.stream is not None and sys.stdout is sys.stderr:
-        # An earlier call in this process already moved descriptor 1; duplicating it again would yield stderr.
-        return _redirection.stream
-    sys.stdout.flush()
-    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
-    real_stdout = os.fdopen(os.dup(1), "w", encoding=encoding)
-    os.dup2(2, 1)
-    sys.stdout = sys.stderr
-    if _redirection.stream is not None:
-        # The host put its own stdout back since the last call; that duplicate is of no use any more.
-        _redirection.stream.close()
-    _redirection.stream = real_stdout
-    return real_stdout
+def run_managed_get(args: argparse.Namespace) -> None:
+    """Download a writable managed checkout without prompting."""
+    dataset = ManagedDataset.get(args.reference, version_id=args.version_id, output=args.output)
+    sys.stderr.write(
+        f"Рабочая копия сохранена в {dataset.directory}.\ncveta2 dataset verify {shlex.quote(str(dataset.directory))}\n"
+    )
+    sys.stderr.flush()
 
 
-class _Redirection:
-    """The caller's stdout, kept once descriptor 1 points at stderr."""
+def configure_managed_verify(parser: argparse.ArgumentParser) -> None:
+    """Accept the directory holding the managed payload."""
+    parser.add_argument("directory", type=Path, help="Каталог управляемого набора данных.")
+    parser.add_argument("--for-publish", action="store_true", help="Проверить изображения и подготовить публикацию.")
+    parser.add_argument("--output", type=Path, help="Отдельный каталог отчёта и предпросмотра публикации.")
+    parser.add_argument("--force-resplit", action="store_true", help="Разрешить изменение опубликованных split.")
 
-    stream: TextIO | None = None
 
-
-_redirection = _Redirection()
-
-
-def _dispatch(args: argparse.Namespace) -> tuple[object, int]:
-    """Dispatch typed public operations; APIs never prompt."""
-    options = {"config_path": args.config, "project_config": global_config_from_args(args)}
-    result: object
-    operation = args.dataset_operation
-    if operation == "list":
-        result = managed_datasets.list_datasets(**options)
-    elif operation == "show":
-        result = managed_datasets.show_dataset(args.name, **options)
-    elif operation == "versions":
-        result = managed_datasets.dataset_versions(args.name, **options)
-    elif operation == "fetch":
-        result = managed_datasets.fetch_dataset(args.name, output_dir=args.output_dir, refresh=args.refresh, **options)
-    elif operation == "prepare":
-        prepared = managed_datasets.prepare_managed_dataset(
-            args.name,
-            args.csv,
-            source=args.source,
-            output_dir=args.output_dir,
-            clean=args.clean,
-            first=args.first,
-            **options,
-        )
-        return prepared.model_dump(mode="json"), 0 if prepared.ready else 1
-    elif operation == "diff":
-        result = managed_datasets.compare_datasets(args.old, args.new, **options)
-    elif operation == "report-errors":
-        report = managed_datasets.report_dataset_errors(args.prepared, **options)
-        return report.model_dump(mode="json"), 2 if report.failed else 0
+def _show_preview(result: "ManagedPublicationPreview", directory: Path, *, force_resplit: bool) -> None:
+    changes = result.changes
+    destination = result.destination
+    if destination is not None:
+        storage = destination.output_uri or "хранилище по умолчанию в ClearML"
+        sys.stderr.write(f"ClearML {destination.project}/{destination.dataset} · {storage}\n")
+    added = preview_names(changes.added_images) or "—"
+    removed = preview_names(changes.removed_images) or "—"
+    split = preview_names([f"{name} ({old} → {new})" for name, old, new in changes.split_changes]) or "—"
+    sys.stderr.write(
+        f"Добавлены изображения ({len(changes.added_images)}): {added}\n"
+        f"Удалены изображения ({len(changes.removed_images)}): {removed}\n"
+        f"Изменены split ({len(changes.split_changes)}): {split}\n"
+        f"Автоисправлений — {result.autofixes}, изображений на проверку — {len(changes.quarantined_images)}.\n"
+        f"Отчёт: {result.report_path}\n"
+        f"CSV для проверки: {result.errors_csv}\n"
+    )
+    for change in changes.registry_changes:
+        sys.stderr.write(f"Реестр классов · {change}\n")
+    for blocker in result.blockers:
+        sys.stderr.write(f"{blocker}\n")
+    draft = shlex.quote(str(directory))
+    force = " --force-resplit" if force_resplit else ""
+    if result.ready:
+        sys.stderr.write(f"Предпросмотр: {result.preview_directory}\ncveta2 dataset publish {draft}{force}\n")
     else:
-        publication = managed_datasets.publish_dataset(args.prepared, force_resplit=args.force_resplit, **options)
-        result = {"dataset_id": publication.dataset_id, "version": publication.version}
-    return result, 0
+        output = shlex.quote(str(result.report_path.parent))
+        sys.stderr.write(f"cveta2 dataset verify {draft} --for-publish --output {output}{force}\n")
+    sys.stderr.flush()
+
+
+def run_managed_verify(args: argparse.Namespace) -> None:
+    """Inspect local or publication evidence and report diagnostics to stderr."""
+    # verify() reads the current metadata. Creating the handle without open()
+    # lets it read dataset.yaml once, including when parsing fails.
+    dataset = ManagedDataset(resolve_directory(args.directory))
+    if args.for_publish:
+        preview = dataset.verify(for_publish=True, output=args.output, force_resplit=args.force_resplit)
+        _show_preview(preview, dataset.directory, force_resplit=args.force_resplit)
+        if not preview.ready:
+            raise Cveta2Error("Управляемый набор пока не готов к публикации.")
+        return
+    if args.output is not None or args.force_resplit:
+        raise Cveta2Error("Для --output и --force-resplit укажите --for-publish.")
+    result = dataset.verify()
+    for issue in result.findings:
+        row = f" (строка {issue.row_position + 2})" if issue.row_position is not None else ""
+        sys.stderr.write(f"{issue.code}{row}: {issue.message}\n")
+    for blocker in result.blockers:
+        sys.stderr.write(f"{blocker}\n")
+    sys.stderr.write(
+        f"Локальная проверка {dataset.directory} завершена. "
+        f"Строк — {result.row_count}, архивов — {result.archive_count}.\n"
+    )
+    sys.stderr.flush()
+    if not result.ready:
+        raise Cveta2Error("Управляемый набор не прошёл локальную проверку.")
+
+
+def configure_managed_publish(parser: argparse.ArgumentParser) -> None:
+    """Accept the draft directory and optional deliberate resplit."""
+    parser.add_argument("directory", type=Path, help="Каталог черновика управляемого набора данных.")
+    parser.add_argument("--force-resplit", action="store_true", help="Разрешить изменение опубликованных split.")
+
+
+def run_managed_publish(args: argparse.Namespace) -> None:
+    """Publish or reconcile one exact child and show the retained local diagnostics."""
+    dataset = ManagedDataset(resolve_directory(args.directory))
+    try:
+        publication = dataset.publish(force_resplit=args.force_resplit)
+    except ManagedPublicationError as error:
+        if error.result is not None:
+            sys.stderr.write(f"Отчёт: {error.result.report_path}\nCSV для проверки: {error.result.errors_csv}\n")
+            sys.stderr.flush()
+        raise
+    version = f" · {publication.version}" if publication.version else ""
+    sys.stderr.write(
+        f"Опубликована версия ClearML {publication.dataset_id}{version}.\n"
+        f"Отчёт: {dataset.directory / 'report.json'}\nCSV для проверки: {dataset.directory / 'errors.csv'}\n"
+    )
+    sys.stderr.flush()
