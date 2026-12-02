@@ -14,6 +14,7 @@ from cveta2.domain.managed.merge import (
     partition_source,
     ranked_candidates,
     source_archive,
+    with_task_completion,
 )
 from cveta2.domain.managed.metadata import ManagedDefinition
 from cveta2.domain.managed.snapshot import (
@@ -67,6 +68,7 @@ def fetch_initial(
         with phase(f"Инвентаризация {selector.type} {selector.identity[1]}"):
             observed = reader.inspect(selector)
         observed, frame = fetch_source(reader, observed, phase)
+        frame = with_task_completion(observed, frame)
         originals[source_archive(index)] = frame
         with phase(f"Разбор аннотаций {selector.identity[1]}"):
             groups.append(partition_source(observed, frame, index, raw=options.raw, save_tasks=options.save_tasks))

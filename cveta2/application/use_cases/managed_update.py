@@ -9,6 +9,7 @@ from cveta2.application.ports.managed_sources import ManagedSourceReader
 from cveta2.application.use_cases.managed_fetch import extended_tables, fetch_source
 from cveta2.domain.class_registry import registry_differences
 from cveta2.domain.managed.merge import (
+    DEFERRED_JOB_IDS,
     FetchOptions,
     ManagedFetch,
     SourceTables,
@@ -16,6 +17,7 @@ from cveta2.domain.managed.merge import (
     partition_source,
     ranked_candidates,
     source_archive,
+    with_task_completion,
 )
 from cveta2.domain.managed.metadata import ManagedDatasetError, ManagedDefinition
 from cveta2.domain.managed.snapshot import (
@@ -25,9 +27,11 @@ from cveta2.domain.managed.snapshot import (
     ObservedObject,
     ObservedProject,
     ObservedSource,
+    ObservedTask,
 )
-from cveta2.domain.managed.update import PriorWinner, ReviewBaseline, same_object
+from cveta2.domain.managed.update import PriorWinner, ReviewBaseline, legacy_eligible, same_object
 from cveta2.domain.models import Split
+from cveta2.domain.partition import completed_task_ids
 from cveta2.domain.verification.cells import explicitly_true, is_missing, nonnegative_id
 
 
@@ -41,6 +45,49 @@ class UpdateInputs:
     observed_at: str
     options: FetchOptions
     known_splits: dict[str, Split]
+
+
+def _same_annotation_inputs(old: ObservedSource, new: ObservedSource) -> bool:
+    """Check which inventory changes can affect the reviewed rows or their partitions."""
+    if isinstance(old, ObservedProject) and isinstance(new, ObservedProject):
+        return (old.identity, old.host, old.organization) == (new.identity, new.host, new.organization) and {
+            t.task_id: t.regular_job_statuses for t in old.tasks if t.outcome == "read"
+        } == {t.task_id: t.regular_job_statuses for t in new.tasks if t.outcome == "read"}
+    return isinstance(new, ObservedObject) and same_object(old, new)
+
+
+def _requires_read(previous: ObservedTask | None, current: ObservedTask) -> bool:
+    if previous is None or previous.outcome != "read":
+        return True
+    before, after = previous.regular_job_statuses, current.regular_job_statuses
+    return any(before[key] != after[key] for key in before.keys() & after.keys())
+
+
+def _surviving_rows(rows: pd.DataFrame, previous: ObservedTask, current: ObservedTask) -> pd.DataFrame:
+    """Archive rows identify frames. Keep shared frames while an original regular job covers them."""
+    before, after = previous.regular_job_statuses.keys(), current.regular_job_statuses.keys()
+    if before == after or rows.empty:
+        return rows
+    # Membership can change over several generations before the next annotation read.
+    # Every row of the archived task carries the same list of jobs still awaiting that read.
+    deferred: set[int] = set()
+    if DEFERRED_JOB_IDS in rows:
+        cell = rows[DEFERRED_JOB_IDS].iloc[0]
+        if not is_missing(cell):
+            deferred = {int(key) for key in str(cell).split()}
+    contributors = (before & after) - deferred
+    frames = pd.to_numeric(rows.frame_id, errors="coerce")
+    retained = pd.Series(data=False, index=rows.index)
+    rows = rows.drop(columns=DEFERRED_JOB_IDS, errors="ignore")
+    if unread := after - contributors:
+        rows[DEFERRED_JOB_IDS] = " ".join(str(key) for key in sorted(unread))
+    # Frame extraction prefers the lowest-ID unfinished regular job in an overlap.
+    surviving = [job for job in current.jobs if job.job_id in contributors]
+    for job in sorted(surviving, key=lambda job: ((job.stage, job.state) != ("acceptance", "completed"), -job.job_id)):
+        covered = frames.between(job.start_frame, job.stop_frame)
+        retained |= covered
+        rows.loc[covered, ["job_stage", "job_state"]] = job.stage, job.state
+    return rows.loc[retained]
 
 
 class IncrementalFetch:
@@ -57,6 +104,36 @@ class IncrementalFetch:
             for i, source in enumerate(self.before.sources)
             if source_archive(i) in inputs.previous.tables
         }
+
+    def _needs_repartition(self) -> bool:
+        """Detect old archives where special or missing jobs changed the winning tasks."""
+        for source in self.before.sources:
+            if not isinstance(source, ObservedProject):
+                continue
+            ambiguous = {
+                task.task_id: task.eligible
+                for task in source.tasks
+                if task.outcome == "read" and (not task.jobs or any(job.type != "annotation" for job in task.jobs))
+            }
+            if not ambiguous:
+                continue
+            rows = self.originals.get(source.identity, self.inputs.previous.tables.get("extended/raw.csv.tar.gz"))
+            if rows is None:
+                if any(
+                    not task.jobs or legacy_eligible(task) != task.eligible
+                    for task in source.tasks
+                    if task.task_id in ambiguous
+                ):
+                    return True
+                continue
+            affected = rows.loc[rows.task_id.map(nonnegative_id).isin(ambiguous)].copy()
+            affected["task_completed"] = [
+                None if is_missing(value) else explicitly_true(value) for value in affected.task_completed
+            ]
+            completed = completed_task_ids(affected)
+            if any((key in completed) != ambiguous[key] for key in affected.task_id.map(nonnegative_id).dropna()):
+                return True
+        return False
 
     def _read(self, source: ObservedSource) -> tuple[ObservedSource, pd.DataFrame]:
         old = self.prior.get(source.identity)
@@ -75,8 +152,9 @@ class IncrementalFetch:
         for task in source.tasks:
             if task.outcome != "read":
                 continue
-            if archived.get(task.task_id) == task:
-                rows = by_task.get(task.task_id, raw.iloc[:0]).copy()
+            previous = archived.get(task.task_id)
+            if previous is not None and not _requires_read(previous, task):
+                rows = _surviving_rows(by_task.get(task.task_id, raw.iloc[:0]), previous, task).copy()
                 rows["task_completed"] = [None if is_missing(v) else explicitly_true(v) for v in rows.task_completed]
             else:
                 with self.phase(f"Чтение проекта {source.project_id}, задача {task.task_id}"):
@@ -129,8 +207,9 @@ class IncrementalFetch:
         before = self.inputs.previous
         options = self.inputs.options
         if (
-            sources == self.before.sources
-            and all(not isinstance(s, ObservedObject) or same_object(self.prior.get(s.identity), s) for s in sources)
+            len(sources) == len(self.before.sources)
+            and all(_same_annotation_inputs(old, new) for old, new in zip(self.before.sources, sources, strict=True))
+            and not self._needs_repartition()
             and (not options.raw or self.before.extended.raw)
             and (not options.save_tasks or self.before.extended.save_tasks)
         ):
@@ -145,6 +224,7 @@ class IncrementalFetch:
         groups = []
         for i, source in enumerate(sources):
             observed, frame = self._read(source)
+            frame = with_task_completion(observed, frame)
             originals[source_archive(i)] = frame
             sources[i] = observed
             groups.append(partition_source(observed, frame, i, raw=options.raw, save_tasks=options.save_tasks))
@@ -207,9 +287,7 @@ class IncrementalFetch:
         return ReviewBaseline.recover(
             before.snapshot,
             list(zip(sources, groups, strict=True)),
-            (before.tables["extended/raw.csv.tar.gz"],)
-            if before.snapshot.extended.raw
-            else [table for path, table in before.tables.items() if not path.startswith("extended/sources/")],
+            (before.tables["extended/raw.csv.tar.gz"],) if before.snapshot.extended.raw else before.tables.values(),
             history,
             unavailable,
         )
@@ -221,7 +299,7 @@ class IncrementalFetch:
             if isinstance(source, ObservedProject) and isinstance(old, ObservedProject):
                 previous_tasks = {task.task_id: task for task in old.tasks}
                 for task in source.tasks:
-                    if previous_tasks.get(task.task_id) != task or (source.host, source.organization) != (
+                    if _requires_read(previous_tasks.get(task.task_id), task) or (source.host, source.organization) != (
                         old.host,
                         old.organization,
                     ):

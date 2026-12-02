@@ -10,7 +10,7 @@ import yaml
 from cveta2 import ManagedDataset
 from cveta2.domain.class_registry import ApiClass
 from cveta2.domain.managed.metadata import CvatProjectSource, ManagedDatasetError, ManagedSource
-from cveta2.domain.managed.snapshot import ObservedObject, ObservedProject, ObservedSource
+from cveta2.domain.managed.snapshot import ObservedJob, ObservedObject, ObservedProject, ObservedSource
 from cveta2.domain.models import CSV_COLUMNS
 from cveta2.interfaces.cli import main
 
@@ -39,6 +39,19 @@ def box(image: str, label: str, task: int | None = None, *, complete: bool = Tru
     }
 
 
+def regular_job(task: int) -> ObservedJob:
+    """Describe the job that supplied a fixture task's rows."""
+    return ObservedJob(
+        job_id=task * 10,
+        type="annotation",
+        start_frame=0,
+        stop_frame=10,
+        stage="acceptance",
+        state="in progress" if task == 21 else "completed",
+        updated_at=STAMP,
+    )
+
+
 class Sources:
     def __init__(self) -> None:
         """Populate overlapping project and CSV source annotations."""
@@ -47,6 +60,7 @@ class Sources:
             20: [box("steel.jpg", "new", 20), box("steel.jpg", "new2", 20)],
             21: [box("unfinished.jpg", "wait", 21, complete=False)],
         }
+        self.jobs: dict[int, list[ObservedJob]] = {}
         self.objects = {
             FIRST: [box("steel.jpg", "csv"), box("other.jpg", "first", 0)],
             SECOND: [box("other.jpg", "second")],
@@ -66,7 +80,7 @@ class Sources:
                     "status": "annotation" if task == 21 else "completed",
                     "outcome": "ignored" if task == 11 else "read",
                     "updated_at": STAMP,
-                    "jobs": [],
+                    "jobs": self.jobs.get(task, [regular_job(task)]),
                 }
                 for task in (11, *self.tasks)
             ]

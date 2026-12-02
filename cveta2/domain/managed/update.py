@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 import pandas as pd
 
 from cveta2.domain.managed.merge import CandidateRows, SourceTables
-from cveta2.domain.managed.snapshot import FetchSnapshot, ObservedObject, ObservedProject, ObservedSource
+from cveta2.domain.managed.snapshot import FetchSnapshot, ObservedObject, ObservedProject, ObservedSource, ObservedTask
 from cveta2.domain.verification.cells import is_missing, nonnegative_id
 
 
@@ -25,6 +25,15 @@ def same_object(before: ObservedSource | None, now: ObservedObject) -> bool:
     return isinstance(before, ObservedObject) and bool(now.version_id or now.etag) and before == now
 
 
+def legacy_eligible(task: ObservedTask) -> bool:
+    """Recover ownership in generations that predate source archives and regular-job eligibility."""
+    if task.outcome != "read":
+        return False
+    if not task.jobs:
+        return task.status == "completed"
+    return all((job.stage, job.state) == ("acceptance", "completed") for job in task.jobs)
+
+
 def _archived_winners(
     sources: list[ObservedSource], archives: Iterable[pd.DataFrame]
 ) -> Iterator[tuple[str, PriorWinner]]:
@@ -33,7 +42,7 @@ def _archived_winners(
         for i, source in enumerate(sources)
         if isinstance(source, ObservedProject)
         for task in source.tasks
-        if task.eligible
+        if legacy_eligible(task)
     }
     for archive in archives:
         for name, task, shape in (
@@ -44,13 +53,30 @@ def _archived_winners(
                 yield name, PriorWinner(key, -task_sources[key], shape == "deleted")
 
 
-def _prior_candidates(before: ObservedSource, now: ObservedSource, group: SourceTables) -> Iterable[CandidateRows]:
+def _replayed_winners(
+    index: int, before: ObservedSource, now: ObservedSource, group: SourceTables
+) -> Iterator[tuple[str, PriorWinner]]:
+    """Recover earlier candidates using replayed rows and the historical completion rule."""
     if isinstance(now, ObservedObject):
-        return group.candidates if same_object(before, now) else ()
-    if isinstance(before, ObservedProject) and (before.host, before.organization) == (now.host, now.organization):
-        eligible = {task.task_id for task in before.tasks if task.eligible}
-        return (item for item in group.candidates if item.task_id in eligible)
-    return ()
+        if not same_object(before, now):
+            return
+        candidates = iter(group.candidates)
+    elif isinstance(before, ObservedProject) and (before.host, before.organization) == (now.host, now.organization):
+        eligible = {task.task_id for task in before.tasks if legacy_eligible(task)}
+        candidates = (item for item in group.candidates if item.task_id in eligible)
+        # An old winner can now appear only in the rebuilt in-progress partition.
+        former = eligible - {task.task_id for task in now.tasks if task.eligible}
+        progress = group.extended["extended/in_progress.csv.tar.gz"]
+        for name, key, shape in progress[["image_name", "task_id", "instance_shape"]].itertuples(
+            index=False, name=None
+        ):
+            task_id = nonnegative_id(key)
+            if task_id is not None and task_id in former:
+                yield name, PriorWinner(task_id, -index, shape == "deleted")
+    else:
+        return
+    for item in candidates:
+        yield item.image_name, PriorWinner(item.task_id, -index, item.outcome != "live")
 
 
 @dataclass
@@ -94,8 +120,8 @@ class ReviewBaseline:
         for source, group in groups:
             if source.identity in prior:
                 index, before = prior[source.identity]
-                for item in _prior_candidates(before, source, group):
-                    record(item.image_name, PriorWinner(item.task_id, -index, item.outcome != "live"))
+                for name, candidate in _replayed_winners(index, before, source, group):
+                    record(name, candidate)
         return cls(snapshot.sources, winners, unavailable_csvs)
 
     def retain(self, item: CandidateRows, source: ObservedSource, reviewed_ids: set[int] | None) -> bool:

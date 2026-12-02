@@ -13,6 +13,7 @@ import yaml
 
 from cveta2 import CSV_COLUMNS, ManagedDataset
 from cveta2.adapters.files.managed_archives import write_extended_csv
+from tests.managed.test_init import regular_job
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -295,6 +296,10 @@ def test_task_only_snapshot_checks_cvat_task_membership_offline(payload: Path) -
     (payload / "tasks.yaml").write_text(yaml.safe_dump(snapshot))
     rows = pd.read_csv(payload / "dataset.csv")
     rows.assign(task_id=42).to_csv(payload / "dataset.csv", index=False)
+    result = ManagedDataset.open(payload).verify()
+    assert any(issue.code == "unknown_source_task" for issue in result.findings)
+    snapshot["sources"][0]["tasks"][0]["jobs"] = [regular_job(42).model_dump()]
+    (payload / "tasks.yaml").write_text(yaml.safe_dump(snapshot))
     assert ManagedDataset.open(payload).verify().ready
     rows.assign(task_id=43).to_csv(payload / "dataset.csv", index=False)
     result = ManagedDataset.open(payload).verify()

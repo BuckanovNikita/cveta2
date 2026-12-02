@@ -9,7 +9,7 @@ import yaml
 
 from cveta2.domain.managed.metadata import ManagedDatasetError
 from cveta2.interfaces.cli import main
-from tests.managed.test_init import FIRST, SECOND, Sources, box, initialize
+from tests.managed.test_init import FIRST, SECOND, Sources, box, initialize, regular_job
 
 
 @pytest.fixture
@@ -372,7 +372,7 @@ def test_snapshot_refreshes_full_class_api_response_on_unchanged_sources(
     assert first["classes"][1]["name"] == "Unused"
 
 
-def test_changed_winning_task_refreshes_only_its_images(
+def test_unobserved_reopening_keeps_reviewed_images_after_timestamp_change(
     live: Sources, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from cveta2.domain.managed.metadata import ManagedSource
@@ -404,9 +404,8 @@ def test_changed_winning_task_refreshes_only_its_images(
     live.tasks[20] = [box("steel.jpg", "changed", 20)]
     live.reads.clear()
     child = parent.update(output=tmp_path / "child")
-    assert live.reads == [20]
+    assert live.reads == []
     assert pd.read_csv(child.directory / "dataset.csv").set_index("image_name").instance_label.to_dict() == {
-        "steel.jpg": "changed",
         "other.jpg": "reviewed",
         "manual.jpg": "reviewed",
     }
@@ -436,3 +435,135 @@ def test_update_from_inventory_without_source_archives(live: Sources, tmp_path: 
     live.reads.clear()
     child.update(output=tmp_path / "next")
     assert live.reads == [40]
+
+
+def test_two_segments_finish_reopen_and_regain_the_whole_image_winner(live: Sources, tmp_path: Path) -> None:
+    first = regular_job(20).model_copy(update={"stop_frame": 0, "state": "in progress"})
+    second = first.model_copy(update={"job_id": 201, "start_frame": 1, "stop_frame": 1})
+    live.jobs[20] = [first, second]
+    live.tasks[20] = [box("steel.jpg", "first", 20), {**box("sibling.jpg", "second", 20), "frame_id": 1}]
+    dataset = initialize(tmp_path / "initial")
+    for step, (index, stage, state, eligible) in enumerate(
+        [
+            (0, "acceptance", "completed", False),
+            (1, "acceptance", "completed", True),
+            (0, "validation", "new", False),
+            (0, "validation", "rejected", False),
+            (0, "validation", "new", False),
+            (0, "acceptance", "new", False),
+            (0, "acceptance", "completed", True),
+        ]
+    ):
+        if step == 2:
+            path = dataset.directory / "dataset.csv"
+            rows = pd.read_csv(path)
+            rows.loc[rows.image_name != "sibling.jpg"].to_csv(path, index=False)
+            live.tasks[20][1]["instance_label"] = "fresh sibling"
+        live.jobs[20][index] = live.jobs[20][index].model_copy(update={"stage": stage, "state": state})
+        live.reads.clear()
+        dataset = dataset.update(output=tmp_path / f"step-{step}")
+        assert live.reads == [20]
+        pending = pd.read_csv(dataset.directory / "extended/in_progress.csv.tar.gz")
+        assert (20 in pending.task_id.to_numpy()) == (not eligible)
+        rows = pd.read_csv(dataset.directory / "dataset.csv").set_index("image_name")
+        assert rows.loc["steel.jpg", "instance_label"] == ("first" if eligible else "old")
+        if eligible:
+            assert rows.loc["sibling.jpg", "instance_label"] == ("second" if step == 1 else "fresh sibling")
+        else:
+            assert "sibling.jpg" not in rows.index
+
+
+def test_regular_membership_reuses_surviving_frames_and_defers_additions(live: Sources, tmp_path: Path) -> None:
+    first = regular_job(20).model_copy(update={"stop_frame": 1})
+    second = first.model_copy(update={"job_id": 201, "start_frame": 1, "stop_frame": 2})
+    live.jobs[20] = [first, second]
+    live.tasks[20] = [
+        {**box(name, name, 20), "frame_id": frame} for frame, name in enumerate(["steel.jpg", "overlap.jpg", "old.jpg"])
+    ]
+    dataset = initialize(tmp_path / "first")
+    live.jobs[20] = [first, second.model_copy(update={"job_id": 202})]
+    live.tasks[20][-1] = {**box("new.jpg", "new", 20), "frame_id": 2}
+    live.reads.clear()
+    dataset = dataset.update(output=tmp_path / "membership")
+    assert live.reads == []
+    assert set(pd.read_csv(dataset.directory / "dataset.csv").image_name) == {"other.jpg", "steel.jpg", "overlap.jpg"}
+    live.jobs[20][1] = live.jobs[20][1].model_copy(update={"state": "new"})
+    dataset = dataset.update(output=tmp_path / "changed")
+    assert live.reads == [20]
+    pending = pd.read_csv(dataset.directory / "extended/in_progress.csv.tar.gz")
+    assert set(pending.loc[pending.task_id == 20].image_name) == {"steel.jpg", "overlap.jpg", "new.jpg"}
+
+
+def test_adding_first_regular_job_defers_previously_unowned_rows(live: Sources, tmp_path: Path) -> None:
+    live.jobs[20] = []
+    dataset = initialize(tmp_path / "empty")
+    live.jobs[20] = [regular_job(20)]
+    live.reads.clear()
+    dataset = dataset.update(output=tmp_path / "added")
+    assert live.reads == []
+    rows = pd.read_csv(dataset.directory / "dataset.csv").set_index("image_name")
+    assert rows.loc["steel.jpg", "instance_label"] == "old"
+
+
+def test_removing_unfinished_overlap_uses_surviving_job_position(live: Sources, tmp_path: Path) -> None:
+    first = regular_job(20)
+    live.jobs[20] = [first, first.model_copy(update={"job_id": 201, "state": "new"})]
+    for row in live.tasks[20]:
+        row["job_state"] = "new"
+    dataset = initialize(tmp_path / "overlap")
+    live.reads.clear()
+    live.jobs[20] = [first]
+    dataset = dataset.update(output=tmp_path / "survivor")
+    assert live.reads == []
+    rows = pd.read_csv(dataset.directory / "dataset.csv")
+    assert rows.loc[rows.task_id == 20, "job_state"].tolist() == ["completed", "completed"]
+
+
+@pytest.mark.parametrize("kind", ["ground_truth", "consensus_replica"])
+def test_special_job_edits_keep_reviewed_deletion_and_overlapping_archive(
+    live: Sources, tmp_path: Path, kind: str
+) -> None:
+    regular = regular_job(20)
+    special = regular.model_copy(update={"type": kind, "job_id": 201, "state": "new"})
+    dataset = initialize(tmp_path / "initial")
+    csv = dataset.directory / "dataset.csv"
+    reviewed = pd.read_csv(csv)
+    reviewed.loc[reviewed.image_name != "steel.jpg"].to_csv(csv, index=False)
+    for step, jobs in enumerate(
+        ([regular, special], [regular, special.model_copy(update={"state": "completed"})], [regular])
+    ):
+        live.jobs[20] = jobs
+        live.reads.clear()
+        dataset = dataset.update(output=tmp_path / str(step), save_tasks=True)
+        assert live.reads == []
+        assert pd.read_csv(dataset.directory / "dataset.csv").image_name.tolist() == ["other.jpg"]
+        archive = pd.read_csv(dataset.directory / "extended/.tasks/task_20.csv.tar.gz")
+        assert archive.instance_label.tolist() == ["new", "new2"]
+        assert archive.task_completed.all()
+        snapshot = yaml.safe_load((dataset.directory / "tasks.yaml").read_bytes())
+        observed = next(task for task in snapshot["sources"][1]["tasks"] if task["task_id"] == 20)
+        assert observed["jobs"] == [job.model_dump() for job in jobs]
+
+
+def test_staggered_job_replacement_defers_overlapping_annotations_through_shortcut(
+    live: Sources, tmp_path: Path
+) -> None:
+    first = regular_job(20)
+    added = first.model_copy(update={"job_id": 201})
+    dataset = initialize(tmp_path / "initial")
+    live.reads.clear()
+    live.jobs[20] = [first, added]
+    dataset = dataset.update(output=tmp_path / "added")
+    dataset = dataset.update(output=tmp_path / "unchanged")
+    live.jobs[20] = [added]
+    dataset = dataset.update(output=tmp_path / "replacement")
+    assert live.reads == []
+    rows = pd.read_csv(dataset.directory / "dataset.csv")
+    assert rows.loc[rows.image_name == "steel.jpg", "instance_label"].tolist() == ["old"]
+    live.jobs[20] = [added.model_copy(update={"state": "new"})]
+    dataset = dataset.update(output=tmp_path / "open")
+    live.jobs[20] = [added]
+    dataset = dataset.update(output=tmp_path / "complete")
+    assert live.reads == [20, 20]
+    rows = pd.read_csv(dataset.directory / "dataset.csv")
+    assert rows.loc[rows.image_name == "steel.jpg", "instance_label"].tolist() == ["new", "new2"]
