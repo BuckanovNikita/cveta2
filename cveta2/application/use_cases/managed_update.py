@@ -135,11 +135,25 @@ class IncrementalFetch:
                 return True
         return False
 
+    def _kept(self, stage: str, count: int) -> None:
+        """Report sources that keep their archived rows without a transfer."""
+        if count:
+            with self.phase(stage, count) as advance:
+                for _ in range(count):
+                    advance()
+
+    def _archived_object(self, source: ObservedSource) -> pd.DataFrame | None:
+        """Return the archived rows of an S3 object whose identity is unchanged."""
+        if isinstance(source, ObservedObject) and same_object(self.prior.get(source.identity), source):
+            return self.originals.get(source.identity)
+        return None
+
     def _read(self, source: ObservedSource) -> tuple[ObservedSource, pd.DataFrame]:
+        archived_object = self._archived_object(source)
+        if archived_object is not None:
+            return source, archived_object
         old = self.prior.get(source.identity)
         raw = self.originals.get(source.identity)
-        if isinstance(source, ObservedObject) and raw is not None and same_object(old, source):
-            return source, raw
         if raw is None:
             raw = self.inputs.previous.tables.get("extended/raw.csv.tar.gz")
         if raw is None or not isinstance(source, ObservedProject) or not isinstance(old, ObservedProject):
@@ -148,22 +162,26 @@ class IncrementalFetch:
             return fetch_source(self.reader, source, self.phase)
         by_task = {int(str(key)): group for key, group in raw.groupby(raw.task_id.map(nonnegative_id), sort=False)}
         archived = {task.task_id: task for task in old.tasks}
-        parts = []
         tasks = [task for task in source.tasks if task.outcome == "read"]
-        if tasks:
-            with self.phase(f"Обновление проекта {source.project_id}", len(tasks)) as advance:
-                for task in tasks:
-                    previous = archived.get(task.task_id)
-                    if previous is not None and not _requires_read(previous, task):
-                        rows = _surviving_rows(by_task.get(task.task_id, raw.iloc[:0]), previous, task).copy()
-                        rows["task_completed"] = [
-                            None if is_missing(v) else explicitly_true(v) for v in rows.task_completed
-                        ]
-                    else:
-                        _, rows = self.reader.read(source, task.task_id)
-                    parts.append(rows)
+        changed = [task for task in tasks if _requires_read(archived.get(task.task_id), task)]
+        parts = {}
+        # The two counters tell the operator how many tasks cost a transfer.
+        if changed:
+            with self.phase(f"Чтение проекта {source.project_id}", len(changed)) as advance:
+                for task in changed:
+                    _, parts[task.task_id] = self.reader.read(source, task.task_id)
                     advance()
-        return source, concatenate(parts)
+        kept = [task for task in tasks if task.task_id not in parts]
+        if kept:
+            with self.phase(f"Задачи проекта {source.project_id} без повторного чтения", len(kept)) as advance:
+                for task in kept:
+                    rows = _surviving_rows(by_task.get(task.task_id, raw.iloc[:0]), archived[task.task_id], task).copy()
+                    rows["task_completed"] = [
+                        None if is_missing(v) else explicitly_true(v) for v in rows.task_completed
+                    ]
+                    parts[task.task_id] = rows
+                    advance()
+        return source, concatenate([parts[task.task_id] for task in tasks])
 
     def _historical_csvs(self, changed: set[int]) -> dict[int, SourceTables]:
         """Recover previous CSV ownership when S3 can serve the pinned revision."""
@@ -221,8 +239,14 @@ class IncrementalFetch:
                 for path, table in before.tables.items()
                 if (options.raw or path != "extended/raw.csv.tar.gz") and (options.save_tasks or "/.tasks/" not in path)
             }
+            self._kept("CSV без повторного чтения", sum(isinstance(source, ObservedObject) for source in sources))
+            for source in sources:
+                if isinstance(source, ObservedProject):
+                    stage = f"Задачи проекта {source.project_id} без повторного чтения"
+                    self._kept(stage, sum(task.outcome == "read" for task in source.tasks))
             return self._result(sources, before.rows, tables)
 
+        self._kept("CSV без повторного чтения", sum(self._archived_object(source) is not None for source in sources))
         originals = {}
         groups = []
         for i, source in enumerate(sources):

@@ -2,15 +2,21 @@
 
 from contextlib import nullcontext
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pandas as pd
 import pytest
 import yaml
 
-from cveta2.domain.managed.metadata import ManagedDatasetError
+from cveta2 import ManagedDataset
+from cveta2.domain.managed.metadata import ManagedDatasetError, ManagedSource
+from cveta2.domain.managed.snapshot import ObservedObject, ObservedSource
 from cveta2.interfaces.cli import main
 from tests.managed.layout import ROOT_FILES, load_classes, load_fetch, save_fetch
 from tests.managed.test_init import FIRST, SECOND, Sources, box, initialize, regular_job
+
+if TYPE_CHECKING:
+    from cveta2.adapters.execution.progress import ProgressEvent
 
 
 @pytest.fixture
@@ -32,8 +38,13 @@ def test_source_unchanged_retains_removed_image_and_explicit_classes(
     metadata.write_text(metadata.read_text() + "classes: {}\n")
     live.reads.clear()
     output = tmp_path / "next"
+    capsys.readouterr()
     main(["dataset", "update", "--from-dir", str(parent.directory), "--output", str(output)])
     assert live.reads == []
+    unchanged = capsys.readouterr().out
+    assert "Задачи проекта 7 без повторного чтения · 3/3 · finished" in unchanged
+    assert "CSV без повторного чтения · 2/2 · finished" in unchanged
+    assert "Чтение проекта" not in unchanged
     result = pd.read_csv(output / "dataset.csv")
     assert result.instance_label.tolist() == ["ручная правка"]
     assert result.split.tolist() == ["test"]
@@ -44,9 +55,41 @@ def test_source_unchanged_retains_removed_image_and_explicit_classes(
     live.reads.clear()
     newer = tmp_path / "changed"
     main(["dataset", "update", "--from-dir", str(parent.directory), "--output", str(newer)])
-    assert "Обновление проекта 7 · 4/4 · finished" in capsys.readouterr().out
+    changed = capsys.readouterr().out
+    assert "Чтение проекта 7 · 1/1 · finished" in changed
+    assert "Задачи проекта 7 без повторного чтения · 3/3 · finished" in changed
+    assert "CSV без повторного чтения · 2/2 · finished" in changed
     assert live.reads == [9]
     assert set(pd.read_csv(newer / "dataset.csv").image_name) == {"new.jpg", "other.jpg"}
+
+
+def test_python_update_separates_read_tasks_from_tasks_kept_without_a_read(
+    live: Sources, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    parent = initialize(tmp_path / "parent")
+    live.tasks[9] = [box("new.jpg", "newer source", 9)]
+    live.objects[SECOND] = [box("other.jpg", "second revision")]
+    unchanged = live.inspect
+
+    def inspect(source: ManagedSource) -> ObservedSource:
+        observed = unchanged(source)
+        if isinstance(observed, ObservedObject) and observed.uri == SECOND:
+            return observed.model_copy(update={"etag": "changed"})
+        return observed
+
+    monkeypatch.setattr(live, "inspect", inspect)
+    live.reads.clear()
+    events: list[ProgressEvent] = []
+    with ManagedDataset.observe_progress(events.append):
+        parent.update(output=tmp_path / "next")
+    assert live.reads == [9, SECOND]
+    stages = [event.stage for event in events if event.status == "finished"]
+    assert f"Чтение CSV {SECOND}" in stages
+    assert {(e.stage, e.completed, e.total) for e in events if e.status == "finished" and e.total is not None} == {
+        ("Чтение проекта 7", 1, 1),
+        ("Задачи проекта 7 без повторного чтения", 3, 3),
+        ("CSV без повторного чтения", 1, 1),
+    }
 
 
 def test_new_winner_restores_image_and_repartitions_older_rows(live: Sources, tmp_path: Path) -> None:
