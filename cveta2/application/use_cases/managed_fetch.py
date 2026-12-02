@@ -29,17 +29,23 @@ from cveta2.domain.models import CSV_COLUMNS
 
 
 def fetch_source(
-    reader: ManagedSourceReader, source: ObservedSource, phase: CountedPhase
+    reader: ManagedSourceReader, source: ObservedSource, phase: CountedPhase, reason: str = ""
 ) -> tuple[ObservedSource, pd.DataFrame]:
-    """Read each eligible task or CSV object once, carrying the actual observed identity."""
+    """Read each eligible task or CSV object once, carrying the actual observed identity.
+
+    An update passes the ``reason`` it could not take the source's rows from its previous generation.
+    """
     if isinstance(source, ObservedObject):
-        with phase(f"Чтение CSV {source.uri}"):
-            return reader.read(source)
+        # One object is counted so that the command output keeps a line for every downloaded CSV.
+        with phase(f"Чтение CSV {source.uri}{reason}", 1) as advance:
+            observed = reader.read(source)
+            advance()
+            return observed
     project_id = source.project_id
     parts = []
     tasks = [task for task in source.tasks if task.outcome == "read"]
     if tasks:
-        with phase(f"Чтение проекта {project_id}", len(tasks)) as advance:
+        with phase(f"Чтение проекта {project_id}{reason}", len(tasks)) as advance:
             for task in tasks:
                 source, rows = reader.read(source, task.task_id)
                 parts.append(rows)

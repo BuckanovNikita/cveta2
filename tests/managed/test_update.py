@@ -19,6 +19,11 @@ if TYPE_CHECKING:
     from cveta2.adapters.execution.progress import ProgressEvent
 
 
+def _counted(events: "list[ProgressEvent]") -> set[tuple[str, int, int | None]]:
+    """Collect the totals of finished counted stages."""
+    return {(e.stage, e.completed, e.total) for e in events if e.status == "finished" and e.total is not None}
+
+
 @pytest.fixture
 def live(monkeypatch: pytest.MonkeyPatch) -> Sources:
     reader = Sources()
@@ -44,7 +49,8 @@ def test_source_unchanged_retains_removed_image_and_explicit_classes(
     unchanged = capsys.readouterr().out
     assert "Задачи проекта 7 без повторного чтения · 3/3 · finished" in unchanged
     assert "CSV без повторного чтения · 2/2 · finished" in unchanged
-    assert "Чтение проекта" not in unchanged
+    assert "Чтение" not in unchanged
+    assert unchanged.endswith(f"Родительская версия ClearML: нет\nОбновлённый черновик: {output}\n")
     result = pd.read_csv(output / "dataset.csv")
     assert result.instance_label.tolist() == ["ручная правка"]
     assert result.split.tolist() == ["test"]
@@ -83,13 +89,68 @@ def test_python_update_separates_read_tasks_from_tasks_kept_without_a_read(
     with ManagedDataset.observe_progress(events.append):
         parent.update(output=tmp_path / "next")
     assert live.reads == [9, SECOND]
-    stages = [event.stage for event in events if event.status == "finished"]
-    assert f"Чтение CSV {SECOND}" in stages
-    assert {(e.stage, e.completed, e.total) for e in events if e.status == "finished" and e.total is not None} == {
+    assert _counted(events) == {
         ("Чтение проекта 7", 1, 1),
         ("Задачи проекта 7 без повторного чтения", 3, 3),
         ("CSV без повторного чтения", 1, 1),
+        (f"Чтение CSV {SECOND} · объект изменился", 1, 1),
     }
+
+
+def test_python_update_names_why_it_reads_a_whole_source(
+    live: Sources, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    parent = initialize(tmp_path / "parent")
+    added = "s3://bucket/added.csv"
+    live.objects[added] = [box("added.jpg", "added")]
+    path = parent.directory / "dataset.yaml"
+    metadata = yaml.safe_load(path.read_text())
+    metadata["sources"].append({"type": "s3-csv", "uri": added})
+    path.write_text(yaml.safe_dump(metadata))
+    unchanged = live.inspect
+
+    def inspect(source: ManagedSource) -> ObservedSource:
+        observed = unchanged(source)
+        if isinstance(observed, ObservedObject):
+            return observed.model_copy(update={"etag": None}) if observed.uri == FIRST else observed
+        return observed.model_copy(update={"host": "https://moved.example"})
+
+    monkeypatch.setattr(live, "inspect", inspect)
+    events: list[ProgressEvent] = []
+    with ManagedDataset.observe_progress(events.append):
+        parent.update(output=tmp_path / "next")
+    assert _counted(events) == {
+        (f"Чтение CSV {FIRST} · S3 не сообщает версию и ETag", 1, 1),
+        ("Чтение проекта 7 · другой сервер или организация", 3, 3),
+        ("CSV без повторного чтения", 1, 1),
+        (f"Чтение CSV {added} · новый источник", 1, 1),
+    }
+
+
+def test_cli_update_reports_the_parent_and_sources_read_without_their_archives(
+    live: Sources, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    parent = initialize(tmp_path / "legacy")
+    path = parent.directory / "tasks.yaml"
+    snapshot = yaml.safe_load(path.read_bytes())
+    for archive in list(snapshot["extended"]["archives"]):
+        if archive.startswith("extended/sources/"):
+            (parent.directory / archive).unlink()
+            snapshot["extended"]["archives"].remove(archive)
+    snapshot["expected_parent"] = "0123456789abcdef0123456789abcdef"
+    path.write_text(yaml.safe_dump(snapshot))
+    live.tasks[30] = [box("new.jpg", "new", 30)]
+    output = tmp_path / "next"
+    capsys.readouterr()
+    main(["dataset", "update", "--from-dir", str(parent.directory), "--output", str(output)])
+    shown = capsys.readouterr().out
+    assert f"Чтение CSV {FIRST} · нет архива источника · 1/1 · finished" in shown
+    assert "Чтение проекта 7 · нет архива источника · 4/4 · finished" in shown
+    assert f"Чтение CSV {SECOND} · нет архива источника · 1/1 · finished" in shown
+    assert "без повторного чтения" not in shown
+    assert shown.endswith(
+        f"Родительская версия ClearML: 0123456789abcdef0123456789abcdef\nОбновлённый черновик: {output}\n"
+    )
 
 
 def test_new_winner_restores_image_and_repartitions_older_rows(live: Sources, tmp_path: Path) -> None:

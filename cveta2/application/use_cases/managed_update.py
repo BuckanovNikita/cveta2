@@ -148,6 +148,20 @@ class IncrementalFetch:
             return self.originals.get(source.identity)
         return None
 
+    def _read_in_full(self, source: ObservedSource, old: ObservedSource | None) -> tuple[ObservedSource, pd.DataFrame]:
+        """Name why the previous generation cannot supply this source's rows, then read it."""
+        reason = "нет архива источника"
+        if old is None:
+            reason = "новый источник"
+        elif isinstance(source, ObservedObject):
+            if not (source.version_id or source.etag):
+                reason = "S3 не сообщает версию и ETag"
+            elif old != source:
+                reason = "объект изменился"
+        elif isinstance(old, ObservedProject) and (old.host, old.organization) != (source.host, source.organization):
+            reason = "другой сервер или организация"
+        return fetch_source(self.reader, source, self.phase, f" · {reason}")
+
     def _read(self, source: ObservedSource) -> tuple[ObservedSource, pd.DataFrame]:
         archived_object = self._archived_object(source)
         if archived_object is not None:
@@ -157,9 +171,9 @@ class IncrementalFetch:
         if raw is None:
             raw = self.inputs.previous.tables.get("extended/raw.csv.tar.gz")
         if raw is None or not isinstance(source, ObservedProject) or not isinstance(old, ObservedProject):
-            return fetch_source(self.reader, source, self.phase)
+            return self._read_in_full(source, old)
         if (old.host, old.organization) != (source.host, source.organization):
-            return fetch_source(self.reader, source, self.phase)
+            return self._read_in_full(source, old)
         by_task = {int(str(key)): group for key, group in raw.groupby(raw.task_id.map(nonnegative_id), sort=False)}
         archived = {task.task_id: task for task in old.tasks}
         tasks = [task for task in source.tasks if task.outcome == "read"]
@@ -190,12 +204,13 @@ class IncrementalFetch:
             old = self.before.sources[index]
             if not isinstance(old, ObservedObject) or not old.version_id:
                 continue
-            with self.phase(f"Чтение предыдущей версии CSV {old.uri}"):
+            with self.phase(f"Чтение предыдущей версии CSV {old.uri}", 1) as advance:
                 try:
                     _, rows = self.reader.read(old)
                 except ManagedDatasetError:
                     # An expired version cannot establish ownership of a taskless row.
                     continue
+                advance()
                 history[index] = partition_source(old, rows, index, raw=False, save_tasks=False)
         return history
 
