@@ -751,7 +751,7 @@ def _corrupt_preview_archives(directory: Path) -> list[str]:
     snapshot_path = directory / "tasks.yaml"
     definition = yaml.safe_load(definition_path.read_bytes())
     snapshot = yaml.safe_load(snapshot_path.read_bytes())
-    for index in (1, 2, 3):
+    for index in range(len(snapshot["sources"]), 4):
         source = {"type": "s3-csv", "uri": f"s3://bucket/{index}.csv"}
         definition["sources"].append(source)
         snapshot["sources"].append({**source, "etag": "v1"})
