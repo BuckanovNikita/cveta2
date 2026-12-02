@@ -220,6 +220,7 @@ def _publish_child(parent: ManagedDataset, root: Path, reference: str) -> None:
         "extended/obsolete.csv.tar.gz",
         "extended/in_progress.csv.tar.gz",
         "extended/deleted.csv.tar.gz",
+        *(f"extended/sources/source_{index}.csv.tar.gz" for index in range(len(parent.metadata.sources))),
     }
     assert set(latest.list_files()) == set(files)
     again = ManagedDataset.get(version_id=parent_id, output=root / "parent again")
