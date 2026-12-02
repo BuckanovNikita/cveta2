@@ -2,6 +2,41 @@
 
 <!-- version list -->
 
+## v0.29.0 (2026-12-02)
+
+### Bug Fixes
+
+- Keep blocker examples short and cover retained verification evidence
+  ([`c141a75`](https://github.com/BuckanovNikita/cveta2/commit/c141a75a2fc54942ae9041ddf5c1f96ed82485b4))
+
+- Report causal verification blockers and partial logs
+  ([`9b15d49`](https://github.com/BuckanovNikita/cveta2/commit/9b15d496deb497f5964835e4676a3c7c7c558b1a))
+
+### Documentation
+
+- Place verification log examples with their commands
+  ([`95c1be9`](https://github.com/BuckanovNikita/cveta2/commit/95c1be992cf40655d38ef3351fac72c8fba83d08))
+
+### Features
+
+- Report CSV verification and bundle preparation diagnostics
+  ([`9ce9347`](https://github.com/BuckanovNikita/cveta2/commit/9ce93478f7cd6d4eeb6b803cbb5dd47a3a61ded2))
+
+- Report managed publication preview diagnostics
+  ([`194caf8`](https://github.com/BuckanovNikita/cveta2/commit/194caf8ee57a61dc57c10012557ef5934c3678bc))
+
+- Summarize offline verification and retain run diagnostics
+  ([`441ae2e`](https://github.com/BuckanovNikita/cveta2/commit/441ae2e47d45702b5a251258f78f233cdc2b459c))
+
+### Testing
+
+- Account for existing sources in archive verification fixture
+  ([`be1c4f4`](https://github.com/BuckanovNikita/cveta2/commit/be1c4f4de100d3c3bf9320d15415a8039e0ae90b))
+
+- Type the publication verification fixture rows
+  ([`4fa90fd`](https://github.com/BuckanovNikita/cveta2/commit/4fa90fd919655a4f27d8aa772ed8a610eafa1b3e))
+
+
 ## v0.28.0 (2026-12-02)
 
 ### Bug Fixes
