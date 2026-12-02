@@ -661,3 +661,47 @@ def test_interrupted_write_leaves_no_bundle(
     with pytest.raises(UploadError):
         upload_dataset(prepared, services)
     assert store.calls == 0
+
+
+@pytest.mark.parametrize("clean", [False, True])
+def test_cli_preparation_keeps_artifacts_and_complete_diagnostics(
+    scenario: Scenario,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    *,
+    clean: bool,
+) -> None:
+    from cveta2.composition import dataset_bundle
+    from cveta2.interfaces.cli import main
+
+    source, options, services, _, _ = scenario
+    monkeypatch.setattr(dataset_bundle, "bundle_services", lambda: services)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    _duplicate_first_row(source)
+    prepared = tmp_path / "prepared"
+    args = [
+        "verify",
+        str(source),
+        "--output-dir",
+        str(prepared),
+        "--non-interactive",
+        "--local-root",
+        options.local_roots[0],
+        "--s3-root",
+        options.s3_roots[0],
+    ]
+    if clean:
+        main(args)
+    else:
+        with pytest.raises(SystemExit) as stopped:
+            main([*args, "--no-clean"])
+        assert stopped.value.code == 1
+    output = capsys.readouterr().out
+    assert (prepared / "dataset.csv").exists() is clean
+    assert ("cveta2 upload-dataset" in output) is clean
+    assert (prepared / "broken-images.csv").is_file()
+    log = Path(output.splitlines()[-1].removeprefix("Журнал: ")).read_text(encoding="utf-8")
+    assert "Строки затронутых изображений" in log
+    assert "Класс добавлен" in log
+    assert ("Нужна очистка" in log) is not clean

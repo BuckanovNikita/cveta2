@@ -414,3 +414,30 @@ def test_application_csv_workflow_uses_injected_file_and_media_ports() -> None:
     )
     assert result.is_valid
     assert events == ["load", "inspect", "persist", "warn"]
+
+
+@pytest.mark.parametrize("kind", ["rejected", "structural", "clean"])
+def test_verify_cli_records_csv_outcome(
+    kind: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from cveta2.interfaces.cli import main
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    source = tmp_path / "input.csv"
+    output = tmp_path / "output"
+    frame = pd.DataFrame([row(right=21 if kind == "clean" else -1)])
+    if kind == "structural":
+        frame = frame[["image_name"]]
+    frame.to_csv(source, index=False)
+    args = ["verify", str(source), "--profile", "clearml-yolo", "--output-dir", str(output)]
+    if kind == "clean":
+        main([*args, "--clean"])
+        assert (output / "clean.csv").is_file()
+    else:
+        with pytest.raises(SystemExit) as stopped:
+            main(args)
+        assert stopped.value.code == 1
+    console = capsys.readouterr().out
+    log = Path(console.splitlines()[-1].removeprefix("Журнал: ")).read_text(encoding="utf-8")
+    assert '"code":' in log
+    assert "Отклонённые строки: (2,)" in log or kind == "clean"

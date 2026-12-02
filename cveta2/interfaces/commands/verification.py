@@ -1,17 +1,20 @@
 """Russian CLI presentation for the CSV check, bundle preparation and bundle publication."""
 
 import argparse
+import shlex
+import sys
 from pathlib import Path
 
 from loguru import logger
 from pydantic import ValidationError
 
 from cveta2.composition.configuration import prompts_available
-from cveta2.domain.bundle.models import ClassChange, UploadCancelled
+from cveta2.domain.bundle.models import ClassChange, MissingImageFilesError, UploadCancelled
 from cveta2.domain.bundle.preparation import MissingDecisions, PreparedDataset, PrepareOptions
 from cveta2.domain.errors import Cveta2Error
 from cveta2.domain.verification.models import ValidationOptions, ValidationResult
 from cveta2.interfaces.commands.interactive.bundle import collect_decisions
+from cveta2.interfaces.commands.verification_report import VerificationReport, verification_report
 from cveta2.interfaces.datasets import prepare_dataset, upload_dataset, verify
 
 
@@ -111,13 +114,8 @@ def configure_upload_dataset(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def _summary(result: ValidationResult) -> None:
-    logger.info(
-        f"Проверка: {result.input_row_count} строк; допустимых {len(result.clean)}, отклонённых {len(result.broken)}."
-    )
-    for issue in result.issues:
-        row = f" строка {issue.row_position}" if issue.row_position is not None else ""
-        logger.info(f"{issue.code}{row}: {issue.message}")
+def _totals(result: ValidationResult) -> str:
+    return f"{result.input_row_count} строк; допустимых {len(result.clean)}, отклонённых {len(result.broken)}."
 
 
 # Destinations of the flags that only a full fetch directory takes.
@@ -172,36 +170,45 @@ def _broken_images(result: PreparedDataset) -> str | None:
     return f"В broken-images.csv записано {len(broken)} строк {images} изображений с отклонёнными строками: {path}"
 
 
-def _report_preparation(result: PreparedDataset) -> None:
-    _summary(result.validation.result)
-    if result.split_prefilled:
-        logger.info(f"split заполнен из родителя у {result.split_prefilled} изображений")
-    if result.parent is None:
-        # Without a parent every registry class counts as added: one line instead of one per class.
-        classes = result.metadata.classes.values()
-        excluded = sum(info.empty for info in classes)
-        logger.info(f"Родительской версии нет: {len(classes)} классов из API, исключено {excluded}")
-    else:
-        for change in result.changes:
-            logger.info(_class_change(change))
-    for mark in result.mark_changes:
-        logger.info(f"Класс {mark.prod_id} {mark.name} {'исключён' if mark.empty else 'возвращён'}")
-    for root in result.dropped_local_roots:
-        logger.info(f"Корень родителя {root} не найден на этой машине и не перенесён")
-    if broken := _broken_images(result):
-        logger.info(broken)
+def _report_preparation(result: PreparedDataset, report: VerificationReport) -> None:
+    report.validation(result.validation.result, by_image=True)
     for blocker in result.blockers:
-        logger.info(blocker)
-    if not result.ready:
-        logger.info(f"Набор не подготовлен; отчёт: {result.directory / 'report.json'}")
-        raise SystemExit(1)
-    logger.info(f"Набор подготовлен: {result.directory}")
+        report.finding(blocker, blocker, blocker=True)
+    for change in result.changes:
+        report.finding("Классы", _class_change(change), affected=(change.prod_id,), unit="классов")
+    for mark in result.mark_changes:
+        report.finding(
+            "Исключения классов",
+            f"Класс {mark.prod_id} {mark.name} {'исключён' if mark.empty else 'возвращён'}",
+            affected=(mark.prod_id,),
+            unit="классов",
+        )
+    for root in result.dropped_local_roots:
+        report.finding("Корни родителя", f"Корень родителя {root} не найден на этой машине и не перенесён")
     for item in result.pending:
-        logger.info(f"Перед публикацией: {item}")
-    logger.info(f"Затем: cveta2 upload-dataset {result.directory}")
+        report.finding("Перед публикацией", item)
+    broken_rows = result.validation.broken_images
+    if "image_name" in broken_rows:
+        report.record(f"Строки затронутых изображений: {broken_rows['image_name'].tolist()!r}")
+    verdict = "Набор подготовлен" if result.ready else "Набор не подготовлен"
+    report.show(f"{verdict}: {_totals(result.validation.result)}")
+    if result.split_prefilled:
+        _show_detail(report, f"split заполнен из родителя у {result.split_prefilled} изображений")
+    if broken := _broken_images(result):
+        _show_detail(report, broken)
+    _show_detail(report, f"Отчёт: {result.directory / 'report.json'}")
+    if not result.ready:
+        raise SystemExit(1)
+    _show_detail(report, f"Набор подготовлен: {result.directory}")
+    _show_detail(report, f"Затем: cveta2 upload-dataset {shlex.quote(str(result.directory))}")
 
 
-def _prepare(args: argparse.Namespace) -> None:
+def _show_detail(report: VerificationReport, detail: str) -> None:
+    report.record(detail)
+    sys.stdout.write(detail + "\n")
+
+
+def _prepare(args: argparse.Namespace, report: VerificationReport) -> None:
     options = _prepare_options(args)
     while True:
         try:
@@ -210,8 +217,9 @@ def _prepare(args: argparse.Namespace) -> None:
         except MissingDecisions as error:
             if args.non_interactive or not prompts_available():
                 raise
+            report.record(str(error))
             options = collect_decisions(options, error.decisions)
-    _report_preparation(result)
+    _report_preparation(result, report)
 
 
 def _validate_csv_arguments(args: argparse.Namespace) -> None:
@@ -228,31 +236,50 @@ def _validate_csv_arguments(args: argparse.Namespace) -> None:
 def run_verify(args: argparse.Namespace) -> None:
     """Prepare a bundle from a directory, else check a CSV; findings exit one, operational errors two."""
     try:
-        if Path(args.input).is_dir():
-            _prepare(args)
-            return
-        _validate_csv_arguments(args)
-        result = verify(
-            args.input,
-            profile=args.profile,
-            options=ValidationOptions(
-                check_images=args.check_images,
-                image_root=args.image_root,
-                iou_threshold=args.iou_threshold,
-                emit_warnings=False,
-            ),
-            output_dir=args.output_dir,
-            clean=args.clean,
-        )
-        _summary(result)
-        if result.structural_errors or (result.requires_cleanup and not args.clean):
-            raise SystemExit(1)
+        directory = Path(args.input).is_dir()
+        mode = "verify directory" if directory else "verify CSV"
+        with verification_report(args.input, mode) as report:
+            try:
+                _verify(args, report, directory=directory)
+            except MissingImageFilesError as error:
+                report.finding("Нет файлов изображений", str(error), blocker=True, affected=error.paths, unit="файлов")
+                report.show("Подготовка прервана.")
+                raise
     except (KeyboardInterrupt, UploadCancelled):
         logger.info("Проверка отменена.")
         raise SystemExit(1) from None
     except (Cveta2Error, ValidationError, OSError) as error:
         logger.info(f"Ошибка проверки: {error}")
         raise SystemExit(2) from error
+
+
+def _verify(args: argparse.Namespace, report: VerificationReport, *, directory: bool) -> None:
+    if directory:
+        _prepare(args, report)
+        return
+    _validate_csv_arguments(args)
+    result = verify(
+        args.input,
+        profile=args.profile,
+        options=ValidationOptions(
+            check_images=args.check_images,
+            image_root=args.image_root,
+            iou_threshold=args.iou_threshold,
+            emit_warnings=False,
+        ),
+        output_dir=args.output_dir,
+        clean=args.clean,
+    )
+    blocked = result.structural_errors or (result.requires_cleanup and not args.clean)
+    report.validation(result, blocked=blocked)
+    verdict = "CSV не прошёл проверку" if blocked else "CSV прошёл проверку"
+    report.show(f"{verdict}: {_totals(result)}")
+    if args.output_dir is not None:
+        names = ("report.json", "broken.csv", "clean.csv") if args.clean else ("report.json", "broken.csv")
+        for name in names:
+            _show_detail(report, f"Артефакт: {args.output_dir / name}")
+    if blocked:
+        raise SystemExit(1)
 
 
 def run_upload_dataset(args: argparse.Namespace) -> None:
