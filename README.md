@@ -1,6 +1,6 @@
 # cveta2
 
-cveta2 выгружает разметку CVAT в CSV, собирает изображения из S3 в общие каталоги кэша ([Shared cache folder](GLOSSARY.md#images-and-caches)) и переводит датасет в YOLO или COCO. Из CSV можно создать задачу CVAT для повторной разметки. Из выгрузки можно подготовить и опубликовать версию датасета в ClearML. Управляемый датасет ([Managed dataset](GLOSSARY.md#managed-datasets)) собирает разметку из нескольких проектов CVAT и CSV в S3 и публикует её версиями.
+cveta2 выгружает разметку CVAT в CSV, собирает изображения из S3 в [общие каталоги кэша](GLOSSARY.md#images-and-caches) и переводит датасет в YOLO или COCO. Из CSV можно создать задачу CVAT для повторной разметки, а из выгрузки — подготовить и опубликовать версию датасета в ClearML. [Управляемый датасет](GLOSSARY.md#managed-datasets) собирает разметку из нескольких проектов CVAT и CSV в S3 и публикует её версиями.
 
 ## Установка
 
@@ -16,24 +16,22 @@ uv add 'git+ssh://git@<host>/<org>/cveta2@vX.Y.Z'
 
 ## Первая выгрузка
 
-Попросите путь к общей конфигурации ([Global configuration](GLOSSARY.md#configuration)) у того, кто её ведёт. В этом файле записаны сервер CVAT, организация, общие каталоги кэша и описания проектов ([Project definition](GLOSSARY.md#configuration)). Подключите диски с общими каталогами кэша.
-
-Затем выполните в терминале:
+Попросите путь к файлу [общей конфигурации](GLOSSARY.md#configuration) у того, кто её ведёт: в этом файле записаны сервер CVAT, организация, общие каталоги кэша и [описания проектов](GLOSSARY.md#configuration). Подключите диски с общими каталогами кэша и запустите в терминале:
 
 ```bash
 cveta2 setup
 cveta2 fetch -p "Retail shelves" -o output/
 ```
 
-Мастер `cveta2 setup` спрашивает путь к общему файлу, логин и пароль CVAT. Он проверяет вход в CVAT и каждый каталог из `cache_folders`. Для сохранения достаточно одного каталога, в котором можно создать, прочитать и удалить файл. Мастер записывает личную конфигурацию ([Personal configuration](GLOSSARY.md#configuration)) по умолчанию в `~/.config/cveta2/config.yaml`. Подробнее — [cveta2 setup](docs/commands/setup.md).
+Мастер `cveta2 setup` спрашивает путь к общему файлу, логин и пароль CVAT, затем проверяет вход в CVAT и каждый каталог из `cache_folders`. Чтобы сохранить настройки, хватит одного каталога, в котором можно создать, прочитать и удалить файл. [Личную конфигурацию](GLOSSARY.md#configuration) мастер записывает по умолчанию в `~/.config/cveta2/config.yaml`. Подробнее — [cveta2 setup](docs/commands/setup.md).
 
-`cveta2 fetch` пишет в `output/` четыре CSV. Для обучения нужен `dataset.csv`: в нём актуальная разметка завершённых задач ([Completed task](GLOSSARY.md#fetch-and-partition)). В `obsolete.csv`, `in_progress.csv` и `deleted.csv` лежат устаревшие аннотации ([Obsolete](GLOSSARY.md#fetch-and-partition)), строки в работе ([In progress](GLOSSARY.md#fetch-and-partition)) и удалённые изображения ([Deleted image](GLOSSARY.md#fetch-and-partition)). Правила описаны в [формате данных](docs/dataset-format.md#файлы-полной-выгрузки). Рядом команда пишет черновик `dataset.yaml` ([Dataset draft](GLOSSARY.md#fetch-and-partition)). В нём записаны пути к изображениям. Если в общем файле заданы настройки публикации проекта ([Publication settings](GLOSSARY.md#configuration)), черновик `dataset.yaml` содержит и их. Изображения она сохраняет в общие каталоги кэша. Столбец `split` ([Split](GLOSSARY.md#merge-and-detection-formats)) в `dataset.csv` пустой: назначьте его сами перед обучением. Пример есть в [сценариях работы](docs/workflows.md#1-первая-выгрузка-и-данные-для-обучения).
+`cveta2 fetch` пишет в `output/` четыре CSV. Для обучения нужен `dataset.csv` с актуальной разметкой [завершённых задач](GLOSSARY.md#fetch-and-partition), а в `obsolete.csv`, `in_progress.csv` и `deleted.csv` лежат [устаревшие аннотации](GLOSSARY.md#fetch-and-partition), строки [в работе](GLOSSARY.md#fetch-and-partition) и [удалённые изображения](GLOSSARY.md#fetch-and-partition) (правила разбиения — в [формате данных](docs/dataset-format.md#файлы-полной-выгрузки)). Рядом команда кладёт [черновик `dataset.yaml`](GLOSSARY.md#fetch-and-partition) с путями к изображениям, а если в общем файле заданы [настройки публикации](GLOSSARY.md#configuration) проекта, то и с ними. Сами изображения попадают в общие каталоги кэша. Столбец `split` в `dataset.csv` пустой: [split](GLOSSARY.md#merge-and-detection-formats) назначьте сами перед обучением, пример есть в [сценариях работы](docs/workflows.md#1-первая-выгрузка-и-данные-для-обучения).
 
-Если у вас остался личный файл прежней версии cveta2, `cveta2 fetch` останавливается с сообщением `Personal configuration needs an upgrade. Run cveta2 setup.`. Так же останавливаются другие команды, которые читают конфигурацию. Запустите тот же мастер. Он переведёт файл в новый формат и сохранит исходный файл в резервную копию. Порядок действий описан в [сценарии обновления](docs/workflows.md#5-обновление-со-старой-версии-cveta2). Если общего файла ещё нет, подготовьте его по [примеру](docs/configuration.md#пример-общего-файла) и заранее создайте общие каталоги кэша.
+Если у вас остался личный файл прежней версии cveta2, `cveta2 fetch` и другие команды, которые читают конфигурацию, останавливаются с сообщением `Personal configuration needs an upgrade. Run cveta2 setup.`. Запустите тот же мастер: он переведёт файл в новый формат, а исходный сохранит в резервную копию. Порядок действий — в [сценарии обновления](docs/workflows.md#5-обновление-со-старой-версии-cveta2). Если общего файла ещё нет, подготовьте его по [примеру](docs/configuration.md#пример-общего-файла) и заранее создайте общие каталоги кэша.
 
 ## Какие команды для какой задачи
 
-Схема группирует команды по задачам. Стрелка показывает обычный следующий шаг.
+Команды сгруппированы по задачам, стрелка ведёт к обычному следующему шагу.
 
 ```mermaid
 flowchart TD
@@ -54,7 +52,7 @@ flowchart TD
     MT["Обслуживание:<br/>s3-sync, doctor, ignore, labels,<br/>task, merge, whats-new"]
 ```
 
-`dataset init` выгружает источники ([Source](GLOSSARY.md#managed-datasets)) в черновик управляемого датасета ([Managed draft](GLOSSARY.md#managed-datasets)). `dataset update` пишет новый черновик и не меняет входной каталог. `dataset get` скачивает рабочую копию ([Working copy](GLOSSARY.md#managed-datasets)) финализированной версии ClearML.
+`dataset init` выгружает [источники](GLOSSARY.md#managed-datasets) в [черновик управляемого датасета](GLOSSARY.md#managed-datasets). `dataset update` пишет новый черновик, не меняя входной каталог, а `dataset get` скачивает [рабочую копию](GLOSSARY.md#managed-datasets) финализированной версии ClearML.
 
 Полный список команд показывает `cveta2 --help`.
 
@@ -66,8 +64,8 @@ flowchart TD
 | Собрать управляемый датасет из нескольких источников, опубликовать первую и следующую версию, проверить разметку через CVAT | [Управляемый датасет](docs/managed-workflow.md) |
 | Узнать флаги, файлы и ошибки подкоманд `cveta2 dataset` | [cveta2 dataset](docs/commands/dataset.md) |
 | Настроить общий и личный файл, переменные окружения, работу без терминала | [Конфигурация](docs/configuration.md) |
-| Понять, где лежат изображения и кэш аннотаций ([Annotation cache](GLOSSARY.md#images-and-caches)), проверить общие каталоги кэша | [Кэш изображений и аннотаций](docs/images-and-cache.md) |
-| Прочитать CSV, черновик `dataset.yaml` или файлы подготовленного датасета ([Prepared bundle](GLOSSARY.md#preparation-and-publication)) и управляемого датасета | [Формат данных](docs/dataset-format.md) |
+| Понять, где лежат изображения и [кэш аннотаций](GLOSSARY.md#images-and-caches), проверить общие каталоги кэша | [Кэш изображений и аннотаций](docs/images-and-cache.md) |
+| Прочитать CSV, черновик `dataset.yaml` или файлы [подготовленного датасета](GLOSSARY.md#preparation-and-publication) и управляемого датасета | [Формат данных](docs/dataset-format.md) |
 | Вызвать операции из Python, переиспользовать клиент, обработать исключение | [Python API](docs/python-api.md) |
 | Уточнить термин CVAT или cveta2 | [Глоссарий](GLOSSARY.md) |
 
@@ -84,9 +82,9 @@ flowchart TD
 | [merge](docs/commands/merge.md) | Объединяет два CSV датасета. |
 | [convert](docs/commands/convert.md) | Переводит CSV в YOLO или COCO и YOLO в CSV. |
 | [upload](docs/commands/upload.md) | Создаёт задачу CVAT из CSV. |
-| [labels](docs/commands/labels.md) | Показывает и меняет метки проекта ([Project label](GLOSSARY.md#cvat-annotations)). |
-| [task](docs/commands/task.md) | Меняет задачу: удалённые кадры ([Frame](GLOSSARY.md#cvat-annotations)), фигуры ([Shape](GLOSSARY.md#cvat-annotations)) метки, статус, удаление. |
-| [ignore](docs/commands/ignore.md) | Ведёт список игнорируемых задач ([Ignore list](GLOSSARY.md#fetch-and-partition)). |
+| [labels](docs/commands/labels.md) | Показывает и меняет [метки проекта](GLOSSARY.md#cvat-annotations). |
+| [task](docs/commands/task.md) | Меняет задачу: удалённые [кадры](GLOSSARY.md#cvat-annotations), [shape](GLOSSARY.md#cvat-annotations) метки, статус, удаление. |
+| [ignore](docs/commands/ignore.md) | Ведёт [список игнорируемых задач](GLOSSARY.md#fetch-and-partition). |
 | [verify](docs/commands/verify.md) | Проверяет CSV или готовит каталог выгрузки к публикации. |
 | [upload-dataset](docs/commands/upload-dataset.md) | Публикует подготовленный датасет в ClearML. |
 | [dataset](docs/commands/dataset.md) | Ведёт управляемый датасет: `init`, `get`, `update`, `verify`, `publish`. |
