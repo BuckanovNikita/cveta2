@@ -19,6 +19,8 @@ from cveta2.domain.partition import completed_task_ids, in_progress_table, parti
 from cveta2.domain.verification.cells import is_missing, nonnegative_id, number
 from cveta2.domain.verification.schema import REQUIRED_COLUMNS
 
+DEFERRED_JOB_IDS = "deferred_job_ids"
+
 _SIZE_COLUMNS = ("image_width", "image_height")
 
 
@@ -122,6 +124,14 @@ def _cvat_partitions(
     )
 
 
+def with_task_completion(source: ObservedSource, rows: pd.DataFrame) -> pd.DataFrame:
+    """Apply managed eligibility before archiving source rows and calculating partitions."""
+    if isinstance(source, ObservedProject):
+        eligible = {task.task_id for task in source.tasks if task.eligible}
+        return rows.assign(task_completed=rows.task_id.map(nonnegative_id).isin(eligible))
+    return rows
+
+
 def partition_source(
     source: ObservedSource, rows: pd.DataFrame, index: int, *, raw: bool, save_tasks: bool
 ) -> SourceTables:
@@ -132,7 +142,9 @@ def partition_source(
         raise ManagedDatasetError(f"{label}: missing annotation columns {sorted(missing)}")
     if any(not isinstance(name, str) or not name for name in rows.image_name):
         raise ManagedDatasetError(f"{label}: missing image_name")
-    working = rows.copy()
+    working = (
+        rows.drop(columns=DEFERRED_JOB_IDS, errors="ignore") if isinstance(source, ObservedProject) else rows.copy()
+    )
     keys = [
         _task_key(value, label, position)
         for position, value in enumerate(working.reindex(columns=["task_id"]).task_id, 2)

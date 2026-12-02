@@ -52,6 +52,20 @@ class ObservedJob(ManagedRecord):
         return self
 
 
+def regular_job_statuses(jobs: list[ObservedJob]) -> dict[int, tuple[str, str]]:
+    """Index the observed workflow positions of regular annotation jobs."""
+    return {job.job_id: (job.stage, job.state) for job in jobs if job.type == "annotation"}
+
+
+_STAGE_ORDER = {"annotation": 0, "validation": 1, "acceptance": 2}
+_STATE_ORDER = {"new": 0, "rejected": 0, "in progress": 1, "completed": 2}
+
+
+def _position_rank(position: tuple[str, str]) -> tuple[int, int]:
+    stage, state = position
+    return _STAGE_ORDER.get(stage, -1), _STATE_ORDER.get(state, -1)
+
+
 class FrameEvidence(ManagedRecord):
     """Identity of one source image's live rows or deletion within a task."""
 
@@ -75,13 +89,19 @@ class ObservedTask(ManagedRecord):
     frames: list[FrameEvidence] | None = None
 
     @property
+    def regular_job_statuses(self) -> dict[int, tuple[str, str]]:
+        """Index participating jobs by their stable CVAT IDs."""
+        return regular_job_statuses(self.jobs)
+
+    @property
+    def minimum_status(self) -> tuple[str, str] | None:
+        """Return the least advanced regular job position observed in this task."""
+        return min(self.regular_job_statuses.values(), key=_position_rank, default=None)
+
+    @property
     def eligible(self) -> bool:
-        """Check fetch-time review status for an immutable task."""
-        if self.outcome != "read":
-            return False
-        if not self.jobs:
-            return self.status == "completed"
-        return all(job.stage == "acceptance" and job.state == "completed" for job in self.jobs)
+        """Check whether this readable task has finished regular annotation review."""
+        return self.outcome == "read" and self.minimum_status == ("acceptance", "completed")
 
 
 class ObservedProject(CvatProjectSource, CvatIdentity):

@@ -22,7 +22,14 @@ from cveta2.composition.client import CvatClient
 from cveta2.composition.files import open_cache_folders
 from cveta2.composition.workflows import apply_sync_root_override, load_ignore_sets
 from cveta2.domain.managed.metadata import CvatProjectSource, ManagedDatasetError, ManagedSource, S3CsvSource
-from cveta2.domain.managed.snapshot import ObservedJob, ObservedObject, ObservedProject, ObservedSource, ObservedTask
+from cveta2.domain.managed.snapshot import (
+    ObservedJob,
+    ObservedObject,
+    ObservedProject,
+    ObservedSource,
+    ObservedTask,
+    regular_job_statuses,
+)
 from cveta2.domain.models import CSV_COLUMNS, TaskInfo
 
 if TYPE_CHECKING:
@@ -106,7 +113,8 @@ class ManagedSources:
         cache = None
         if not is_cache_disabled():
             backend = FolderCacheFactory().create(project_id, storage, settings, folders=open_cache_folders())
-            cache = CachedAnnotations(backend)
+            # Selection asks for fresh rows from every job, including unchanged siblings.
+            cache = CachedAnnotations(backend, read=False)
         self.projects[project_id] = _Project(
             context,
             tasks,
@@ -144,7 +152,7 @@ class ManagedSources:
                 raise ManagedDatasetError(f"CVAT task {task_id} lost its data during fetch. Retry the update.")
             if isinstance(fetched, TaskSkip) or not fetched[0].issues_complete:
                 raise ManagedDatasetError(f"Incomplete CVAT annotation read for task {task_id}")
-            if client.get_task(task_id).updated_date != task.updated_date or _jobs(client, task_id) != observed.jobs:
+            if regular_job_statuses(_jobs(client, task_id)) != observed.regular_job_statuses:
                 raise ManagedDatasetError(f"CVAT task {task_id} changed during fetch. Retry the update.")
             result, _ = fetched
             populate_record_paths(result, project.storage, project.roots, project.ignored_prefix)

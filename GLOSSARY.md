@@ -27,7 +27,7 @@ _Avoid_: object, figure, фигура
 ### Fetch and partition
 
 **Completed task**:
-A CVAT task whose every job sits at stage `acceptance` with state `completed`. Only completed tasks decide which annotation of an image is current.
+A CVAT task with at least one job and every job at stage `acceptance` with state `completed`. For managed datasets, only regular annotation jobs count toward this definition. Only completed tasks decide which annotation of an image is current.
 _Russian_: завершённая задача
 _Avoid_: finished task, accepted task, closed task
 

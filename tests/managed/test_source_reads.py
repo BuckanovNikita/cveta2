@@ -1,17 +1,21 @@
 """Managed source observation pins the identity of the bytes actually read."""
 
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
 import boto3
+import pytest
 from botocore.response import StreamingBody
 from botocore.stub import Stubber
 
 from cveta2.adapters.config.settings import CvatConfig
+from cveta2.adapters.files.cache_folders import SharedCacheFolders
 from cveta2.adapters.s3.managed_csv import inspect_object, read_object
+from cveta2.application.ports.dtos import RawAnnotations
 from cveta2.composition.client import CvatClient
 from cveta2.composition.managed_sources import open_sources
-from cveta2.domain.managed.metadata import CvatProjectSource, S3CsvSource
+from cveta2.domain.managed.metadata import CvatProjectSource, ManagedDatasetError, S3CsvSource
 from cveta2.domain.managed.snapshot import ObservedProject
 from tests.fixtures.fake_cvat_api import FakeCvatApi
 from tests.fixtures.fake_cvat_project import LoadedFixtures
@@ -56,3 +60,76 @@ def test_project_inventory_does_not_read_shapes_until_task_selected(normal_fake:
         _, table = sources.read(project, task.task_id)
         shapes.assert_called_once_with(task.task_id)
         assert set(table["task_id"]) == {task.task_id}
+
+
+@pytest.mark.parametrize(
+    ("change", "retry"),
+    [
+        ("stage", True),
+        ("state", True),
+        ("membership", True),
+        ("timestamp", False),
+        ("ground_truth", False),
+        ("consensus_replica", False),
+    ],
+)
+def test_in_flight_job_changes(normal_fake: LoadedFixtures, change: str, *, retry: bool) -> None:
+    fake = FakeCvatApi(normal_fake)
+    client = CvatClient(CvatConfig(host="https://cvat.example"), api=fake)
+    task_id = normal_fake.tasks[0].id
+    (job,) = fake.get_task_jobs(task_id)
+    get_shapes = fake.get_task_annotations
+
+    def change_during_download(number: int) -> RawAnnotations:
+        if change == "stage":
+            jobs = [replace(job, stage="validation")]
+        elif change == "state":
+            jobs = [replace(job, state="in progress")]
+        elif change == "timestamp":
+            jobs = [replace(job, updated_date="2026-02-02T00:00:00Z")]
+        else:
+            kind = "annotation" if change == "membership" else change
+            jobs = [job, replace(job, id=job.id + 1, type=kind, state="new")]
+        fake.jobs[number] = jobs
+        return get_shapes(number)
+
+    with (
+        patch("cveta2.composition.managed_sources.CvatClient", return_value=client),
+        open_sources() as sources,
+        patch.object(fake, "get_task_annotations", side_effect=change_during_download),
+    ):
+        project = sources.inspect(CvatProjectSource(type="cvat-project", project_id=normal_fake.project.id))
+        if retry:
+            with pytest.raises(ManagedDatasetError, match="Retry the update"):
+                sources.read(project, task_id)
+        else:
+            task = fake.get_task(task_id).model_copy(update={"updated_date": "2026-02-02T00:00:00Z"})
+            with patch.object(fake, "get_task", return_value=task):
+                _, table = sources.read(project, task_id)
+            assert set(table["task_id"]) == {task_id}
+
+
+def test_selected_task_refreshes_warm_annotation_cache(normal_fake: LoadedFixtures, tmp_path: Path) -> None:
+    fake = FakeCvatApi(normal_fake)
+    client = CvatClient(CvatConfig(host="https://cvat.example"), api=fake)
+    task_id = normal_fake.tasks[0].id
+    (job,) = fake.get_task_jobs(task_id)
+    first = replace(job, stop_frame=0)
+    sibling = replace(job, id=job.id + 1, start_frame=1, state="in progress")
+    fake.jobs[task_id] = [first, sibling]
+    source = CvatProjectSource(type="cvat-project", project_id=normal_fake.project.id)
+    with (
+        patch("cveta2.composition.managed_sources.CvatClient", return_value=client),
+        patch("cveta2.composition.managed_sources.open_cache_folders", return_value=SharedCacheFolders([tmp_path])),
+        patch("cveta2.composition.managed_sources.is_cache_disabled", return_value=False),
+        open_sources() as sources,
+    ):
+        project = sources.inspect(source)
+        _, original = sources.read(project, task_id)
+        assert original["instance_label"].notna().any()
+        assert list(tmp_path.rglob("*.json*"))
+        fake.jobs[task_id] = [first, replace(sibling, state="completed")]
+        with patch.object(fake, "get_task_annotations", return_value=RawAnnotations()) as shapes:
+            _, fresh = sources.read(sources.inspect(source), task_id)
+        shapes.assert_called_once_with(task_id)
+        assert fresh["instance_label"].fillna("").eq("").all()
