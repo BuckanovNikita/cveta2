@@ -21,8 +21,8 @@ _Russian_: метка проекта
 
 **Shape**:
 One CVAT annotation object drawn on one frame, such as a rectangle or a polygon, as opposed to a tag or a track. A fetch keeps only rectangle and polygon shapes, a polygon as its bounding box, and `task drop-label` deletes only shapes.
-_Russian_: фигура
-_Avoid_: object, figure
+_Russian_: shape
+_Avoid_: object, figure, фигура
 
 ### Fetch and partition
 
@@ -98,8 +98,8 @@ _Avoid_: empty task (an empty task has data but no annotations)
 
 **What's-new baseline**:
 The set of task IDs already accounted for by a fetched dataset and its available sibling tables, together with a cutoff ID for reporting. A task with CVAT status `completed` is new when its ID is absent from the set, even below the cutoff.
-_Russian_: точка отсчёта whats-new
-_Avoid_: diff base, checkpoint
+_Russian_: baseline
+_Avoid_: diff base, checkpoint, точка отсчёта
 
 ### Configuration
 
@@ -152,18 +152,18 @@ _Avoid_: mirror, local mirror, cache mirror, shared configuration
 
 **Sync root**:
 The `s3://bucket/prefix` (or bare prefix within the project bucket) from which `fetch`, `fetch-task` and `s3-sync` take images into the image cache in place of the project's cloud storage location; when none is set, the project's cloud storage bucket and prefix are used.
-_Russian_: корень синхронизации (sync root)
-_Avoid_: S3 root, bucket path
+_Russian_: sync root
+_Avoid_: S3 root, bucket path, корень синхронизации
 
 **Ignored prefix**:
 The leading part of S3 keys that is stripped when an image is saved locally; the rest of the key keeps its subfolders.
-_Russian_: отбрасываемый префикс
-_Avoid_: strip prefix, base prefix
+_Russian_: префикс `ignored_prefix`
+_Avoid_: strip prefix, base prefix, отбрасываемый префикс
 
 **Image roots**:
 The `images` block of a `dataset.yaml`: local directories (`local_root`) and S3 prefixes (`s3_root`) that hold the dataset's images, as two independent lists. Bundle preparation and `upload-dataset` require every `image_path` to lie under a local root and every filled `s3_image_path` under an S3 root. In a managed `dataset.yaml` every local root must be an absolute path; `dataset init`, `dataset update` and publication fill the list with the image-cache project directories that hold the dataset's images.
-_Russian_: корни изображений
-_Avoid_: image folders, base paths
+_Russian_: блок `images` (`local_root`, `s3_root`); для локальных каталогов — каталоги изображений
+_Avoid_: image folders, base paths, корни изображений
 
 ### Task creation
 
@@ -179,8 +179,8 @@ _Avoid_: retry, restart
 
 **Upload fingerprint**:
 The hash of everything that changes what an `upload` does (frames in order, deleted frames, labels, annotation rows, task name, `upload` settings, `--complete` and `--mark-all-deleted`); it names the upload manifest file, so a resume finds its manifest only when all of these are the same.
-_Russian_: отпечаток загрузки
-_Avoid_: upload ID, checksum
+_Russian_: fingerprint загрузки
+_Avoid_: upload ID, checksum, отпечаток загрузки
 
 ### Merge and detection formats
 
@@ -210,7 +210,8 @@ _Avoid_: mode, schema, preset
 
 **Image quarantine**:
 Rejection of an entire image group when a malformed record makes its remaining rows unreliable. In the cveta2 profile the group is scoped by image name and task ID when available; bundle preparation and managed publication scope it by image name alone.
-_Russian_: отклонение всей группы строк изображения
+_Russian_: quarantine изображения
+_Avoid_: отклонение всей группы строк изображения
 
 **Quarantined image**:
 An image named in the managed `dataset.csv` that publication leaves out of the cleaned `dataset.csv` because verification rejected its rows. It does not block publication on its own; `report.json` lists it under `changes.quarantined_images`.
@@ -239,8 +240,8 @@ _Avoid_: auto-fix
 
 **Blocker**:
 A condition that stops a preparation from writing its payload (`ready: false`), listed under `blockers` in `report.json`. In bundle preparation: structural CSV errors, no valid image, needed cleanup with `--no-clean`, a non-excluded class without a bbox, or failure to derive the task manifest; split conditions that publication will enforce later are listed under `pending`.
-_Russian_: блокирующее условие
-_Avoid_: blocking error, fatal issue
+_Russian_: blocker
+_Avoid_: blocking error, fatal issue, блокирующее условие, блокер
 
 ### Classes
 
@@ -306,26 +307,28 @@ _Avoid_: checkout (in prose), clone, download
 
 **Checkout receipt**:
 The file `.cveta2/checkout.yaml` that `dataset get` writes into a working copy: the ClearML version ID, project, dataset name and the version's frozen classes.
-_Russian_: квитанция версии (`.cveta2/checkout.yaml`)
+_Russian_: `.cveta2/checkout.yaml`
+_Avoid_: квитанция версии
 
 **Known splits**:
 The file `.cveta2/splits.yaml`, which maps image names to the splits seen in earlier versions and drafts. `dataset get` and `dataset update` write it when at least one split is known, and `dataset update` fills the `split` of a freshly fetched image from it and from the filled `split` cells of the input `dataset.csv`, which take precedence.
-_Russian_: известные split (`.cveta2/splits.yaml`)
+_Russian_: `.cveta2/splits.yaml`
+_Avoid_: известные split
 
 **Extended tables**:
 The `extended/*.csv.tar.gz` archives of a managed directory, each holding one CSV: `obsolete`, `in_progress` and `deleted` always, `raw` with `--raw`, and `.tasks/task_<ID>` with `--save-tasks` for each read CVAT task that has rows other than deletion records. Only CVAT project sources add rows to them.
-_Russian_: расширенные таблицы
-_Avoid_: partition outputs (the CSV files of a full fetch)
+_Russian_: архивы `extended/`
+_Avoid_: partition outputs (the CSV files of a full fetch), расширенные таблицы
 
 **Frozen classes**:
 The `classes` block of a managed `dataset.yaml`: every class registry number with its name and `is_empty`, which is `true` when the cleaned `dataset.csv` has no bbox of that class. `dataset verify --for-publish` computes it and writes it into the publication preview, so published versions and working copies have it; `dataset init` writes no block, and `dataset update` drops the block it got unchanged from a ClearML version.
-_Russian_: зафиксированные классы
-_Avoid_: API-only class, empty class (a class excluded by bundle preparation)
+_Russian_: блок `classes` (в `dataset.yaml`)
+_Avoid_: API-only class, empty class (a class excluded by bundle preparation), зафиксированные классы
 
 **Expected parent**:
 The finalized ClearML version a managed directory builds on: the version ID in the checkout receipt of a working copy, otherwise `expected_parent` in `tasks.yaml` (`null` after `dataset init`). Publication requires it to be still the latest finalized version of the destination, and the new version becomes its child.
-_Russian_: ожидаемая родительская версия
-_Avoid_: pinned parent, base version
+_Russian_: expected parent (`expected_parent`)
+_Avoid_: pinned parent, base version, ожидаемая родительская версия
 
 **Local check**:
 `dataset verify` without `--for-publish`, which suits a working copy or a publication preview. It reads only the files of the managed directory and fails on a missing or broken file or archive, different sources in `dataset.yaml` and `tasks.yaml`, missing frozen classes, or an error in `dataset.csv` such as an empty `split`.
@@ -348,13 +351,13 @@ _Avoid_: staging, dry run
 
 **Review CSV**:
 The `errors.csv` that `dataset verify --for-publish` writes into the review directory and `dataset publish` into the managed directory: every bbox inside the frame of each image with a placed error finding, plus `issue_state=new` and `issue_text` on the bbox row of each finding or, when no bbox row matches, on an added row that places the finding on the image. `cveta2 upload` turns those rows into CVAT issues; a finding that cannot be placed is listed in `report.json` under `unplaced_review_findings`.
-_Russian_: CSV для проверки (`errors.csv`)
-_Avoid_: broken rows (`broken.csv` of `verify`), error log
+_Russian_: `errors.csv`
+_Avoid_: broken rows (`broken.csv` of `verify`), error log, CSV для проверки in prose (the CLI prints it as a label)
 
 **Pending publication record**:
 The file `.cveta2/publication-pending.json` that `dataset publish` writes before it asks ClearML to create a version: destination, expected parent, the SHA-256 of each file and, once ClearML returns it, the new version ID. A rerun checks that version instead of creating another and finishes it when it is not finalized and the files still match the recorded SHA-256 values, stops when the ID was never recorded, and removes the file after success.
-_Russian_: запись о незавершённой публикации (`.cveta2/publication-pending.json`)
-_Avoid_: lock, journal
+_Russian_: `.cveta2/publication-pending.json`
+_Avoid_: lock, journal, запись о незавершённой публикации
 
 ### Preparation and publication
 
