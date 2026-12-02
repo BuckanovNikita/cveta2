@@ -4,6 +4,7 @@ Only argument mapping and interactive prompts live here;
 the pipeline itself is :mod:`cveta2.application.use_cases.upload`.
 """
 
+import argparse
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -35,8 +36,6 @@ from cveta2.interfaces.commands._helpers import (
 from cveta2.interfaces.commands._parsers import add_project_arg
 
 if TYPE_CHECKING:
-    import argparse
-
     import pandas as pd
 
 _NO_ANNOTATION_LABEL = "__no_annotation__"
@@ -53,6 +52,13 @@ _TASK_NAME_PROMPT = "Имя задачи: "
 _TASK_NAME_HINT = "Pass --name to specify the task name."
 _TASK_NAME_EMPTY_MESSAGE = "Имя задачи не указано — отмена."
 _TASK_NAME_HISTORY_KEY = "task-name"
+
+
+def _positive_segment_size(value: str) -> int:
+    size = int(value)
+    if size < 1:
+        raise argparse.ArgumentTypeError("segment size must be a positive number of frames")
+    return size
 
 
 def configure_upload(parser: "argparse.ArgumentParser") -> None:
@@ -95,6 +101,7 @@ def configure_upload(parser: "argparse.ArgumentParser") -> None:
         default=None,
         help="Task name. If omitted, prompted interactively.",
     )
+    parser.add_argument("--segment-size", type=_positive_segment_size, help="Positive number of frames per CVAT job.")
     parser.add_argument(
         "--complete",
         action="store_true",
@@ -234,6 +241,7 @@ def run_upload(args: "argparse.Namespace") -> None:
                 "--labels": selected,
                 "--in-progress": args.in_progress,
                 "--image-dir": args.image_dir,
+                "--segment-size": vars(args).get("segment_size"),
                 "--name": task_name,
                 "--complete": args.complete,
                 "--mark-all-deleted": args.mark_all_deleted,
@@ -256,7 +264,7 @@ def run_upload(args: "argparse.Namespace") -> None:
                 organization=client.organization or "",
                 folders=folders,
             ),
-            segment_size=upload_cfg.images_per_job,
+            segment_size=vars(args).get("segment_size") or upload_cfg.images_per_job,
             image_quality=upload_cfg.image_quality,
             mark_all_deleted=args.mark_all_deleted,
             complete=args.complete,

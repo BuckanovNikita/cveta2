@@ -48,21 +48,24 @@ def _push_to_cvat(
     Returns ``(task_id, num_shapes, num_issues)``.
     """
     plan, options = request.plan, request.options
-    task_id = _ensure_task(client, request, staged, manifest, deps=deps)
-    session = client.open_task_session(task_id)
+    with deps.phase("Создание задачи CVAT и привязка изображений"):
+        task_id = _ensure_task(client, request, staged, manifest, deps=deps)
+        session = client.open_task_session(task_id)
 
-    num_shapes = _ensure_annotations(
-        client, task_id, staged, session, resuming=request.resume, manifest=manifest, deps=deps
-    )
+    with deps.phase(f"Загрузка аннотаций в задачу CVAT {task_id}"):
+        num_shapes = _ensure_annotations(
+            client, task_id, staged, session, resuming=request.resume, manifest=manifest, deps=deps
+        )
 
     num_issues = 0
     if "issue_state" in staged.annotations.columns:
-        num_issues = client.create_task_issues(
-            task_id,
-            staged.annotations,
-            session=session,
-            skip_existing=request.resume,
-        )
+        with deps.phase(f"Создание замечаний в задаче CVAT {task_id}"):
+            num_issues = client.create_task_issues(
+                task_id,
+                staged.annotations,
+                session=session,
+                skip_existing=request.resume,
+            )
 
     if options.mark_all_deleted:
         client.mark_frames_deleted(task_id, {*plan.image_names, *plan.deleted_names}, session=session)
@@ -125,7 +128,8 @@ def _upload_locked(
             raise Cveta2Error("Cloud storage проекта изменён; продолжение запрещено до записи.")
         if manifest.task_id is not None:
             _preflight_resume_target(client, request, manifest)
-        staged = _stage_images(client, request, manifest.name_to_server_file, deps=deps)
+        with deps.phase("Подготовка изображений для возобновления"):
+            staged = _stage_images(client, request, manifest.name_to_server_file, deps=deps)
     else:
         existing = deps.manifests.load(request.project_id, fingerprint, host=client.host)
         if existing is not None and existing.completed_counts is not None:
@@ -136,7 +140,8 @@ def _upload_locked(
                 task_id=existing.task_id,
             )
             return _completed_outcome(request, existing)
-        staged, manifest = _fresh_manifest(client, request, fingerprint, deps=deps)
+        with deps.phase("Поиск и загрузка изображений для проверки"):
+            staged, manifest = _fresh_manifest(client, request, fingerprint, deps=deps)
 
     task_id, num_shapes, num_issues = _push_to_cvat(client, request, staged, manifest, deps=deps)
 

@@ -13,9 +13,9 @@ from tempfile import TemporaryDirectory
 import pandas as pd
 import yaml
 from pydantic import ValidationError
-from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
 from cveta2.adapters.files.archive import pack_sources, unpack_sources
+from cveta2.adapters.files.strict_yaml import load_strict_yaml, validation_details
 from cveta2.adapters.files.verification import read_csv_bytes, report_dict
 from cveta2.domain.bundle.draft import DatasetDraft
 from cveta2.domain.bundle.models import (
@@ -41,81 +41,11 @@ from cveta2.domain.verification.models import DatasetInputError
 _CAPTURED_NAMES = ("dataset.csv", "dataset.yaml", SOURCES_ARCHIVE)
 
 
-def _yaml_children(node: Node) -> list[Node]:
-    """Return a node's values after rejecting duplicate or nontext mapping keys."""
-    if isinstance(node, MappingNode):
-        keys: set[str] = set()
-        for key, _value in node.value:
-            if not isinstance(key, ScalarNode) or key.tag != "tag:yaml.org,2002:str":
-                raise UploadError("YAML mapping keys must be strings.")
-            if key.value in keys:
-                raise UploadError(f"Duplicate YAML key: {key.value!r}")
-            keys.add(key.value)
-        return [value for _key, value in node.value]
-    if isinstance(node, SequenceNode):
-        return list(node.value)
-    return []
-
-
-def _check_yaml_nodes(root: Node) -> None:
-    """Reject duplicate/nontext mapping keys and recursive YAML aliases.
-
-    The walk is iterative so nesting depth cannot exhaust the call stack. A node
-    reused through an alias is checked once; ``active`` holds the current path.
-    """
-    active: set[int] = set()
-    checked: set[int] = set()
-    pending: list[tuple[Node, bool]] = [(root, False)]
-    while pending:
-        node, leaving = pending.pop()
-        if leaving:
-            active.remove(id(node))
-            checked.add(id(node))
-            continue
-        if id(node) in checked:
-            continue
-        if id(node) in active:
-            raise UploadError("Recursive YAML aliases are not supported.")
-        active.add(id(node))
-        pending.append((node, True))
-        pending.extend((child, False) for child in reversed(_yaml_children(node)))
-
-
-def _error_details(error: OSError | ValidationError) -> str:
-    """Describe a failure without echoing input, whose repr may be exponential under YAML aliases."""
-    if isinstance(error, OSError):
-        return str(error)
-    return "; ".join(
-        f"{'.'.join(str(part) for part in item['loc'])}: {item['msg']}"
-        for item in error.errors(include_input=False, include_url=False)
-    )
-
-
-def _yaml_error(error: yaml.YAMLError) -> str:
-    """Describe a YAML error by its problem and place, never by the source line, which may hold credentials."""
-    mark = getattr(error, "problem_mark", None)
-    problem = getattr(error, "problem", None)
-    if isinstance(error, yaml.MarkedYAMLError) and problem and mark is not None:
-        return f"{problem} (line {mark.line + 1}, column {mark.column + 1})"
-    return type(error).__name__
-
-
 def _yaml(content: bytes, name: str) -> object:
     try:
-        text = content.decode("utf-8")
-        node = yaml.compose(text, Loader=yaml.SafeLoader)
-        if node is not None:
-            _check_yaml_nodes(node)
-        result: object = yaml.safe_load(text)
-    except yaml.YAMLError as error:
-        # The original error text holds the source line: keep it out of the traceback too.
-        raise UploadError(f"Cannot parse {name}: {_yaml_error(error)}") from None
-    except UnicodeError as error:
-        raise UploadError(f"Cannot parse {name}: {error}") from error
-    except RecursionError as error:
-        raise UploadError(f"Cannot parse {name}: YAML nesting is too deep") from error
-    else:
-        return result
+        return load_strict_yaml(content, name)
+    except ValueError as error:
+        raise UploadError(str(error)) from error
 
 
 def _tables(content: dict[str, bytes]) -> FetchTables:
@@ -229,7 +159,7 @@ class LocalBundleFiles:
         try:
             return DatasetMetadata.model_validate(_yaml(path.read_bytes(), str(path)))
         except (OSError, ValidationError) as error:
-            raise UploadError(f"Invalid dataset metadata {path}: {_error_details(error)}") from error
+            raise UploadError(f"Invalid dataset metadata {path}: {validation_details(error)}") from error
 
     def default_directory(self, source: Path) -> Path:
         """Return the first sibling of the resolved source, ``-prepared`` then ``-prepared-2``…, not yet taken."""
@@ -252,7 +182,7 @@ class LocalBundleFiles:
         try:
             return DatasetDraft.model_validate(_yaml(content, str(path)))
         except ValidationError as error:
-            raise UploadError(f"Invalid dataset draft {path}: {_error_details(error)}") from error
+            raise UploadError(f"Invalid dataset draft {path}: {validation_details(error)}") from error
 
     def write_draft(self, directory: Path, draft: DatasetDraft) -> bool:
         """Write the draft; a different existing file is first kept as ``dataset.yaml.bak``."""
@@ -332,7 +262,7 @@ class LocalBundleFiles:
         try:
             metadata = DatasetMetadata.model_validate(_yaml(content["dataset.yaml"], str(metadata_path)))
         except ValidationError as error:
-            raise UploadError(f"Invalid dataset metadata {metadata_path}: {_error_details(error)}") from error
+            raise UploadError(f"Invalid dataset metadata {metadata_path}: {validation_details(error)}") from error
         try:
             dataset = read_csv_bytes(content["dataset.csv"], source=str(directory / "dataset.csv"))
         except DatasetInputError as error:

@@ -241,6 +241,16 @@ def _publication_blockers(frame: pd.DataFrame, metadata: DatasetMetadata, inspec
     return []
 
 
+def _repaired_cells(
+    core: ValidationResult, frame: pd.DataFrame, issues: list[Issue]
+) -> dict[int, dict[str, str | int | float]]:
+    repairs = {position: cells.copy() for position, cells in core.repaired_cells.items()}
+    for issue in issues:
+        if issue.code == "class_canonicalized" and (position := issue.row_position) is not None:
+            repairs.setdefault(position, {})["instance_label"] = frame.iloc[position]["instance_label"]
+    return repairs
+
+
 def validate_bundle(
     frame: pd.DataFrame,
     metadata: DatasetMetadata,
@@ -322,6 +332,7 @@ def validate_bundle(
         structural_errors=core.structural_errors,
         input_image_count=core.input_image_count,
         clean_image_count=len(set(clean["image_name"])) if "image_name" in clean else 0,
+        repaired_cells=_repaired_cells(core, working, issues),
     )
     if for_publication and not blockers and result.is_valid and not result.requires_cleanup:
         blockers.extend(_publication_blockers(frame, metadata, inspection))

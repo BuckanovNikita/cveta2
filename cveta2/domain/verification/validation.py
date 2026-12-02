@@ -19,15 +19,13 @@ from cveta2.domain.verification.schema import (
     BOX_COLUMNS,
     CLEARML_COLUMNS,
     KNOWN_COLUMNS,
+    clip_training_box,
     required_columns,
     schema_issues,
-    valid_box_geometry,
 )
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-
-_CLIP_LIMIT = 10
 
 
 def _group_rows(frame: pd.DataFrame) -> tuple[list[tuple[int, ...]], list[Issue]]:
@@ -321,28 +319,14 @@ def _repair_bounds(
     repairs: dict[int, Issue] = {}
     converted_columns: set[str] = set()
     for position in sorted(candidates - blocked):
-        width, height = sizes[position]
         original = tuple(frame.loc[position, column] for column in BOX_COLUMNS)
         # Candidates have already passed finite-coordinate and positive-geometry checks.
-        left, top, right, bottom = cast("tuple[float, float, float, float]", tuple(map(number, original)))
-        overflow = (
-            max(0, -left),
-            max(0, -top),
-            max(0, right - width),
-            max(0, bottom - height),
-        )
-        if max(overflow) >= _CLIP_LIMIT:
-            continue
-        clipped = (
-            min(width, max(0, left)),
-            min(height, max(0, top)),
-            min(width, max(0, right)),
-            min(height, max(0, bottom)),
-        )
-        if not valid_box_geometry(clipped, "clearml-yolo"):
+        numbers = cast("tuple[float, float, float, float]", tuple(map(number, original)))
+        clipped = clip_training_box(numbers, sizes[position])
+        if clipped is None:
             continue
         changed = []
-        for column, old, numeric, new in zip(BOX_COLUMNS, original, (left, top, right, bottom), clipped, strict=True):
+        for column, old, numeric, new in zip(BOX_COLUMNS, original, numbers, clipped, strict=True):
             if numeric == new:
                 continue
             # Object storage avoids coercing untouched cells when changing one
@@ -420,10 +404,14 @@ def _finish(  # noqa: PLR0913, PLR0917
     broken_positions = tuple(sorted(rejected))
     clean = frame.iloc[list(clean_positions)].copy(deep=True)
     broken = frame.iloc[list(broken_positions)].copy(deep=True)
+    repaired_cells: dict[int, dict[str, str | int | float]] = {}
     if repaired_frame is not None and repairs:
         output_positions = {position: offset for offset, position in enumerate(clean_positions)}
         converted_columns: set[str] = set()
         for position, repair in repairs.items():
+            repaired_cells[position] = {
+                column: cast("str | int", repaired_frame.loc[position, column]) for column in repair.columns
+            }
             if position not in output_positions:
                 continue
             for column in repair.columns:
@@ -452,6 +440,7 @@ def _finish(  # noqa: PLR0913, PLR0917
         structural_errors=structural,
         input_image_count=len({v for v in names if isinstance(v, str) and v}),
         clean_image_count=len({v for v in clean_names if isinstance(v, str) and v}),
+        repaired_cells=repaired_cells,
     )
 
 

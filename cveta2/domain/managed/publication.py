@@ -1,0 +1,125 @@
+"""Managed publication decisions and the filesystem-independent preview result."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Annotated, Literal
+
+from pydantic import BaseModel, Field
+
+from cveta2.domain.configuration.models import ClearMLDestination
+from cveta2.domain.managed.metadata import ManagedDatasetError, ManagedRecord, SchemaVersion
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    import pandas as pd
+
+    from cveta2.domain.managed.metadata import ManagedDefinition
+    from cveta2.domain.managed.snapshot import FetchSnapshot
+    from cveta2.domain.models import Split
+    from cveta2.domain.verification.models import MediaInspection, ValidationResult
+
+
+@dataclass(frozen=True)
+class PublicationDraft:
+    """The current editable definition, annotations and expected lineage."""
+
+    definition: ManagedDefinition
+    snapshot: FetchSnapshot
+    annotations: pd.DataFrame
+    expected_parent: str | None
+    payload_names: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class PublicationParent:
+    """Frozen classes and image assignments of the exact parent."""
+
+    definition: ManagedDefinition
+    annotations: pd.DataFrame
+
+
+@dataclass(frozen=True)
+class PublicationMedia:
+    """Inspection results, stable local path cells and configured project mirrors."""
+
+    inspection: MediaInspection
+    paths: tuple[str, ...]
+    projects: tuple[tuple[Path, ...], ...]
+
+
+@dataclass(frozen=True)
+class PublicationChanges:
+    """Image changes relative to the parent and actionable validation counts."""
+
+    added_images: tuple[str, ...] = ()
+    removed_images: tuple[str, ...] = ()
+    split_changes: tuple[tuple[str, Split, str], ...] = ()
+    missing_split_images: tuple[str, ...] = ()
+    quarantined_images: tuple[str, ...] = ()
+    registry_changes: tuple[str, ...] = ()
+    autofixes: int = 0
+
+
+@dataclass(frozen=True)
+class PublicationAttempt:
+    """Validation evidence retained even when a publication is declined."""
+
+    draft: PublicationDraft | None = None
+    snapshot: FetchSnapshot | None = None
+    definition: ManagedDefinition | None = None
+    validation: ValidationResult | None = None
+    media: MediaInspection | None = None
+    changes: PublicationChanges = PublicationChanges()
+    blockers: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class ManagedPublicationPreview:
+    """Diagnostics and exact staged payload for one current publication attempt."""
+
+    report_path: Path
+    errors_csv: Path
+    preview_directory: Path | None
+    destination: ClearMLDestination | None
+    expected_parent: str | None
+    payload_names: tuple[str, ...]
+    changes: PublicationChanges
+    blockers: tuple[str, ...]
+    validation: ValidationResult | None
+
+    @property
+    def ready(self) -> bool:
+        """Whether the validated payload is ready for publication."""
+        return self.preview_directory is not None and not self.blockers
+
+    @property
+    def autofixes(self) -> int:
+        """Number of successful repairs recorded by verification."""
+        return self.changes.autofixes
+
+
+type PayloadDigest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+type ChildID = Annotated[str, Field(min_length=1)]
+
+
+class PendingPublication(BaseModel):
+    """Durable intent for one create request and the child it returned."""
+
+    model_config = ManagedRecord.model_config
+    format: Literal["cveta2-managed-publication"] = "cveta2-managed-publication"
+    schema_version: SchemaVersion = 1
+    destination: ClearMLDestination
+    expected_parent: ChildID | None
+    manifest: dict[str, PayloadDigest]
+    child_id: ChildID | None
+
+
+class ManagedPublicationError(ManagedDatasetError):
+    """A declined or uncertain publication with the available local diagnostics."""
+
+    def __init__(self, message: str, result: ManagedPublicationPreview | None = None) -> None:
+        """Expose the verification result when the attempt reached that stage."""
+        super().__init__(message)
+        self.result = result
