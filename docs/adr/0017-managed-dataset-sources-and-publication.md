@@ -22,7 +22,9 @@ Publication runs full cveta2 verification with autofix and prepares `errors.csv`
 
 The verification report records successful repairs, including a bbox clipped to the image bounds. An unresolved finding selects the entire image for `errors.csv`. The review file is local and is available after both successful and declined publication attempts.
 
-Images remain in external storage. A downloaded version must support verification of its annotations, frozen classes and update history on a clean machine with an empty cache and networking disabled. Inspecting image contents requires access to the external images.
+Images remain in external storage. A downloaded version must support verification of its annotations, frozen classes and update history on a clean machine with an empty cache and networking disabled.
+
+A publication check syncs each declared CVAT project's full configured sync root into shared cache folders, following ADR 0007. The publication check requires both a CVAT project source and shared cache configuration. Sync failures produce warnings and the check uses available cached files. For every referenced image, including images from S3 CSV sources, resolve an exact path or key in one of the declared project caches. Missing or ambiguous references produce image findings. Read the local image header for its format and EXIF-oriented dimensions. These facts are sufficient for the training format, size and bbox checks, and keep the cost of pixel decoding out of publication verification.
 
 ## Uploading findings to CVAT
 

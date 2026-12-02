@@ -15,6 +15,10 @@ from PIL import Image
 
 from cveta2 import Cveta2Error, ManagedDataset
 from cveta2.adapters.config.settings import CvatConfig
+from cveta2.adapters.s3 import download
+from cveta2.adapters.s3.types import S3Client
+from cveta2.adapters.s3.utils import make_s3_client
+from cveta2.domain.paths import join_s3_key
 from cveta2.interfaces.cli import main
 from tests.integration.test_e2e import _two_job_task_with_boxes
 from tests.integration.test_live_shared_cache import _configure, _oracle, _OwnProjects
@@ -29,13 +33,14 @@ class Scenario:
     object_uri: str
     storage_id: int
     config: CvatConfig
+    sync_probe: str
 
     @property
     def sources(self) -> list[str]:
         return [*(f"cvat:{pid}" for pid in self.projects), self.object_uri]
 
 
-def _csv_object(name: str, bucket: str) -> bytes:
+def _csv_object(name: str, bucket: str, prefix: str = "") -> bytes:
     image_path = next(path / name for path in _coco8_search_dirs() if (path / name).is_file())
     with Image.open(image_path) as image:
         width, height = image.size
@@ -52,7 +57,7 @@ def _csv_object(name: str, bucket: str) -> bytes:
                     "bbox_y_tl": 1,
                     "bbox_x_br": 9,
                     "bbox_y_br": 9,
-                    "s3_image_path": f"s3://{bucket}/{name}",
+                    "s3_image_path": f"s3://{bucket}/{join_s3_key(prefix, name)}",
                 }
             ]
         )
@@ -75,15 +80,27 @@ def scenario(tmp_path: Path, isolated_config_path: Path, monkeypatch: pytest.Mon
     s3 = _oracle()
     prefix = f"{storage.bucket} managed-{uuid4().hex[:8]}"
     key = f"managed-fixtures/{uuid4().hex}.csv"
+    sync_probe = f"managed-fixtures/{uuid4().hex}.asset"
+    probe_key = join_s3_key(storage.prefix, sync_probe)
+
+    def host_s3(endpoint_url: str | None = None) -> S3Client:
+        # CVAT stores the pod endpoint. This pytest worker reaches MinIO through the host listener.
+        return make_s3_client(os.environ["MINIO_ENDPOINT"] if endpoint_url == storage.endpoint_url else endpoint_url)
+
+    monkeypatch.setattr(download, "make_s3_client", host_s3)
     try:
         ids = projects.create(f"{prefix} older"), projects.create(f"{prefix} newer")
         _configure(tmp_path, isolated_config_path, {"older": ids[0], "newer": ids[1]})
         older = _two_job_task_with_boxes(cfg, ids[0], storage.id, "baseline")
         newer = _two_job_task_with_boxes(cfg, ids[1], storage.id, "replacement")
-        s3.put_object(Bucket=storage.bucket, Key=key, Body=_csv_object(IMAGE_NAMES[4], storage.bucket))
-        yield Scenario(ids, (older, newer), f"{prefix}/Steel/defects", f"s3://{storage.bucket}/{key}", storage.id, cfg)
+        s3.put_object(Bucket=storage.bucket, Key=key, Body=_csv_object(IMAGE_NAMES[4], storage.bucket, storage.prefix))
+        s3.put_object(Bucket=storage.bucket, Key=probe_key, Body=b"unreferenced object from the sync root")
+        yield Scenario(
+            ids, (older, newer), f"{prefix}/Steel/defects", f"s3://{storage.bucket}/{key}", storage.id, cfg, sync_probe
+        )
     finally:
         s3.delete_object(Bucket=storage.bucket, Key=key)
+        s3.delete_object(Bucket=storage.bucket, Key=probe_key)
         projects.remove_all()
 
 
@@ -131,7 +148,19 @@ def test_managed_dataset_lifecycle(tmp_path: Path, scenario: Scenario) -> None:
     assert preview.ready, (preview.blockers, preview.report_path.read_text())
     assert preview.errors_csv.is_file()
     assert preview.preview_directory is not None
-    assert ManagedDataset.open(preview.preview_directory).verify().ready
+    preview_dataset = ManagedDataset.open(preview.preview_directory)
+    assert preview_dataset.verify().ready
+    preview_csv = preview.preview_directory / "dataset.csv"
+    assert set(pd.read_csv(preview_csv).image_name) == set(IMAGE_NAMES[:5])
+    assert all(
+        (Path(root) / scenario.sync_probe).read_bytes() == b"unreferenced object from the sync root"
+        for root in preview_dataset.metadata.images.local_root
+    )
+    cold_annotations = preview_csv.read_bytes()
+    warm = dataset.verify(for_publish=True, output=review)
+    assert warm.ready, warm.blockers
+    assert warm.preview_directory is not None
+    assert (warm.preview_directory / "dataset.csv").read_bytes() == cold_annotations
     refreshed = dataset.update(output=tmp_path / "refreshed", raw=True, save_tasks=True)
     for name in snapshot["extended"]["archives"]:
         assert (dataset.directory / name).read_bytes() == (refreshed.directory / name).read_bytes(), name

@@ -20,7 +20,7 @@ from cveta2.application.client.job_cache import CachedAnnotations
 from cveta2.application.client.shared import FetchContext, TaskSkip
 from cveta2.composition.client import CvatClient
 from cveta2.composition.files import open_cache_folders
-from cveta2.composition.workflows import apply_sync_root_override, load_ignore_sets
+from cveta2.composition.workflows import load_ignore_sets, project_cloud_storage
 from cveta2.domain.managed.metadata import CvatProjectSource, ManagedDatasetError, ManagedSource, S3CsvSource
 from cveta2.domain.managed.snapshot import (
     ObservedJob,
@@ -123,7 +123,7 @@ class ManagedSources:
         self.projects[project_id] = _Project(
             context,
             tasks,
-            apply_sync_root_override(name, storage),
+            project_cloud_storage(client, project_id, name),
             cache,
             roots,
             settings.ignored_prefix,

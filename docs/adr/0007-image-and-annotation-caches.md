@@ -10,6 +10,8 @@ Validate a cached task against its task and job metadata. Read jobs live because
 
 Fetch downloads selected frames to the configured cache or an explicit directory unless images are disabled. `s3-sync` lists a whole sync root. The root selects source objects and the ignored prefix determines local paths. Resolve destination collisions before transfers begin. Later syncs can reuse files already present. Sync layout through the API (`tests/test_api_projects.py`) · Collision and partial-transfer cases (`tests/test_review_storage.py`)
 
+Each managed publication check runs the same full-root sync for every declared CVAT project. Sync writes reusable copies into the configured shared cache folders. Publication requires a declared CVAT project and shared cache configuration, and can continue from readable copies when some synchronization operations fail. See ADR 0017 for how publication uses the cached files.
+
 ## Interpreting failures
 
 Per-file failures can appear in `DownloadStats.failed`. Bucket listing can raise the original SDK exception in Python. CLI dispatch translates supported S3 failures and reports incomplete transfers. The Python guide at the baseline grouped S3 errors under `Cveta2Error`; the current guide names the SDK exceptions. Guide at the baseline (`docs/commands/s3-sync.md:132`) · Error boundary (`cveta2/adapters/s3/errors.py`) · [SIP-343](https://linear.app/sip-ds-team/issue/SIP-343/clarify-which-s3-failures-escape-the-public-python-api)

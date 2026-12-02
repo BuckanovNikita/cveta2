@@ -1,11 +1,14 @@
 """Effects remain external and lexical input and cleanup are explicit."""
 
+from io import BytesIO
 from pathlib import Path
+from typing import override
 
 import pandas as pd
 import pytest
 from PIL import Image
 
+from cveta2.adapters.files.image_headers import read_image_header
 from cveta2.adapters.files.media import inspect_images
 from cveta2.adapters.files.verification import read_csv_bytes, report_dict, write_report
 from cveta2.composition.verification import verify_dataframe
@@ -27,6 +30,71 @@ def row(path: str = "a.jpg", right: int = 10) -> dict[str, object]:
         "image_width": 20,
         "image_height": 30,
     }
+
+
+class ImageWithProtectedPixels(BytesIO):
+    """Allow seeking across image data and detect attempts to read it."""
+
+    def __init__(self, data: bytes, start: int, end: int) -> None:
+        """Protect the half-open payload range in the fixture."""
+        super().__init__(data)
+        self.payload_start = start
+        self.payload_end = end
+
+    @override
+    def read(self, size: int | None = -1) -> bytes:
+        start = self.tell()
+        end = len(self.getbuffer()) if size is None or size < 0 else start + size
+        assert size == 0 or end <= self.payload_start or start >= self.payload_end
+        return super().read(size)
+
+
+@pytest.mark.parametrize("image_format", ["PNG", "WEBP", "AVIF"])
+def test_image_header_skips_pixel_payload(image_format: str) -> None:
+    stream = BytesIO()
+    image = Image.new("RGB", (40, 20))
+    exif = image.getexif()
+    exif[274] = 6
+    image.save(stream, format=image_format, **({"exif": exif} if image_format != "AVIF" else {}))
+    data = stream.getvalue()
+    if image_format == "PNG":
+        # Move eXIf after IDAT to exercise the metadata lookup across the pixel payload.
+        chunk = data.index(b"eXIf") - 4
+        chunk_end = chunk + 12 + int.from_bytes(data[chunk : chunk + 4])
+        iend = data.index(b"IEND") - 4
+        data = data[:chunk] + data[chunk_end:iend] + data[chunk:chunk_end] + data[iend:]
+        payload = data.index(b"IDAT") + 4
+        length = int.from_bytes(data[payload - 8 : payload - 4])
+    elif image_format == "WEBP":
+        chunk = data.index(b"VP8 ")
+        payload = chunk + 8
+        length = int.from_bytes(data[chunk + 4 : payload], "little")
+    else:
+        payload = data.index(b"mdat") + 4
+        length = len(data) - payload
+
+    with ImageWithProtectedPixels(data, payload, payload + length) as protected:
+        assert read_image_header(protected) == (((40, 20) if image_format == "AVIF" else (20, 40)), image_format)
+
+
+def test_avif_header_uses_primary_image_rotation() -> None:
+    stream = BytesIO()
+    image = Image.new("RGB", (40, 20))
+    exif = image.getexif()
+    exif[274] = 6
+    image.save(stream, format="AVIF", exif=exif)
+
+    assert read_image_header(stream) == ((20, 40), "AVIF")
+
+
+def test_tiff_header_applies_orientation_once() -> None:
+    stream = BytesIO()
+    image = Image.new("RGB", (40, 20))
+    exif = image.getexif()
+    exif[274] = 6
+    image.save(stream, format="TIFF", exif=exif)
+
+    assert read_image_header(stream) == ((20, 40), "TIFF")
 
 
 @pytest.mark.parametrize("label", ["001", "NA", "None", "null", "1.0", "label\nnext"])

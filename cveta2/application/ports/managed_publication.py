@@ -20,6 +20,7 @@ if TYPE_CHECKING:
         PendingPublication,
         PublicationAttempt,
         PublicationDraft,
+        PublicationImageCache,
         PublicationMedia,
         PublicationParent,
     )
@@ -32,7 +33,8 @@ class PublicationServices:
     read_draft: Callable[[Path], PublicationDraft]
     read_parent: Callable[[ClearMLDestination, str | None], PublicationParent | None]
     fetch_registry: Callable[[str], Sequence[ApiClass]]
-    inspect_media: Callable[[Path, PublicationDraft], PublicationMedia]
+    sync_media_sources: Callable[[PublicationDraft], tuple[PublicationImageCache, ...]]
+    inspect_media: Callable[[Path, PublicationDraft, Sequence[PublicationImageCache]], PublicationMedia]
     matching_roots: Callable[[pd.DataFrame, Sequence[Sequence[Path]]], list[str]]
     write_preview: Callable[[Path, Path | None, PublicationAttempt], ManagedPublicationPreview]
     phase: Phase

@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from cveta2.domain.managed.metadata import ManagedDefinition
     from cveta2.domain.managed.snapshot import FetchSnapshot
     from cveta2.domain.models import Split
+    from cveta2.domain.storage import CloudStorageInfo
     from cveta2.domain.verification.models import MediaInspection, ValidationResult
 
 
@@ -38,6 +39,16 @@ class PublicationParent:
 
     definition: ManagedDefinition
     annotations: pd.DataFrame
+
+
+@dataclass(frozen=True)
+class PublicationImageCache:
+    """The available directories and effective S3 mapping of one declared project."""
+
+    key: str
+    roots: tuple[Path, ...]
+    storage: CloudStorageInfo | None
+    ignored_prefix: str | None
 
 
 @dataclass(frozen=True)
