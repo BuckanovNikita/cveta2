@@ -106,11 +106,11 @@ with cveta2.CvatClient(cfg) as client:
 | --- | --- |
 | Логин и пароль | `MissingCredentialsError`. |
 | Каталог для изображений | Аргумент `images_dir=` или `download_images=False`. С [общими каталогами кэша](#общие-каталоги-кэша) аргумент не нужен: изображения попадают в них. Без `images_dir=`, `download_images=False` и общих каталогов кэша функция вызывает `Cveta2Error`. |
-| Проект или задачи (task) из списка | Аргументы `project` и `tasks`. Не найден проект: `ProjectNotFoundError`. Не найдена задача: `TaskNotFoundError`. `fetch_task` без `project` определяет проект по первому числовому ID задачи, а если числовых ID нет, вызывает `Cveta2Error`. |
+| Проект или задачи из списка | Аргументы `project` и `tasks`. Не найден проект: `ProjectNotFoundError`. Не найдена задача: `TaskNotFoundError`. `fetch_task` без `project` определяет проект по первому числовому ID задачи, а если числовых ID нет, вызывает `Cveta2Error`. |
 | Решения при [подготовке каталога](../GLOSSARY.md#preparation-and-publication): проект ClearML, имя датасета, API классов, каталоги изображений | Поля `PrepareOptions` или черновик `dataset.yaml` из `fetch`. Если решения не хватает, функция вызывает `MissingDecisions`. См. [verify.md](commands/verify.md#из-python). |
 | Подтверждение удаления [меток проекта](../GLOSSARY.md#cvat-annotations), [shape](../GLOSSARY.md#cvat-annotations) или задачи | Подтверждения нет: `update_labels(delete=...)`, `task_drop_label`, `task_delete` и методы `CvatClient` сразу выполняют действие. |
 
-`InteractiveModeRequiredError` вызывает только CLI: так бывает, когда команде нужен ответ, а интерактивный режим выключен (`CVETA2_NO_INTERACTIVE=true`) или стандартный ввод — не терминал.
+`InteractiveModeRequiredError` выбрасывает только CLI: так бывает, когда команде нужен ответ, а интерактивный режим выключен (`CVETA2_NO_INTERACTIVE=true`) или стандартный ввод — не терминал.
 
 Функции пишут журнал и полосы прогресса в stderr.
 
@@ -196,7 +196,7 @@ list_projects() requires a context manager. Use: with CvatClient(cfg) as client:
 
 ### Выгрузка через клиент
 
-`prepare_fetch(project_id, *, completed_only=False, ignore_task_ids=None, silent_task_ids=None, task_selector=None, project_name="")` читает список задач и метки проекта, применяет фильтры и возвращает `FetchContext`, после чего `CvatClient.fetch_one_task(client.api, task, ctx)` выгружает одну задачу и возвращает `TaskAnnotations`, а если задача пропущена — `None`: это [задача без данных](../GLOSSARY.md#fetch-and-partition) либо CVAT ответил ошибкой 5xx, а `raise_on_failure` выключен. При такой выгрузке CSV не пишутся, кэш аннотаций не используется и строки не делятся на файлы. Обычно удобнее `cveta2.fetch` и `cveta2.fetch_task`.
+`prepare_fetch(project_id, *, completed_only=False, ignore_task_ids=None, silent_task_ids=None, task_selector=None, project_name="")` читает список задач и метки проекта, применяет фильтры и возвращает `FetchContext`. Затем `CvatClient.fetch_one_task(client.api, task, ctx)` выгружает одну задачу и возвращает `TaskAnnotations` или `None`, если задача пропущена: это [задача без данных](../GLOSSARY.md#fetch-and-partition) либо ответ CVAT с ошибкой 5xx при выключенном `raise_on_failure`. При такой выгрузке CSV не пишутся, кэш аннотаций не используется и строки не делятся на файлы. Обычно удобнее `cveta2.fetch` и `cveta2.fetch_task`.
 
 | Поле `FetchContext` | Значение |
 | --- | --- |
@@ -540,7 +540,7 @@ ManagedDataset.observe_progress(observer=<вывод в stderr>, *, interval: fl
 | `ready` | `True`, если [предпросмотр публикации](../GLOSSARY.md#managed-datasets) записан и `blockers` пуст. |
 | `blockers` | Кортеж строк: найденные blocker. Метод возвращает их, а не выбрасывает. |
 | `report_path` | Путь к `report.json` в каталоге проверки. |
-| `errors_csv` | Путь к `errors.csv`. |
+| `errors_csv` | Путь к `errors.csv` в каталоге проверки. |
 | `preview_directory` | Путь к предпросмотру публикации `preview/` или `None`, если черновик не готов. |
 | `destination` | Назначение в ClearML (`project`, `dataset`, `output_uri`) или `None`. |
 | `expected_parent` | ID версии [expected parent](../GLOSSARY.md#managed-datasets) или `None`. |
@@ -568,7 +568,7 @@ ManagedDataset.observe_progress(observer=<вывод в stderr>, *, interval: fl
 - Операции, которые обращаются к CVAT, S3 и ClearML, вызывают и другие подклассы `Cveta2Error`, например `CvatApiError` и ошибки конфигурации.
 - `observe_progress` с `interval <= 0` вызывает `ValueError`, а не `Cveta2Error`.
 
-Оба класса из `cveta2` не экспортируются, поэтому их ошибки ловите как `cveta2.Cveta2Error`.
+Оба класса из `cveta2` не экспортируются, поэтому ловите их как `cveta2.Cveta2Error`.
 
 ### Пример: проверить каталог без сети
 

@@ -27,7 +27,7 @@ cveta2 fetch -p "Retail shelves" -o output/
 
 `cveta2 fetch` пишет в `output/` четыре CSV. Для обучения нужен `dataset.csv` с актуальной разметкой [завершённых задач](GLOSSARY.md#fetch-and-partition), а в `obsolete.csv`, `in_progress.csv` и `deleted.csv` лежат [устаревшие аннотации](GLOSSARY.md#fetch-and-partition), строки [в работе](GLOSSARY.md#fetch-and-partition) и [удалённые изображения](GLOSSARY.md#fetch-and-partition) (правила разбиения — в [формате данных](docs/dataset-format.md#файлы-полной-выгрузки)). Рядом команда кладёт [черновик `dataset.yaml`](GLOSSARY.md#fetch-and-partition) с путями к изображениям, а если в общем файле заданы [настройки публикации](GLOSSARY.md#configuration) проекта, то и с ними. Сами изображения попадают в общие каталоги кэша. Столбец `split` в `dataset.csv` пустой: [split](GLOSSARY.md#merge-and-detection-formats) назначьте сами перед обучением, пример есть в [сценариях работы](docs/workflows.md#1-первая-выгрузка-и-данные-для-обучения).
 
-Если у вас остался личный файл прежней версии cveta2, `cveta2 fetch` и другие команды, которые читают конфигурацию, останавливаются с сообщением `Personal configuration needs an upgrade. Run cveta2 setup.`. Запустите тот же мастер: он переведёт файл в новый формат, а исходный сохранит в резервную копию. Порядок действий — в [сценарии обновления](docs/workflows.md#5-обновление-со-старой-версии-cveta2). Если общего файла ещё нет, подготовьте его по [примеру](docs/configuration.md#пример-общего-файла) и заранее создайте общие каталоги кэша.
+Если у вас остался личный файл прежней версии cveta2, `cveta2 fetch` и другие команды, которые читают конфигурацию, останавливаются с сообщением `Personal configuration needs an upgrade. Run cveta2 setup.` Запустите тот же мастер: он переведёт файл в новый формат, а исходный сохранит в резервную копию. Порядок действий — в [сценарии обновления](docs/workflows.md#5-обновление-со-старой-версии-cveta2). Если общего файла ещё нет, подготовьте его по [примеру](docs/configuration.md#пример-общего-файла) и заранее создайте общие каталоги кэша.
 
 ## Какие команды для какой задачи
 
@@ -83,7 +83,7 @@ flowchart TD
 | [convert](docs/commands/convert.md) | Переводит CSV в YOLO или COCO и YOLO в CSV. |
 | [upload](docs/commands/upload.md) | Создаёт задачу CVAT из CSV. |
 | [labels](docs/commands/labels.md) | Показывает и меняет [метки проекта](GLOSSARY.md#cvat-annotations). |
-| [task](docs/commands/task.md) | Меняет задачу: удалённые [кадры](GLOSSARY.md#cvat-annotations), [shape](GLOSSARY.md#cvat-annotations) метки, статус, удаление. |
+| [task](docs/commands/task.md) | Меняет задачу: удалённые [кадры](GLOSSARY.md#cvat-annotations), [shape](GLOSSARY.md#cvat-annotations) одной метки, статус, удаление. |
 | [ignore](docs/commands/ignore.md) | Ведёт [список игнорируемых задач](GLOSSARY.md#fetch-and-partition). |
 | [verify](docs/commands/verify.md) | Проверяет CSV или готовит каталог выгрузки к публикации. |
 | [upload-dataset](docs/commands/upload-dataset.md) | Публикует подготовленный датасет в ClearML. |
