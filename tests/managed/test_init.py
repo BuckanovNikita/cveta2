@@ -166,7 +166,9 @@ def test_init_dimension_conflict_reports_sources_and_leaves_retryable_output(sou
     initialize(output)
 
 
-def test_cli_fetches_an_ordered_csv_source(sources: Sources, tmp_path: Path) -> None:
+def test_cli_fetches_csv_and_counts_eligible_tasks(
+    sources: Sources, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     output = tmp_path / "cli-draft"
     main(
         [
@@ -181,10 +183,13 @@ def test_cli_fetches_an_ordered_csv_source(sources: Sources, tmp_path: Path) -> 
             "https://registry.example/classes",
             "--source",
             SECOND,
+            "--source",
+            "cvat:7",
         ]
     )
-    assert pd.read_csv(output / "dataset.csv").instance_label.tolist() == ["second"]
-    assert sources.reads == [SECOND]
+    assert "second" in pd.read_csv(output / "dataset.csv").instance_label.tolist()
+    assert "Чтение проекта 7 · 3/3 · finished" in capsys.readouterr().out
+    assert sources.reads == [SECOND, 12, 20, 21]
 
 
 def test_cli_rejects_a_dataset_name_that_would_change_the_explicit_project(sources: Sources, tmp_path: Path) -> None:

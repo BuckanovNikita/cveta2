@@ -10,6 +10,7 @@ import pytest
 
 from cveta2.adapters.execution import progress
 from cveta2.adapters.execution.progress import ProgressEvent, observe_progress, phase
+from cveta2.interfaces.managed_progress import command_progress
 
 
 def test_nested_wait_is_visible_before_release_and_stops_after_exit() -> None:
@@ -66,3 +67,40 @@ def test_stalled_work_flushes_elapsed_updates_before_exit(
     assert output.count("finished") == 1
     assert ("\r" in output) is interactive
     assert not any(t.name == "cveta2-progress" for t in threading.enumerate())
+
+
+@pytest.mark.parametrize("interactive", [False, True])
+@pytest.mark.parametrize("failure", [OSError, KeyboardInterrupt])
+def test_command_progress_counts_successful_work_and_restores_parent(
+    monkeypatch: pytest.MonkeyPatch, *, interactive: bool, failure: type[BaseException]
+) -> None:
+
+    stream = io.StringIO()
+    monkeypatch.setattr(stream, "isatty", lambda: interactive)
+    monkeypatch.setattr(sys, "stdout", stream)
+
+    def run() -> None:
+        with command_progress(), phase("update"), phase("tasks", 2) as advance:
+            advance()
+            with phase("download"):
+                pass
+            if interactive:
+                assert "1/2" in stream.getvalue().split("\r")[-1]
+            raise failure
+
+    with pytest.raises(failure):
+        run()
+    output = stream.getvalue()
+    assert "1/2" in output
+    assert "2/2" not in output
+    assert ("\r" in output) is interactive
+    assert not any(t.name == "cveta2-progress" for t in threading.enumerate())
+
+
+def test_command_respects_an_explicit_observer(capsys: pytest.CaptureFixture[str]) -> None:
+    seen: list[ProgressEvent] = []
+    with observe_progress(seen.append), command_progress(), phase("items", 1) as advance:
+        advance()
+    assert [event.status for event in seen] == ["started", "advanced", "finished"]
+    assert seen[-1].completed == seen[-1].total == 1
+    assert capsys.readouterr().out == ""

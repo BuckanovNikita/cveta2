@@ -2,13 +2,14 @@
 
 import hashlib
 from collections.abc import Iterator, Mapping
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, cast
 from urllib.parse import urlsplit
 
 from cveta2.adapters.files.managed_archives import PARTITION_ARCHIVES, ROOT_FILES, archive_member_name
+from cveta2.application.ports.managed_progress import silent_phase
 from cveta2.domain.bundle.models import (
     DatasetParent,
     Publication,
@@ -21,7 +22,7 @@ from cveta2.domain.managed.checkout import CheckoutReceipt
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from cveta2.application.ports.managed_progress import Phase
+    from cveta2.application.ports.managed_progress import CountedPhase
     from cveta2.domain.configuration.models import ClearMLDestination
 
 
@@ -275,7 +276,7 @@ class ClearMLStore:
             return path
 
     @staticmethod
-    def _upload_child(child: _Dataset, filenames: tuple[str, ...], phase: "Phase") -> None:
+    def _upload_child(child: _Dataset, filenames: tuple[str, ...], phase: "CountedPhase") -> None:
         # upload is synchronous in ClearML. Disable SDK retries and finalize's
         # implicit upload to avoid replaying mutation after uncertain failures.
         with phase(f"Загрузка файлов ClearML {child.id}"):
@@ -290,16 +291,18 @@ class ClearMLStore:
                 raise UploadError(f"Finalized ClearML dataset {child.id} has an unexpected file manifest")
 
     @staticmethod
-    def _stage_child(child: _Dataset, directory: Path, filenames: tuple[str, ...], phase: "Phase") -> None:
+    def _stage_child(child: _Dataset, directory: Path, filenames: tuple[str, ...], phase: "CountedPhase") -> None:
         # Clear inherited as well as previous pending entries from this child only.
         with phase(f"Очистка состава версии ClearML {child.id}"):
             if child.list_files():
                 child.remove_files(dataset_path="*", recursive=True)
             if child.list_files():
                 raise UploadError(f"Created ClearML dataset {child.id} retained inherited entries")
-        for index, filename in enumerate(filenames, start=1):
-            with phase(f"ClearML {child.id} · подготовка файла {index}/{len(filenames)} · {filename}"):
-                child.add_files(path=str(directory / filename), local_base_folder=str(directory))
+        with phase(f"Подготовка файлов ClearML {child.id}", len(filenames)) as advance:
+            for index, filename in enumerate(filenames, start=1):
+                with phase(f"ClearML {child.id} · подготовка файла {index}/{len(filenames)} · {filename}"):
+                    child.add_files(path=str(directory / filename), local_base_folder=str(directory))
+                advance()
         if not _matches_manifest(child, filenames):
             raise UploadError(f"Created ClearML dataset {child.id} does not contain exactly the required files")
 
@@ -313,17 +316,21 @@ class ClearMLStore:
             )
 
     @staticmethod
-    def _readback_managed(child: _Dataset, request: ManagedPublishRequest, *, phase: "Phase") -> Publication:
+    def _readback_managed(child: _Dataset, request: ManagedPublishRequest, *, phase: "CountedPhase") -> Publication:
         if not _matches_manifest(child, _managed_names(request.manifest)):
             raise UploadError(f"ClearML child {child.id} has an unexpected finalized file manifest.")
         pinned = PinnedClearMLDataset(child)
-        for index, (filename, expected) in enumerate(request.manifest.items(), start=1):
-            with phase(f"ClearML {child.id} · проверка файла {index}/{len(request.manifest)} · {filename}"):
-                if _digest(pinned.cached_file(filename)) != expected:
-                    raise UploadError(f"ClearML child {child.id} has different contents for {filename}.")
+        with phase(f"Проверка файлов ClearML {child.id}", len(request.manifest)) as advance:
+            for index, (filename, expected) in enumerate(request.manifest.items(), start=1):
+                with phase(f"ClearML {child.id} · проверка файла {index}/{len(request.manifest)} · {filename}"):
+                    if _digest(pinned.cached_file(filename)) != expected:
+                        raise UploadError(f"ClearML child {child.id} has different contents for {filename}.")
+                advance()
         return Publication(child.id, child.version)
 
-    def reconcile_managed(self, request: ManagedPublishRequest, *, phase: "Phase" = nullcontext) -> Publication | None:
+    def reconcile_managed(
+        self, request: ManagedPublishRequest, *, phase: "CountedPhase" = silent_phase
+    ) -> Publication | None:
         """Check a recorded child by ID without making any remote write."""
         child_id = request.child_id
         if not child_id:
@@ -343,7 +350,7 @@ class ClearMLStore:
         factory: _DatasetFactory,
         request: ManagedPublishRequest,
         record_pending: "Callable[[str | None], None]",
-        phase: "Phase",
+        phase: "CountedPhase",
     ) -> _Dataset:
         with phase("Проверка актуального родителя ClearML"):
             self._check_managed_parent(factory, request)
@@ -371,7 +378,7 @@ class ClearMLStore:
         request: ManagedPublishRequest,
         *,
         record_pending: "Callable[[str | None], None]",
-        phase: "Phase" = nullcontext,
+        phase: "CountedPhase" = silent_phase,
     ) -> Publication:
         """Create or safely finish one managed child, preserving its exact manifest."""
         with phase("Проверка подготовленных файлов для ClearML"):
@@ -437,8 +444,8 @@ class ClearMLStore:
         ):
             if child.id == parent_id:
                 raise UploadError(f"ClearML returned parent {parent_id} as the child; refusing mutation")
-            self._stage_child(child, directory, PUBLISHED_NAMES, nullcontext)
-            self._upload_child(child, PUBLISHED_NAMES, nullcontext)
+            self._stage_child(child, directory, PUBLISHED_NAMES, silent_phase)
+            self._upload_child(child, PUBLISHED_NAMES, silent_phase)
             return Publication(child.id, child.version)
 
 

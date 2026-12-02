@@ -32,4 +32,4 @@ def run_managed_init(args: argparse.Namespace) -> None:
         raw=args.raw,
         save_tasks=args.save_tasks,
     )
-    sys.stderr.write(f"Черновик готов: {dataset.directory}\n")
+    sys.stdout.write(f"Черновик готов: {dataset.directory}\n")

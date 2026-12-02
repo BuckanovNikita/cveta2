@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from time import monotonic
 from typing import Literal
 
-type Status = Literal["started", "waiting", "finished", "failed", "interrupted"]
+type Status = Literal["started", "waiting", "advanced", "finished", "failed", "interrupted"]
 
 
 @dataclass(frozen=True)
@@ -19,9 +19,13 @@ class ProgressEvent:
     stage: str
     status: Status
     elapsed: float
+    completed: int = 0
+    total: int | None = None
 
 
 def _stderr(event: ProgressEvent) -> None:
+    if event.status == "advanced":
+        return
     stream = sys.stderr
     end = "\r" if stream.isatty() and event.status == "waiting" else "\n"
     stream.write(f"{event.stage} · {event.status} ({event.elapsed:.1f}s){end}")
@@ -45,16 +49,32 @@ def observe_progress(observer: Observer = _stderr, *, interval: float = 10.0) ->
         _settings.reset(token)
 
 
+@contextmanager
+def observe_command_progress(observer: Observer) -> Iterator[None]:
+    """Use the CLI display unless the caller installed a progress observer."""
+    current, interval = _settings.get()
+    with observe_progress(observer, interval=interval) if current is _stderr else nullcontext():
+        yield
+
+
+@dataclass
+class _Stage:
+    name: str
+    start: float
+    total: int | None
+    completed: int = 0
+
+
 class _Reporter:
     def __init__(self) -> None:
         self.observer, self.interval = _settings.get()
-        self.stages: list[tuple[str, float]] = []
+        self.stages: list[_Stage] = []
         self.lock = threading.RLock()
         self.stop = threading.Event()
 
     def emit(self, status: Status) -> None:
-        stage, start = self.stages[-1]
-        self.observer(ProgressEvent(stage, status, monotonic() - start))
+        stage = self.stages[-1]
+        self.observer(ProgressEvent(stage.name, status, monotonic() - stage.start, stage.completed, stage.total))
 
     def tick(self) -> None:
         while not self.stop.wait(self.interval):
@@ -81,16 +101,22 @@ def _reporting() -> Iterator[_Reporter]:
 
 
 @contextmanager
-def phase(stage: str) -> Iterator[None]:
+def phase(stage: str, total: int | None = None) -> Iterator[Callable[[], None]]:
     """Announce a stage and keep its active inner operation visible while blocked."""
     current = _current.get()
     with nullcontext(current) if current else _reporting() as reporter:
         with reporter.lock:
-            reporter.stages.append((stage, monotonic()))
+            reporter.stages.append(_Stage(stage, monotonic(), total))
             reporter.emit("started")
         status: Status = "finished"
+
+        def advance() -> None:
+            with reporter.lock:
+                reporter.stages[-1].completed += 1
+                reporter.emit("advanced")
+
         try:
-            yield
+            yield advance
         except (KeyboardInterrupt, SystemExit):
             status = "interrupted"
             raise

@@ -2,6 +2,7 @@
 
 import argparse
 import sys
+from contextlib import nullcontext
 from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, version
 from typing import TYPE_CHECKING
@@ -51,6 +52,7 @@ from cveta2.interfaces.commands.verification import (
     run_verify,
 )
 from cveta2.interfaces.commands.whats_new import configure_whats_new, run_whats_new
+from cveta2.interfaces.managed_progress import command_progress
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -264,7 +266,7 @@ class CliApp:
         """
         handler: Callable[[argparse.Namespace], None] = args.handler
         try:
-            with cli_external_failures():
+            with cli_external_failures(), command_progress() if args.command == "dataset" else nullcontext():
                 handler(args)
         except (Cveta2Error, ValidationError, OSError) as error:
             if isinstance(error, Cveta2Error):
