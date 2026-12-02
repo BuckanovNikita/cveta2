@@ -34,6 +34,7 @@ from tests.fixtures.fake_s3 import FakeS3Client, PagedFakeS3Client
 
 if TYPE_CHECKING:
     from collections.abc import Generator
+    from pathlib import Path
 
 
 class TestBuildS3Key:
@@ -563,7 +564,7 @@ def test_a_storage_with_no_subfolders_still_lists() -> None:
     ]
 
 
-@pytest.mark.usefixtures("_listing_workers")
+@pytest.mark.usefixtures("_listing_workers", "fast_retry_budget")
 def test_a_failed_subfolder_listing_aborts_the_whole_listing() -> None:
     """A partial listing is worse than no listing.
 
@@ -584,3 +585,100 @@ def test_a_failed_subfolder_listing_aborts_the_whole_listing() -> None:
 
     with pytest.raises(OSError, match="listing failed"):
         list_s3_objects(client, "bucket", "data/proj")
+
+
+@pytest.fixture
+def fast_retry_budget() -> Generator[None]:
+    """Three attempts with a negligible wait, restored afterwards."""
+    previous = (RetryPolicy.attempts, RetryPolicy.max_wait)
+    configure_retries(3, 0.01)
+    yield
+    configure_retries(*previous)
+
+
+def _stubbed_boto3_client() -> Any:
+    import boto3
+
+    return boto3.client("s3", aws_access_key_id="test", aws_secret_access_key="test", region_name="us-east-1")
+
+
+@pytest.mark.usefixtures("fast_retry_budget")
+def test_listing_repeats_a_throttled_page_within_the_configured_budget() -> None:
+    """Listing runs before every fetch and upload; a ``SlowDown`` page is asked for again."""
+    from botocore.stub import Stubber
+
+    client = _stubbed_boto3_client()
+    with Stubber(client) as stubber:
+        stubber.add_client_error("list_objects_v2", service_error_code="SlowDown")
+        stubber.add_response("list_objects_v2", {"Contents": [{"Key": "proj/a.jpg"}], "IsTruncated": False})
+        assert list_s3_objects(client, "bkt", "proj") == [("proj/a.jpg", "a.jpg")]
+        stubber.assert_no_pending_responses()
+
+
+@pytest.mark.usefixtures("fast_retry_budget")
+def test_listing_gives_up_a_throttled_page_after_the_configured_budget() -> None:
+    from botocore.stub import Stubber
+
+    client = _stubbed_boto3_client()
+    with Stubber(client) as stubber:
+        for _attempt in range(3):
+            stubber.add_client_error("list_objects_v2", service_error_code="SlowDown")
+        with pytest.raises(ClientError):
+            list_s3_objects(client, "bkt", "proj")
+        stubber.assert_no_pending_responses()
+
+
+@pytest.mark.usefixtures("fast_retry_budget")
+def test_listing_reports_an_unreachable_endpoint_without_repeating_it() -> None:
+    """Listing is the first S3 call of a run, so a wrong endpoint must be reported promptly."""
+    client = MagicMock()
+    client.list_objects_v2.side_effect = EndpointConnectionError(endpoint_url="http://wrong")
+    with pytest.raises(EndpointConnectionError):
+        list_s3_objects(client, "bkt", "proj")
+    assert client.list_objects_v2.call_count == 1
+
+
+@pytest.mark.usefixtures("fast_retry_budget")
+def test_upload_repeats_a_throttled_object_within_the_configured_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """boto3 reports a throttled ``upload_file`` as ``S3UploadFailedError``; it is still a throttle."""
+    from botocore.stub import Stubber
+
+    from cveta2.adapters.s3 import upload as upload_module
+    from cveta2.adapters.s3.upload import S3Uploader
+    from cveta2.domain.storage import CloudStorageInfo
+
+    image = tmp_path / "a.jpg"
+    image.write_bytes(b"image")
+    client = _stubbed_boto3_client()
+    monkeypatch.setattr(upload_module, "make_s3_client", lambda _endpoint: client)
+    storage = CloudStorageInfo(id=1, bucket="bkt", prefix="proj", endpoint_url="")
+    with Stubber(client) as stubber:
+        stubber.add_client_error("put_object", service_error_code="SlowDown")
+        stubber.add_response("put_object", {})
+        stats = S3Uploader().upload(storage, {"a.jpg": image}, {"a.jpg": "a.jpg"}, set())
+        stubber.assert_no_pending_responses()
+    assert (stats.uploaded, stats.failed) == (1, 0)
+
+
+@pytest.mark.usefixtures("fast_retry_budget")
+def test_upload_counts_a_denied_object_as_failed_without_repeating_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from botocore.stub import Stubber
+
+    from cveta2.adapters.s3 import upload as upload_module
+    from cveta2.adapters.s3.upload import S3Uploader
+    from cveta2.domain.storage import CloudStorageInfo
+
+    image = tmp_path / "a.jpg"
+    image.write_bytes(b"image")
+    client = _stubbed_boto3_client()
+    monkeypatch.setattr(upload_module, "make_s3_client", lambda _endpoint: client)
+    storage = CloudStorageInfo(id=1, bucket="bkt", prefix="proj", endpoint_url="")
+    with Stubber(client) as stubber:
+        stubber.add_client_error("put_object", service_error_code="AccessDenied")
+        stats = S3Uploader().upload(storage, {"a.jpg": image}, {"a.jpg": "a.jpg"}, set())
+        stubber.assert_no_pending_responses()
+    assert (stats.uploaded, stats.failed) == (0, 1)
