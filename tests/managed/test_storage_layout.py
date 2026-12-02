@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pandas as pd
@@ -28,6 +29,11 @@ def job(job_id: int, *, kind: str = "annotation", stage: str = "acceptance", sta
     return ObservedJob(
         job_id=job_id, type=kind, start_frame=0, stop_frame=10, stage=stage, state=state, updated_at=STAMP
     )
+
+
+def tasks_text(directory: Path) -> str:
+    """Decode the exact bytes, keeping the line terminators the file has."""
+    return (directory / "tasks.csv").read_bytes().decode("utf-8")
 
 
 def registry() -> list[ApiClass]:
@@ -69,7 +75,7 @@ def test_init_writes_one_row_per_job_and_a_marker_for_a_task_without_jobs(source
 
     initialize(output)
 
-    assert (output / "tasks.csv").read_text(encoding="utf-8") == TASKS_HEADER + (
+    assert tasks_text(output) == TASKS_HEADER + (
         f"1,11,completed,{STAMP},ignored,110,annotation,0,10,{DONE}\n"
         f"1,12,completed,{STAMP},read,121,annotation,0,10,{DONE}\n"
         f"1,12,completed,{STAMP},read,125,ground_truth,0,10,annotation,new,{STAMP}\n"
@@ -125,15 +131,13 @@ def test_update_rereads_a_task_only_when_a_regular_job_changes_state(sources: So
     special = same.update(output=tmp_path / "special")
 
     assert sources.reads == []
-    assert (
-        f"1,12,completed,{STAMP},read,125,ground_truth,0,10,{DONE}\n" in (special.directory / "tasks.csv").read_text()
-    )
+    assert f"1,12,completed,{STAMP},read,125,ground_truth,0,10,{DONE}\n" in tasks_text(special.directory)
 
     sources.jobs[12] = [job(125, kind="ground_truth"), job(121, state="rejected")]
     reopened = special.update(output=tmp_path / "reopened")
 
     assert sources.reads == [12]
-    assert (reopened.directory / "tasks.csv").read_text(encoding="utf-8") == TASKS_HEADER + (
+    assert tasks_text(reopened.directory) == TASKS_HEADER + (
         f"1,11,completed,{STAMP},ignored,110,annotation,0,10,{DONE}\n"
         f"1,12,completed,{STAMP},read,121,annotation,0,10,acceptance,rejected,{STAMP}\n"
         f"1,12,completed,{STAMP},read,125,ground_truth,0,10,{DONE}\n"
@@ -149,13 +153,13 @@ def test_s3_only_generation_reopens_with_a_header_only_inventory(sources: Source
         api_url="https://registry.example/classes",
         sources=[FIRST],
     )
-    assert (parent.directory / "tasks.csv").read_text(encoding="utf-8") == TASKS_HEADER
+    assert tasks_text(parent.directory) == TASKS_HEADER
     sources.reads.clear()
 
     child = parent.update(output=tmp_path / "next")
 
     assert sources.reads == []
-    assert (child.directory / "tasks.csv").read_text(encoding="utf-8") == TASKS_HEADER
+    assert tasks_text(child.directory) == TASKS_HEADER
     assert parent.verify().archive_count == 4
 
 
@@ -169,7 +173,7 @@ def test_empty_project_differs_from_a_task_without_jobs(sources: Sources, tmp_pa
         sources=["cvat:7", FIRST],
     )
 
-    assert (parent.directory / "tasks.csv").read_text(encoding="utf-8") == TASKS_HEADER
+    assert tasks_text(parent.directory) == TASKS_HEADER
     observed = yaml.safe_load((parent.directory / "snapshot.yaml").read_text(encoding="utf-8"))["sources"][0]
     assert observed == {
         "type": "cvat-project",
@@ -183,9 +187,7 @@ def test_empty_project_differs_from_a_task_without_jobs(sources: Sources, tmp_pa
     sources.jobs[30] = []
     child = parent.update(output=tmp_path / "next")
 
-    assert (child.directory / "tasks.csv").read_text(encoding="utf-8") == (
-        TASKS_HEADER + f"0,30,completed,{STAMP},read,,,,,,,\n"
-    )
+    assert tasks_text(child.directory) == (TASKS_HEADER + f"0,30,completed,{STAMP},read,,,,,,,\n")
     assert "fresh.jpg" in set(pd.read_csv(child.directory / "extended/in_progress.csv.tar.gz").image_name)
     assert child.update(output=tmp_path / "again").directory.is_dir()
 
@@ -215,6 +217,22 @@ TASK = f"1,81,completed,{STAMP},read"
         ([f"{TASK},91,annotation,0,10,acceptance,completed,yesterday"], "row 2: invalid job fields updated_at"),
         ([f"1,81,completed,{STAMP},lost,91,annotation,0,10,{DONE}"], "row 2: invalid task fields outcome"),
         ([f"{TASK},91,annotation,0,10,{DONE},extra"], "row 2: expected 12 fields"),
+        ([f"{TASK},91,annotation,0,10,acceptance,completed"], "row 2: expected 12 fields"),
+        ([f"１,81,completed,{STAMP},read,91,annotation,0,10,{DONE}"], "row 2: source_index must be a whole number"),
+        ([f"1,+81,completed,{STAMP},read,91,annotation,0,10,{DONE}"], "row 2: task_id must be a whole number"),
+        ([f"{TASK},9.0,annotation,0,10,{DONE}"], "row 2: job_id must be a whole number"),
+        ([f"{TASK},91,annotation,-1,10,{DONE}"], "row 2: start_frame must be a whole number"),
+        ([f"{TASK},91,annotation,0,ten,{DONE}"], "row 2: stop_frame must be a whole number"),
+        ([f"{TASK},0,annotation,0,10,acceptance,completed,noon"], "row 2: invalid job fields job_id, updated_at."),
+        ([f"1,0,completed,noon,read,91,annotation,0,10,{DONE}"], "row 2: invalid task fields task_id, updated_at."),
+        (
+            [
+                f"{TASK},91,annotation,0,10,{DONE}",
+                f"1,82,completed,{STAMP},read,,,,,,,",
+                f"1,82,completed,{STAMP},gone,,,,,,,",
+            ],
+            "row 4: task fields disagree with row 3",
+        ),
         ([f"1,11,completed,{STAMP},read,91,annotation,0,10,{DONE}"], "Inconsistent ignored state"),
     ],
 )
@@ -315,11 +333,19 @@ def test_update_carries_reviewed_expectations_by_registry_number(sources: Source
     sources.registry = registry()
     parent = initialize(tmp_path / "draft")
     reviewed = [
-        {"api": {"id": 42, "number": 8, "name": "bus", "threshold": 0.25}, "retired": False, "old_names": [],
-         "is_empty": True},
-        {"api": {"id": 93, "number": 7, "name": "car", "threshold": 0.5}, "retired": False, "old_names": ["auto"],
-         "is_empty": False},
-    ]  # fmt: skip
+        {
+            "api": {"id": 42, "number": 8, "name": "bus", "threshold": 0.25},
+            "retired": False,
+            "old_names": [],
+            "is_empty": True,
+        },
+        {
+            "api": {"id": 93, "number": 7, "name": "car", "threshold": 0.5},
+            "retired": False,
+            "old_names": ["auto"],
+            "is_empty": False,
+        },
+    ]
     (parent.directory / "classes.yaml").write_text(yaml.safe_dump({"classes": reviewed}), encoding="utf-8")
     sources.registry = [
         ApiClass.model_validate({"id": 5, "number": 9, "name": "truck", "threshold": 0.75}),
@@ -391,9 +417,9 @@ def test_failed_write_leaves_the_previous_generation_usable(
 
     assert [path.name for path in tmp_path.iterdir()] == ["draft"]
     child = parent.update(output=tmp_path / "next")
-    assert f"1,20,completed,{STAMP},read,200,annotation,0,10,acceptance,rejected,{STAMP}\n" in (
-        child.directory / "tasks.csv"
-    ).read_text(encoding="utf-8")
+    assert f"1,20,completed,{STAMP},read,200,annotation,0,10,acceptance,rejected,{STAMP}\n" in tasks_text(
+        child.directory
+    )
 
 
 @pytest.mark.parametrize("damaged", ["snapshot.yaml", "tasks.csv", "classes.yaml"])
@@ -443,20 +469,25 @@ def test_failed_registry_read_leaves_the_previous_generation_usable(
 
 
 @pytest.mark.parametrize(
-    "content",
-    [b"\xff\xfe", TASKS_HEADER.encode() + b"1,81\x00\n", TASKS_HEADER.encode() + b'1,81,"completed\n', b""],
+    ("content", "reason"),
+    [
+        (b"\xff\xfe", "tasks.csv: cannot parse CSV (UnicodeDecodeError)."),
+        (TASKS_HEADER.encode() + b"1,81\x00\n", "tasks.csv: CSV contains a NUL byte."),
+        (TASKS_HEADER.encode() + b'1,81,"completed\n', "tasks.csv: cannot parse CSV (Error)."),
+        (b"", "tasks.csv: the CSV header must be source_index,task_id,task_status,task_updated_at,outcome,job_id,"),
+    ],
     ids=["not-utf-8", "nul-byte", "unterminated-quote", "empty-file"],
 )
 @pytest.mark.usefixtures("sources")
-def test_unreadable_task_inventory_is_refused_by_verify_and_update(tmp_path: Path, content: bytes) -> None:
+def test_unreadable_task_inventory_is_refused_by_verify_and_update(tmp_path: Path, content: bytes, reason: str) -> None:
     parent = initialize(tmp_path / "draft")
     (parent.directory / "tasks.csv").write_bytes(content)
 
     blockers = parent.verify().blockers
 
     assert len(blockers) == 1
-    assert "tasks.csv" in blockers[0]
-    with pytest.raises(ManagedDatasetError, match=r"tasks\.csv"):
+    assert str(parent.directory) + "/" + reason in blockers[0]
+    with pytest.raises(ManagedDatasetError, match=re.escape(reason)):
         parent.update(output=tmp_path / "next")
     assert not (tmp_path / "next").exists()
 
@@ -475,3 +506,23 @@ def test_registry_that_repeats_a_number_stops_init_and_update(sources: Sources, 
         initialize(tmp_path / "fresh")
 
     assert [path.name for path in tmp_path.iterdir()] == ["draft"]
+
+
+def test_generated_yaml_keeps_readable_names_and_documented_field_order(sources: Sources, tmp_path: Path) -> None:
+    sources.registry = [ApiClass.model_validate({"id": 3, "number": 0, "name": "Кромка", "threshold": 0.5})]
+
+    output = initialize(tmp_path / "draft").directory
+
+    assert (output / "classes.yaml").read_text(encoding="utf-8") == (
+        "classes:\n"
+        "- api:\n"
+        "    id: 3\n"
+        "    number: 0\n"
+        "    name: Кромка\n"
+        "    threshold: 0.5\n"
+        "  retired: false\n"
+        "  old_names: []\n"
+        "  is_empty: false\n"
+    )
+    snapshot = yaml.safe_load((output / "snapshot.yaml").read_text(encoding="utf-8"))
+    assert list(snapshot) == ["format", "schema_version", "observed_at", "expected_parent", "sources", "extended"]
