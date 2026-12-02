@@ -328,6 +328,29 @@ def test_remote_update_pins_parent_and_checkout_only_drops_generated_map(
     assert 20 in live.reads
 
 
+@pytest.mark.usefixtures("live")
+@pytest.mark.parametrize(
+    ("selector", "parent"), [(["Quality/Steel/Surface defects"], "old"), (["--from-version", "new"], "new")]
+)
+def test_cli_remote_update_prints_the_pinned_parent_before_the_draft(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    *,
+    selector: list[str],
+    parent: str,
+) -> None:
+    import sys
+    from types import SimpleNamespace
+
+    from tests.managed.test_get import _DatasetService
+
+    monkeypatch.setitem(sys.modules, "clearml", SimpleNamespace(Dataset=_DatasetService(tmp_path)))
+    output = tmp_path / "next"
+    main(["dataset", "update", *selector, "--output", str(output)])
+    assert capsys.readouterr().out.endswith(f"Родительская версия ClearML: {parent}\nОбновлённый черновик: {output}\n")
+
+
 def test_newly_requested_per_task_archive_contains_original_annotations(live: Sources, tmp_path: Path) -> None:
     parent = initialize(tmp_path / "base")
     path = parent.directory / "dataset.csv"
