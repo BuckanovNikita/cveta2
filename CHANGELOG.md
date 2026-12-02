@@ -2,6 +2,19 @@
 
 <!-- version list -->
 
+## v0.28.0 (2026-12-02)
+
+### Bug Fixes
+
+- Disambiguate cached keys and validate image header structure
+  ([`595e0a7`](https://github.com/BuckanovNikita/cveta2/commit/595e0a7a4ab8206aa7ef9260258ac0851fc3b140))
+
+### Features
+
+- Verify managed publication using synced image headers
+  ([`779b185`](https://github.com/BuckanovNikita/cveta2/commit/779b18580a114f9d3c6536f46f8d973179951548))
+
+
 ## v0.27.0 (2026-12-02)
 
 ### Features
