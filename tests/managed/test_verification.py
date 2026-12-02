@@ -721,6 +721,33 @@ def test_publication_preview_reports_registry_rename_since_draft(draft: tuple[Pa
     assert (refreshed.preview_directory / "classes.yaml").read_bytes() == (directory / "classes.yaml").read_bytes()
 
 
+@pytest.mark.parametrize("edited", ["classes.yaml", "snapshot.yaml"])
+def test_preview_declines_generated_files_edited_after_the_draft_was_read(
+    draft: tuple[Path, list[str]], monkeypatch: pytest.MonkeyPatch, edited: str
+) -> None:
+    directory, _ = draft
+    fetch = HttpClassApi.fetch
+
+    def edit_during_registry_read(api: HttpClassApi, url: str) -> list[ApiClass]:
+        if edited == "classes.yaml":
+            entries = load_classes(directory)
+            entries[0]["is_empty"] = True
+            (directory / edited).write_text(yaml.safe_dump({"classes": entries}), encoding="utf-8")
+        else:
+            save_fetch(directory, {**load_fetch(directory), "observed_at": "2027-01-01T00:00:00Z"})
+        return fetch(api, url)
+
+    monkeypatch.setattr(HttpClassApi, "fetch", edit_during_registry_read)
+
+    result = ManagedDataset.open(directory).verify(for_publish=True)
+
+    assert not result.ready
+    assert result.preview_directory is None
+    assert result.blockers == (
+        "The fetch snapshot or classes.yaml changed during preview. Run the verification again.",
+    )
+
+
 def test_cli_preview_logs_blocker_before_validation(
     draft: tuple[Path, list[str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

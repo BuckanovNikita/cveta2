@@ -437,3 +437,22 @@ def test_failed_registry_read_leaves_the_previous_generation_usable(
     assert [path.name for path in tmp_path.iterdir()] == ["draft"]
     assert {name: (parent.directory / name).read_bytes() for name in ROOT_FILES} == before
     assert load_classes(parent.update(output=tmp_path / "next").directory) == load_classes(parent.directory)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [b"\xff\xfe", TASKS_HEADER.encode() + b"1,81\x00\n", TASKS_HEADER.encode() + b'1,81,"completed\n', b""],
+    ids=["not-utf-8", "nul-byte", "unterminated-quote", "empty-file"],
+)
+@pytest.mark.usefixtures("sources")
+def test_unreadable_task_inventory_is_refused_by_verify_and_update(tmp_path: Path, content: bytes) -> None:
+    parent = initialize(tmp_path / "draft")
+    (parent.directory / "tasks.csv").write_bytes(content)
+
+    blockers = parent.verify().blockers
+
+    assert len(blockers) == 1
+    assert "tasks.csv" in blockers[0]
+    with pytest.raises(ManagedDatasetError, match=r"tasks\.csv"):
+        parent.update(output=tmp_path / "next")
+    assert not (tmp_path / "next").exists()
