@@ -286,12 +286,12 @@ The order of the `--source` flags, kept in `sources`. It breaks ties between can
 _Russian_: порядок источников
 
 **Image winner**:
-The one candidate that supplies every row of an image in a managed `dataset.csv`; a candidate is all rows of one image name from one source and one task. The highest task ID wins, then the earlier source; a CSV row without `task_id` counts as task 0, a CVAT task is a candidate only when it was read and is a completed task, and a winning deletion leaves the image out of `dataset.csv`.
+The one candidate that supplies every row of an image in the `dataset.csv` that `dataset init` writes; a candidate is all rows of one image name from one source and one task. The highest task ID wins, then the earlier source; a CSV row without `task_id` counts as task 0, a CVAT task is a candidate only when it was read and is a completed task, and a winning deletion leaves the image out of that file. `dataset update` chooses the winners again: it keeps an image's rows from its input `dataset.csv`, review edits and removal included, while the same winner still wins unchanged, and keeps an image that has no winner now and had none before, such as one added by hand. `docs/commands/dataset.md` gives the full rule.
 _Russian_: выбранная разметка изображения
 _Avoid_: merge conflict (reserved for `merge`), priority source
 
 **Fetch snapshot**:
-The `tasks.yaml` of a managed directory: the state of each source at fetch time (for a CVAT project its server, organization, ignored task IDs and every task with its status, jobs and read outcome `read`, `ignored` or `no-data`; for an S3 CSV its version ID and ETag, as far as S3 returns them), the class registry response, the expected parent and the list of extended tables. `dataset update` compares it with the current sources to decide what to read again.
+The `tasks.yaml` of a managed directory: the state of each source at fetch time (for a CVAT project its server, organization, ignored task IDs and every task with its status, jobs and read outcome `read`, `ignored` or `no-data`; for an S3 CSV its version ID and ETag, as far as S3 returns them), the class registry response, the expected parent and the list of extended tables. `dataset update` compares it with the current sources to decide what to read again and which images keep their reviewed rows.
 _Russian_: снимок источников
 _Avoid_: task manifest (the `tasks.yaml` of a prepared bundle)
 
@@ -316,8 +316,8 @@ _Russian_: `.cveta2/splits.yaml`
 _Avoid_: известные split
 
 **Extended tables**:
-The `extended/*.csv.tar.gz` archives of a managed directory, each holding one CSV: `obsolete`, `in_progress` and `deleted` always, `raw` with `--raw`, and `.tasks/task_<ID>` with `--save-tasks` for each read CVAT task that has rows other than deletion records. Only CVAT project sources add rows to these partition and task archives. New generations also store the original rows of each CVAT or S3 source under `extended/sources/` for incremental updates.
-_Russian_: архивы `extended/`
+The `extended/*.csv.tar.gz` archives of a managed directory, each holding one CSV: `obsolete`, `in_progress` and `deleted` always, `raw` with `--raw`, `.tasks/task_<ID>` with `--save-tasks` for each read CVAT task that has rows other than deletion records, and the source archives `extended/sources/source_<N>.csv.tar.gz`. Only CVAT project sources add rows to the archives outside `extended/sources/`, and those archives' header is exactly the standalone fetch columns. A source archive holds what cveta2 read from the source at zero-based position N of `sources`: for a CVAT project every row of each task with outcome `read`, deletion records included; for an S3 CSV every row of the object, with the object's own columns. `dataset init` writes one per source, and `dataset update` writes them again or carries them over when nothing changed; it takes unchanged tasks and S3 objects from them instead of reading them again. A directory without source archives, such as one written by an older cveta2 or a draft that `dataset update` carried over unchanged from it, stays valid.
+_Russian_: архивы `extended/`; архивы источников for `extended/sources/`
 _Avoid_: partition outputs (the CSV files of a full fetch), расширенные таблицы
 
 **Frozen classes**:

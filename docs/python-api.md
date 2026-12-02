@@ -527,7 +527,7 @@ ManagedDataset.observe_progress(observer=<вывод в stderr>, *, interval: fl
 | `blockers` | Кортеж строк: найденные [blocker](../GLOSSARY.md#verification). Например, нет файла или архива, источники в `dataset.yaml` и `tasks.yaml` расходятся, в `dataset.yaml` нет блока `classes`, `dataset.csv` не прошёл проверку. |
 | `findings` | Кортеж `cveta2.Issue`: находки проверки `dataset.csv`. Находка с `severity="error"` добавляет blocker `dataset.csv failed offline validation.` |
 | `row_count` | Число строк `dataset.csv`; `0`, если файлы не прочитаны. |
-| `archive_count` | Число прочитанных архивов `extended/`. |
+| `archive_count` | Число прочитанных архивов `extended/`, включая архивы источников `extended/sources/source_<N>.csv.tar.gz`. |
 
 Если файла нет или он повреждён, метод не выбрасывает исключение, а возвращает blocker в `blockers`. С `output` или `force_resplit`, но без `for_publish` метод выбрасывает `ManagedDatasetError` с текстом `Review output and force_resplit require for_publish=True.`
 
@@ -605,21 +605,21 @@ for finding in result.findings:
 print(len(events), events[0], events[-1])
 ```
 
-Вывод для рабочей копии с двумя строками `dataset.csv`, тремя архивами и классами `scratch` и `dent`:
+Вывод для рабочей копии с двумя строками `dataset.csv`, пятью архивами (`obsolete`, `in_progress`, `deleted` и два архива источников) и классами `scratch` и `dent`:
 
 ```text
 defects
 Quality/Steel defects
 ['cvat-project', 's3-csv']
 {'0': ('scratch', False), '1': ('dent', True)}
-True 2 3
-24 ('Открытие каталога датасета', 'started', 0.0) ('Проверка управляемого датасета', 'finished', 0.1)
+True 2 5
+28 ('Открытие каталога датасета', 'started', 0.0) ('Проверка управляемого датасета', 'finished', 0.1)
 ```
 
 Время этапов у вас будет другим. В stderr пример ничего не пишет: все события получает `record`. Если в том же каталоге у одного изображения пустой `split`, вывод проверки будет другим:
 
 ```text
-False 2 3
+False 2 5
 blocker: dataset.csv failed offline validation.
 error pending_split 1 Assign a train, val or test split before publication.
 ```

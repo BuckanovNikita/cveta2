@@ -54,7 +54,7 @@ cveta2 dataset init ./first --clearml-project Quality/Steel --dataset-name defec
 
 - `first/dataset.csv` — разметка датасета с пустым столбцом `split`. Все строки одного изображения взяты из одной [выбранной разметки](../GLOSSARY.md#managed-datasets); правило выбора — в [commands/dataset.md](commands/dataset.md#init).
 - `first/tasks.yaml` — [снимок источников](../GLOSSARY.md#managed-datasets): задачи проектов, их `status`, stage и state каждого job; поле `outcome` показывает, прочитана ли задача.
-- `first/extended/` — [архивы](../GLOSSARY.md#managed-datasets): строки [в работе](../GLOSSARY.md#fetch-and-partition) лежат в `in_progress.csv.tar.gz`, [устаревшие аннотации](../GLOSSARY.md#fetch-and-partition) — в `obsolete.csv.tar.gz`.
+- `first/extended/` — [архивы](../GLOSSARY.md#managed-datasets): строки [в работе](../GLOSSARY.md#fetch-and-partition) лежат в `in_progress.csv.tar.gz`, [устаревшие аннотации](../GLOSSARY.md#fetch-and-partition) — в `obsolete.csv.tar.gz`, а архивы источников `extended/sources/source_<N>.csv.tar.gz` хранят всё, что cveta2 прочитал из источника номер N в `sources` (счёт с нуля): из них `dataset update` берёт задачи и CSV, которые с тех пор не изменились.
 - `first/dataset.yaml` — источники и назначение в ClearML.
 
 Чтобы новые версии хранились не в хранилище ClearML по умолчанию, добавьте в `first/dataset.yaml` ключ `output_uri`:
@@ -142,7 +142,7 @@ cveta2 dataset verify /home/user/offline/defects
 ```
 
 ```text
-Локальная проверка /home/user/offline/defects завершена. Строк — 4, архивов — 3.
+Локальная проверка /home/user/offline/defects завершена. Строк — 4, архивов — 6.
 ```
 
 Если какого-то файла или архива нет или он повреждён, команда называет его и завершается с ошибкой. Чтобы смотреть сами изображения, нужен доступ к их хранилищу.
