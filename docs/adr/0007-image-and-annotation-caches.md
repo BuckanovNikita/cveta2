@@ -18,7 +18,7 @@ Per-file failures can appear in `DownloadStats.failed`. Bucket listing can raise
 
 ## Shared cache folders
 
-When the global configuration lists `cache_folders`, both caches live in every listed folder and the personal cache directories are not used:
+When the global configuration lists `cache_folders`, both caches live in every listed folder. The personal file no longer names cache directories, so without `cache_folders` only the cache base under `XDG_CACHE_HOME` is used:
 
 ```text
 <folder>/images/<organization>/<CVAT project name>.<CVAT ID>/<S3 key without the stripped prefix>

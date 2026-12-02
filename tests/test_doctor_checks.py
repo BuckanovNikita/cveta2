@@ -10,12 +10,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from cveta2.adapters.config.settings import (
-    CacheConfig,
-    CacheProjectSettings,
-    CvatConfig,
-    ImageCacheConfig,
-)
+from cveta2.adapters.config.settings import CvatConfig
 from cveta2.adapters.s3.diagnostics import check_aws_credentials
 from cveta2.interfaces.commands.doctor import (
     _FOLDER_DEPTH_LIMIT,
@@ -38,30 +33,21 @@ _SKIP_ROOT = pytest.mark.skipif(not hasattr(os, "getuid") or os.getuid() == 0, r
 
 
 @pytest.mark.parametrize(
-    ("cfg", "cache_dir", "expected"),
+    ("cfg", "expected"),
     [
-        (CvatConfig(host="https://cvat.ai", username="u", password="p"), None, True),
-        (CvatConfig(host="", username="u", password="p"), None, False),
-        (CvatConfig(host="https://cvat.ai"), None, False),
-        # A missing image cache directory only warns.
-        (CvatConfig(host="https://cvat.ai", username="u", password="p"), "nope", True),
-        (CvatConfig(host="https://cvat.ai", username="u", password="p"), "ok", True),
+        (CvatConfig(host="https://cvat.ai", username="u", password="p"), True),
+        (CvatConfig(host="", username="u", password="p"), False),
+        (CvatConfig(host="https://cvat.ai"), False),
     ],
-    ids=["env-fallback", "empty-host", "no-credentials", "bad-cache", "good-cache"],
+    ids=["env-fallback", "empty-host", "no-credentials"],
 )
-def test_check_config(tmp_path: Path, cfg: CvatConfig, cache_dir: str | None, *, expected: bool) -> None:
-    (tmp_path / "ok").mkdir()
-    ic_cfg = ImageCacheConfig(projects={"proj": tmp_path / cache_dir} if cache_dir else {})
+def test_check_config(cfg: CvatConfig, *, expected: bool) -> None:
     with (
         patch(
             "cveta2.interfaces.commands.doctor.get_config_path",
             return_value=Path("/nonexistent"),
         ),
         patch("cveta2.interfaces.commands.doctor.CvatConfig.load", return_value=cfg),
-        patch(
-            "cveta2.adapters.config.settings.ImageCacheConfig.load",
-            return_value=ic_cfg,
-        ),
     ):
         assert check_config() is expected
 
@@ -177,59 +163,26 @@ def _make_dirs(*paths: Path) -> None:
         path.mkdir(parents=True, exist_ok=True)
 
 
-def test_collect_cache_roots_covers_every_configured_location(tmp_path: Path) -> None:
-    images = tmp_path / "images"
-    tasks = tmp_path / "tasks"
-    explicit = tmp_path / "explicit"
-    per_project = tmp_path / "per-project"
-    default_base = tmp_path / "xdg" / "cveta2"
-    _make_dirs(images, tasks, explicit, per_project, default_base)
-
-    with (
-        patch(
-            "cveta2.interfaces.commands.doctor.ImageCacheConfig.load",
-            return_value=ImageCacheConfig(projects={"proj": explicit}),
-        ),
-        patch(
-            "cveta2.interfaces.commands.doctor.CacheConfig.load",
-            return_value=CacheConfig(
-                images_root=images,
-                tasks_root=tasks,
-                projects={"other": CacheProjectSettings(images_root=per_project)},
-            ),
-        ),
-        patch(
-            "cveta2.interfaces.commands.doctor.default_cache_base",
-            return_value=default_base,
-        ),
-    ):
-        roots = collect_cache_roots()
-
-    assert set(roots.values()) == {explicit, images, tasks, per_project, default_base}
+def test_collect_cache_roots_without_shared_folders_is_the_own_cache_base(
+    tmp_path: Path, isolated_config_path: Path
+) -> None:
+    cache_base = tmp_path / "xdg-cache" / "cveta2"
+    _make_dirs(cache_base)
+    _with_folders(isolated_config_path, [])
+    assert collect_cache_roots(isolated_config_path) == {"cache_dir": cache_base}
 
 
-def test_collect_cache_roots_skips_missing_and_nested(tmp_path: Path) -> None:
-    images = tmp_path / "images"
-    nested = images / "proj"
-    _make_dirs(nested)
+def test_collect_cache_roots_without_any_configuration_is_the_own_cache_base(
+    tmp_path: Path, isolated_config_path: Path
+) -> None:
+    cache_base = tmp_path / "xdg-cache" / "cveta2"
+    _make_dirs(cache_base)
+    assert not isolated_config_path.exists()
+    assert collect_cache_roots(isolated_config_path) == {"cache_dir": cache_base}
 
-    with (
-        patch(
-            "cveta2.interfaces.commands.doctor.ImageCacheConfig.load",
-            return_value=ImageCacheConfig(projects={"proj": nested, "gone": tmp_path / "nope"}),
-        ),
-        patch(
-            "cveta2.interfaces.commands.doctor.CacheConfig.load",
-            return_value=CacheConfig(images_root=images),
-        ),
-        patch(
-            "cveta2.interfaces.commands.doctor.default_cache_base",
-            return_value=tmp_path / "missing-base",
-        ),
-    ):
-        roots = collect_cache_roots()
 
-    assert list(roots.values()) == [images]
+def test_collect_cache_roots_drops_a_missing_cache_base(isolated_config_path: Path) -> None:
+    assert collect_cache_roots(isolated_config_path) == {}
 
 
 # ---------------------------------------------------------------------------

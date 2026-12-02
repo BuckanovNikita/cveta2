@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import pytest
 
-from cveta2.adapters.config.settings import CvatConfig, ImageCacheConfig
+from cveta2.adapters.config.settings import CvatConfig
 from cveta2.interfaces.commands.doctor import run_doctor
 from tests.helpers import write_split_config_yaml
 
@@ -24,7 +24,6 @@ def _use_clearml_file(monkeypatch: pytest.MonkeyPatch, config_file: Path) -> Non
 def test_run_doctor_no_crash() -> None:
     """run_doctor completes without crashing when config is mocked."""
     cfg = CvatConfig(host="https://fake.cvat.ai", username="user", password="pass")
-    ic_cfg = ImageCacheConfig()
 
     with (
         patch(
@@ -33,7 +32,6 @@ def test_run_doctor_no_crash() -> None:
         ),
         patch("cveta2.interfaces.commands.doctor.CvatConfig.from_env", return_value=cfg),
         patch("cveta2.interfaces.commands.doctor.CvatConfig.load", return_value=cfg),
-        patch("cveta2.adapters.config.settings.ImageCacheConfig.load", return_value=ic_cfg),
         patch("cveta2.interfaces.commands.doctor.check_aws_credentials", return_value=True),
         patch("cveta2.interfaces.commands.doctor.check_clearml_configuration", return_value=True),
         patch("cveta2.interfaces.commands.doctor.collect_cache_roots", return_value={}),

@@ -604,16 +604,6 @@ def images_cache_dir_from(
     return None
 
 
-def _personal_images_cache_dir(project_name: str, config_path: Path | None, project_id: int | None) -> Path | None:
-    """Load the ``image_cache`` and ``cache`` sections and resolve the dir."""
-    return images_cache_dir_from(
-        ImageCacheConfig.load(config_path),
-        CacheConfig.load(config_path).for_project(project_name, project_id),
-        project_name,
-        project_id,
-    )
-
-
 def resolve_images_cache_dir(
     project_name: str,
     config_path: Path | None = None,
@@ -629,13 +619,12 @@ def resolve_images_cache_dir(
     (``Cveta2Error`` without it). *organization* ``None`` means the global
     file's organization and ``""`` the personal workspace.
 
-    Without shared cache folders the ``image_cache`` and ``cache`` sections
-    of the personal file decide, *organization* is not used, and the result
-    is ``None`` when neither names a directory.
+    Without shared cache folders the result is ``None``: the personal file
+    no longer names image directories.
     """
     locations = resolve_cache_locations(get_config_path(config_path))
     if not locations.configured:
-        return _personal_images_cache_dir(project_name, config_path, project_id)
+        return None
     if project_id is None:
         raise Cveta2Error(
             "resolve_images_cache_dir: with cache_folders configured, pass project_id: "
@@ -658,13 +647,11 @@ def resolve_images_cache_dirs(
     folder that is missing or unreadable is left out. *project_id* and
     *organization* are as in :func:`resolve_images_cache_dir`.
 
-    Without shared cache folders the result is the single directory of
-    :func:`resolve_images_cache_dir`, or an empty list when none is configured.
+    Without shared cache folders the result is an empty list.
     """
     locations = resolve_cache_locations(get_config_path(config_path))
     if not locations.configured:
-        single = _personal_images_cache_dir(project_name, config_path, project_id)
-        return [] if single is None else [single]
+        return []
     if project_id is None:
         raise Cveta2Error(
             "resolve_images_cache_dirs: with cache_folders configured, pass project_id: "
