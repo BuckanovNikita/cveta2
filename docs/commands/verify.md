@@ -617,3 +617,10 @@ except cveta2.MissingDecisions as error:
 - [dataset-format.md](../dataset-format.md) — столбцы CSV и состав подготовленного датасета.
 - [workflows.md](../workflows.md).
 - [GLOSSARY.md](../../GLOSSARY.md) — глоссарий.
+
+При неудачной локальной проверке `cveta2 dataset verify ./dataset` таблица
+покажет причины и число затронутых изображений. Например, если у кадров
+пустой split, найдите `pending_split` в журнале по абсолютному пути из
+последней строки `Журнал`. Там перечислены все затронутые кадры и строки.
+Каждый запуск сохраняет свой журнал в `$XDG_STATE_HOME/cveta2/logs/`
+(по умолчанию `~/.local/state/cveta2/logs/`).

@@ -10,6 +10,7 @@ from cveta2.composition.managed import resolve_directory
 from cveta2.domain.errors import Cveta2Error
 from cveta2.domain.managed.publication import ManagedPublicationError
 from cveta2.domain.output import preview_names
+from cveta2.interfaces.commands.verification_report import VerificationReport, verification_report
 from cveta2.interfaces.managed_dataset import ManagedDataset
 
 if TYPE_CHECKING:
@@ -74,6 +75,12 @@ def _show_preview(result: "ManagedPublicationPreview", directory: Path, *, force
 
 def run_managed_verify(args: argparse.Namespace) -> None:
     """Inspect local or publication evidence and report the findings."""
+    mode = "dataset verify --for-publish" if args.for_publish else "dataset verify"
+    with verification_report(args.directory, mode) as report:
+        _verify_managed(args, report)
+
+
+def _verify_managed(args: argparse.Namespace, report: VerificationReport) -> None:
     # verify() reads the current metadata. Creating the handle without open()
     # lets it read dataset.yaml once, including when parsing fails.
     dataset = ManagedDataset(resolve_directory(args.directory))
@@ -87,15 +94,14 @@ def run_managed_verify(args: argparse.Namespace) -> None:
         raise Cveta2Error("Для --output и --force-resplit укажите --for-publish.")
     result = dataset.verify()
     for issue in result.findings:
-        row = f" (строка {issue.row_position + 2})" if issue.row_position is not None else ""
-        sys.stdout.write(f"{issue.code}{row}: {issue.message}\n")
+        report.issue(issue, blocker=issue.severity == "error", images=result.image_names)
     for blocker in result.blockers:
-        sys.stdout.write(f"{blocker}\n")
-    sys.stdout.write(
-        f"Локальная проверка {dataset.directory} завершена. "
-        f"Строк — {result.row_count}, архивов — {result.archive_count}.\n"
+        report.finding(blocker, blocker, blocker=True)
+    verdict = "Локальная проверка пройдена" if result.ready else "Локальная проверка не пройдена"
+    report.show(
+        f"{verdict} · {dataset.directory}. Строк — {result.row_count}, архивов — {result.archive_count}; "
+        f"замечаний — {len(result.findings)}, блокирующих условий — {len(result.blockers)}."
     )
-    sys.stdout.flush()
     if not result.ready:
         raise Cveta2Error("Управляемый набор не прошёл локальную проверку.")
 
