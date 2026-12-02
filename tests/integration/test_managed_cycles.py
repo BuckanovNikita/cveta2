@@ -18,7 +18,7 @@ import pandas as pd
 
 from cveta2 import ManagedDataset
 from cveta2.adapters.class_api.http import HttpClassApi
-from cveta2.adapters.files.managed import read_snapshot
+from cveta2.adapters.files.managed import read_classes, read_snapshot
 from cveta2.composition.client import CvatClient
 from tests.integration.test_live_shared_cache import _oracle, _set_jobs
 from tests.integration.test_managed_dataset import Scenario, _csv_object, _first_fetch, scenario
@@ -234,10 +234,8 @@ def run_repeat_cycles(root: Path, fixture: Scenario, patch: pytest.MonkeyPatch) 
         number, empty = next((key, entry) for key, entry in classes.items() if entry.is_empty)
         renamed = registry.rename(empty.name)
         changed = cycle.update("class-only", fetched=set(), objects=[])
-        previous = read_snapshot(cycle.parent.directory).classes
-        refreshed = read_snapshot(changed.directory).classes
-        assert previous is not None
-        assert refreshed is not None
+        previous = read_classes(cycle.parent.directory).records
+        refreshed = read_classes(changed.directory).records
         assert next(row.name for row in previous if row.number == int(number)) == empty.name
         assert next(row.name for row in refreshed if row.number == int(number)) == renamed
         assert cycle.assess(changed)[0] == "published"

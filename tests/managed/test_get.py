@@ -1,6 +1,7 @@
 """Exercise pinned managed checkouts against a read-only ClearML SDK cache."""
 
 import io
+import re
 import stat
 import sys
 import tarfile
@@ -15,6 +16,7 @@ import yaml
 
 from cveta2 import CSV_COLUMNS, Cveta2Error, ManagedDataset
 from cveta2.interfaces.cli import main
+from tests.managed.layout import ROOT_FILES, load_classes, save_classes, save_fetch
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -31,7 +33,8 @@ _ARCHIVES = (
     "extended/deleted.csv.tar.gz",
     _NESTED,
 )
-_FILES = ("dataset.yaml", "tasks.yaml", "dataset.csv", *_ARCHIVES)
+_FILES = (*ROOT_FILES, *_ARCHIVES)
+_CLASS = {"id": 3, "number": 3, "name": "scratch", "threshold": 0.5, "color": "#ff0000"}
 
 
 def _cached_version(directory: Path, version: str) -> Path:
@@ -39,7 +42,7 @@ def _cached_version(directory: Path, version: str) -> Path:
     sources = [{"type": "cvat-project", "project_id": 7}]
     metadata = {
         "format": "cveta2-managed",
-        "schema_version": 1,
+        "schema_version": 2,
         "clearml": {"project": _PROJECT, "dataset": _NAME, "output_uri": f"s3://versions/{version}"},
         "api_url": "https://registry.example/classes",
         "sources": sources,
@@ -49,26 +52,25 @@ def _cached_version(directory: Path, version: str) -> Path:
     timestamp = "2026-01-01T00:00:00Z"
     snapshot = {
         "format": "cveta2-managed-snapshot",
-        "schema_version": 1,
+        "schema_version": 4,
         "observed_at": timestamp,
         "expected_parent": "historical-parent-id",
+        "extended": {"raw": False, "save_tasks": True, "archives": list(_ARCHIVES)},
         "sources": [
             {
                 **sources[0],
                 "host": "https://cvat.example",
                 "organization": None,
-                "labels_digest": "abc",
                 "ignored_task_ids": [],
                 "tasks": [
                     {"task_id": 42, "status": "completed", "updated_at": timestamp, "outcome": "read", "jobs": []},
                 ],
             },
         ],
-        "candidates": [],
-        "extended": {"raw": False, "save_tasks": True, "archives": list(_ARCHIVES)},
     }
     (directory / "dataset.yaml").write_text(yaml.safe_dump(metadata), encoding="utf-8")
-    (directory / "tasks.yaml").write_text(yaml.safe_dump(snapshot), encoding="utf-8")
+    save_fetch(directory, snapshot)
+    save_classes(directory, [_CLASS])
     header = (",".join(CSV_COLUMNS) + "\n").encode()
     (directory / "dataset.csv").write_bytes(header)
     for relative in _ARCHIVES:
@@ -91,12 +93,13 @@ class _Version:
     name: str = _NAME
     version: str = "1.0.0"
     on_download: "Callable[[str], None] | None" = None
+    files: tuple[str, ...] = _FILES
 
     def is_final(self) -> bool:
         return True
 
     def list_files(self) -> list[str]:
-        return list(_FILES)
+        return list(self.files)
 
     def get_local_copy(self, *, files: list[str], use_soft_links: bool, raise_on_error: bool) -> str:
         assert len(files) == 1
@@ -257,3 +260,34 @@ def test_get_reports_elapsed_wait_before_a_nested_archive_download_finishes(
     dataset_service.versions["old"].on_download = hold_nested_file
     with ManagedDataset.observe_progress(observe, interval=0.01):
         assert ManagedDataset.get(_REFERENCE, output=tmp_path / "checkout").directory.is_dir()
+
+
+def test_get_writes_the_published_snapshot_tasks_and_classes_byte_for_byte(
+    dataset_service: _DatasetService, tmp_path: Path
+) -> None:
+    cache = dataset_service.versions["old"].cache
+    published = {name: (cache / name).read_bytes() for name in ("snapshot.yaml", "tasks.csv", "classes.yaml")}
+    target = tmp_path / "checkout"
+
+    ManagedDataset.get(_REFERENCE, output=target)
+
+    assert {name: (target / name).read_bytes() for name in published} == published
+    assert [entry["api"] for entry in load_classes(target)] == [_CLASS]
+
+
+@pytest.mark.parametrize("missing", ROOT_FILES)
+def test_get_refuses_a_version_without_a_root_file(
+    dataset_service: _DatasetService, tmp_path: Path, missing: str
+) -> None:
+    version = dataset_service.versions["old"]
+    version.files = tuple(name for name in _FILES if name != missing)
+    downloaded: list[str] = []
+    version.on_download = downloaded.append
+    target = tmp_path / "checkout"
+
+    with pytest.raises(Cveta2Error, match=re.escape(missing)):
+        ManagedDataset.get(_REFERENCE, output=target)
+
+    assert downloaded == []
+    assert not target.exists()
+    assert set(tmp_path.iterdir()) == {cached.cache for cached in dataset_service.versions.values()}

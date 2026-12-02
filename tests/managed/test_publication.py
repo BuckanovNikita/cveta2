@@ -15,6 +15,7 @@ from cveta2.adapters.files.managed_archives import PARTITION_ARCHIVES
 from cveta2.domain.bundle.models import Publication, UploadError
 from cveta2.domain.managed.publication import ManagedPublicationError
 from cveta2.interfaces.cli import main
+from tests.managed.layout import ROOT_FILES
 from tests.managed.test_verification import make_publication_draft
 
 if TYPE_CHECKING:
@@ -78,7 +79,7 @@ def test_publish_uses_current_storage_and_exact_fresh_staging(
         names = {
             path.relative_to(request.directory).as_posix() for path in request.directory.rglob("*") if path.is_file()
         }
-        assert names == {"dataset.csv", "dataset.yaml", "tasks.yaml", *PARTITION_ARCHIVES}
+        assert names == {*ROOT_FILES, *PARTITION_ARCHIVES}
         assert request.manifest == {
             name: hashlib.sha256((request.directory / name).read_bytes()).hexdigest() for name in names
         }

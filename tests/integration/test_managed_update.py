@@ -21,6 +21,7 @@ from tests.integration.test_e2e import _two_job_task_with_boxes
 from tests.integration.test_live_shared_cache import _oracle, _set_jobs
 from tests.integration.test_managed_dataset import Scenario, _csv_object, _first_fetch, scenario
 from tests.integration.test_upload import IMAGE_NAMES
+from tests.managed.layout import ROOT_FILES
 
 __all__ = ["scenario"]
 
@@ -161,14 +162,14 @@ def run_incremental_updates(root: Path, fixture: Scenario, patch: pytest.MonkeyP
     assert set(rows.loc[rows.image_name.isin(IMAGE_NAMES[:4]), "task_id"]) == {str(newer)}
     assert rows.loc[rows.image_name == IMAGE_NAMES[0], "split"].tolist() == [""]
     assert rows.loc[rows.image_name == IMAGE_NAMES[1], "split"].tolist() == ["val"]
-    before = (restored.directory / "tasks.yaml").read_bytes()
+    before = {name: (restored.directory / name).read_bytes() for name in ROOT_FILES}
     _replace_csv(fixture, collide=True)
     with pytest.raises(ManagedDatasetError, match="Conflicting dimensions") as conflict:
         restored.update(output=root / "invalid")
     assert IMAGE_NAMES[0] in str(conflict.value)
     assert fixture.object_uri in str(conflict.value)
     assert str(fixture.projects[1]) in str(conflict.value)
-    assert (restored.directory / "tasks.yaml").read_bytes() == before
+    assert {name: (restored.directory / name).read_bytes() for name in ROOT_FILES} == before
     assert not (root / "invalid").exists()
 
 

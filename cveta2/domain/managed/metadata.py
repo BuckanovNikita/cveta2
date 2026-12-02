@@ -29,7 +29,7 @@ DEFINITION_VERSION = 2
 def _current_layout(value: object) -> object:
     if value == 1 and not isinstance(value, bool):
         raise ValueError(
-            "this directory uses the retired tasks.yaml layout; create the dataset again with cveta2 dataset init"
+            "the retired tasks.yaml layout is no longer read; create the dataset again with cveta2 dataset init"
         )
     return value
 

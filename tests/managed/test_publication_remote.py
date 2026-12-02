@@ -17,7 +17,9 @@ from cveta2.domain.configuration.models import ClearMLDestination
 
 _NAMES = (
     "dataset.yaml",
-    "tasks.yaml",
+    "snapshot.yaml",
+    "tasks.csv",
+    "classes.yaml",
     "dataset.csv",
     "extended/obsolete.csv.tar.gz",
     "extended/in_progress.csv.tar.gz",

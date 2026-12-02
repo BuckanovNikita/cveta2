@@ -76,12 +76,15 @@ def _fields(error: ValidationError) -> str:
 
 def _job(cells: Sequence[str], position: int) -> ObservedJob:
     identity, kind, start, stop, stage, state, updated_at = cells
+    first, last = _integer(start, position, "start_frame"), _integer(stop, position, "stop_frame")
+    if last < first:
+        raise _refuse(position, "stop_frame precedes start_frame.")
     try:
         return ObservedJob(
             job_id=_integer(identity, position, "job_id"),
             type=kind,
-            start_frame=_integer(start, position, "start_frame"),
-            stop_frame=_integer(stop, position, "stop_frame"),
+            start_frame=first,
+            stop_frame=last,
             stage=stage,
             state=state,
             updated_at=updated_at,

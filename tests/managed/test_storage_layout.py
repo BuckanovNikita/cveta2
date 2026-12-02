@@ -211,7 +211,7 @@ TASK = f"1,81,completed,{STAMP},read"
         ([f"{TASK},,,,,,,", f"{TASK},91,annotation,0,10,{DONE}"], "row 3: a row without job fields"),
         ([f"{TASK},91,annotation,0,10,{DONE}", f"{TASK},,,,,,,"], "row 3: a row without job fields"),
         ([f"{TASK},,,,,,,", f"{TASK},,,,,,,"], "row 3: a row without job fields"),
-        ([f"{TASK},91,annotation,10,0,{DONE}"], "row 2: invalid job fields"),
+        ([f"{TASK},91,annotation,10,0,{DONE}"], "row 2: stop_frame precedes start_frame"),
         ([f"{TASK},91,annotation,0,10,acceptance,completed,yesterday"], "row 2: invalid job fields updated_at"),
         ([f"1,81,completed,{STAMP},lost,91,annotation,0,10,{DONE}"], "row 2: invalid task fields outcome"),
         ([f"{TASK},91,annotation,0,10,{DONE},extra"], "row 2: expected 12 fields"),
