@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.27.0 (2026-12-02)
+
+### Features
+
+- **cli**: Show progress bars for managed dataset commands
+  ([`9ff76e1`](https://github.com/BuckanovNikita/cveta2/commit/9ff76e1af8aa6e65f9f7b731d73ace1cf7b0af0b))
+
+
 ## v0.26.0 (2026-12-02)
 
 ### Bug Fixes
