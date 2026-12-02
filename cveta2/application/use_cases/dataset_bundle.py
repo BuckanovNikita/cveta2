@@ -17,6 +17,7 @@ from cveta2.domain.bundle.models import (
     DatasetMetadata,
     DatasetParent,
     ImageRoots,
+    MissingImageFilesError,
     Publication,
     TaskManifest,
     UploadError,
@@ -120,9 +121,10 @@ def _parent_metadata(parent: DatasetParent | None, services: BundleServices) -> 
 
 def _refuse_missing_files(frame: pd.DataFrame, services: BundleServices) -> None:
     if missing := services.roots.missing_files(frame):
-        raise UploadError(
+        raise MissingImageFilesError(
             f"Нет файлов изображений из image_path ({len(missing)}):\n{_listing(missing)}\n"
-            "Скачайте изображения (cveta2 s3-sync) или выполните cveta2 fetch заново."
+            "Скачайте изображения (cveta2 s3-sync) или выполните cveta2 fetch заново.",
+            tuple(missing),
         )
 
 

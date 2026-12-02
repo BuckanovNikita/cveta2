@@ -19,6 +19,15 @@ class UploadError(Cveta2Error):
     """An actionable input, configuration or publication failure."""
 
 
+class MissingImageFilesError(UploadError):
+    """Missing local images with every affected path retained for diagnostics."""
+
+    def __init__(self, message: str, paths: tuple[str, ...]) -> None:
+        """Retain the complete path list beside the concise public error."""
+        super().__init__(message)
+        self.paths = paths
+
+
 class UploadCancelled(Cveta2Error):  # noqa: N818 - cancellation contract name.
     """The user declined a required decision or closed interactive input."""
 

@@ -146,4 +146,9 @@ def verify_version(directory: Path, *, phase: CountedPhase = silent_phase) -> Ma
             findings = verify_annotations(payload.annotations, payload.definition, payload.snapshot)
             if any(finding.severity == "error" for finding in findings):
                 blockers.append("dataset.csv failed offline validation.")
-        return ManagedVerificationResult(tuple(blockers), findings, len(payload.annotations), count)
+        names = {
+            position: name
+            for position, name in enumerate(payload.annotations.get("image_name", ()))
+            if isinstance(name, str) and name
+        }
+        return ManagedVerificationResult(tuple(blockers), findings, len(payload.annotations), count, names)

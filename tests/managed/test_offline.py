@@ -5,7 +5,7 @@ from __future__ import annotations
 import gzip
 import io
 import tarfile
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 import pandas as pd
 import pytest
@@ -14,9 +14,6 @@ import yaml
 from cveta2 import CSV_COLUMNS, ManagedDataset
 from cveta2.adapters.files.managed_archives import write_extended_csv
 from tests.managed.test_init import regular_job
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 _ARCHIVES = (
     "extended/obsolete.csv.tar.gz",
@@ -304,3 +301,25 @@ def test_task_only_snapshot_checks_cvat_task_membership_offline(payload: Path) -
     rows.assign(task_id=43).to_csv(payload / "dataset.csv", index=False)
     result = ManagedDataset.open(payload).verify()
     assert any(issue.code == "unknown_source_task" for issue in result.findings)
+
+
+def test_cli_groups_offline_findings_and_logs_every_image(
+    payload: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from cveta2.interfaces.cli import main
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    csv_path = payload / "dataset.csv"
+    frame = pd.read_csv(csv_path).iloc[[0] * 2000].copy()
+    frame["image_name"] = [f"affected-{i:04}.jpg" for i in range(2000)]
+    frame["split"] = ""
+    pd.concat([frame, frame.iloc[:1]], ignore_index=True).to_csv(csv_path, index=False)
+
+    with pytest.raises(SystemExit):
+        main(["dataset", "verify", str(payload)])
+
+    output = capsys.readouterr().out
+    assert "pending_split | 2000 изображений" in output
+    log = Path(output.splitlines()[-1].removeprefix("Журнал: "))
+    diagnostics = log.read_text(encoding="utf-8")
+    assert all(f"affected-{i:04}.jpg" in diagnostics for i in range(2000))

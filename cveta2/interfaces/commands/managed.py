@@ -3,6 +3,7 @@
 import argparse
 import shlex
 import sys
+from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -10,6 +11,7 @@ from cveta2.composition.managed import resolve_directory
 from cveta2.domain.errors import Cveta2Error
 from cveta2.domain.managed.publication import ManagedPublicationError
 from cveta2.domain.output import preview_names
+from cveta2.interfaces.commands.verification_report import VerificationReport, verification_report
 from cveta2.interfaces.managed_dataset import ManagedDataset
 
 if TYPE_CHECKING:
@@ -41,8 +43,54 @@ def configure_managed_verify(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--force-resplit", action="store_true", help="Разрешить изменение опубликованных split.")
 
 
-def _show_preview(result: "ManagedPublicationPreview", directory: Path, *, force_resplit: bool) -> None:
+def _show_blocker(report: VerificationReport, blocker: str) -> None:
+    path, separator, reason = blocker.partition(": ")
+    _, archive, relative = path.rpartition("/extended/")
+    if separator and path.startswith("/") and archive:
+        name = "extended/" + relative
+        cause = (
+            reason.partition(" named ")[0] if reason.startswith("expected exactly one regular tar member") else reason
+        )
+        report.record(blocker)
+        report.finding(cause, name, blocker=True, affected=(name,), unit="архивов")
+    else:
+        report.finding(blocker, blocker, blocker=True)
+
+
+def _show_preview(
+    result: "ManagedPublicationPreview", directory: Path, report: VerificationReport, *, force_resplit: bool
+) -> None:
     changes = result.changes
+    report.record(f"Изменения: {asdict(changes)!r}")
+    if result.validation is not None:
+        report.validation(result.validation, by_image=True)
+    for blocker in result.blockers:
+        if blocker.startswith("Pending split for: ") and changes.missing_split_images:
+            report.record(blocker)
+            report.finding(
+                "Pending split",
+                f"Pending split for: {changes.missing_split_images[0]}",
+                blocker=True,
+                affected=changes.missing_split_images,
+                unit="изображений",
+            )
+        elif blocker.startswith("Published splits changed.") and changes.split_changes:
+            report.finding(
+                "Published splits changed",
+                blocker,
+                blocker=True,
+                affected=tuple(name for name, _, _ in changes.split_changes),
+                unit="изображений",
+            )
+        else:
+            _show_blocker(report, blocker)
+    verdict = "Публикация возможна" if result.ready else "Публикация заблокирована"
+    findings = len(result.validation.issues) if result.validation is not None else 0
+    report.show(
+        f"{verdict}. Замечаний — {findings}, блокирующих условий — {len(result.blockers)}, "
+        f"автоисправлений — {result.autofixes}, карантин — {len(changes.quarantined_images)} изображений."
+    )
+    report.record(f"Артефакты: {result.report_path}, {result.errors_csv}, {result.preview_directory}")
     destination = result.destination
     if destination is not None:
         storage = destination.output_uri or "хранилище по умолчанию в ClearML"
@@ -58,10 +106,6 @@ def _show_preview(result: "ManagedPublicationPreview", directory: Path, *, force
         f"Отчёт: {result.report_path}\n"
         f"CSV для проверки: {result.errors_csv}\n"
     )
-    for change in changes.registry_changes:
-        sys.stdout.write(f"Реестр классов · {change}\n")
-    for blocker in result.blockers:
-        sys.stdout.write(f"{blocker}\n")
     draft = shlex.quote(str(directory))
     force = " --force-resplit" if force_resplit else ""
     if result.ready:
@@ -74,12 +118,18 @@ def _show_preview(result: "ManagedPublicationPreview", directory: Path, *, force
 
 def run_managed_verify(args: argparse.Namespace) -> None:
     """Inspect local or publication evidence and report the findings."""
+    mode = "dataset verify --for-publish" if args.for_publish else "dataset verify"
+    with verification_report(args.directory, mode) as report:
+        _verify_managed(args, report)
+
+
+def _verify_managed(args: argparse.Namespace, report: VerificationReport) -> None:
     # verify() reads the current metadata. Creating the handle without open()
     # lets it read dataset.yaml once, including when parsing fails.
     dataset = ManagedDataset(resolve_directory(args.directory))
     if args.for_publish:
         preview = dataset.verify(for_publish=True, output=args.output, force_resplit=args.force_resplit)
-        _show_preview(preview, dataset.directory, force_resplit=args.force_resplit)
+        _show_preview(preview, dataset.directory, report, force_resplit=args.force_resplit)
         if not preview.ready:
             raise Cveta2Error("Управляемый набор пока не готов к публикации.")
         return
@@ -87,15 +137,14 @@ def run_managed_verify(args: argparse.Namespace) -> None:
         raise Cveta2Error("Для --output и --force-resplit укажите --for-publish.")
     result = dataset.verify()
     for issue in result.findings:
-        row = f" (строка {issue.row_position + 2})" if issue.row_position is not None else ""
-        sys.stdout.write(f"{issue.code}{row}: {issue.message}\n")
+        report.issue(issue, blocker=issue.severity == "error", images=result.image_names)
     for blocker in result.blockers:
-        sys.stdout.write(f"{blocker}\n")
-    sys.stdout.write(
-        f"Локальная проверка {dataset.directory} завершена. "
-        f"Строк — {result.row_count}, архивов — {result.archive_count}.\n"
+        _show_blocker(report, blocker)
+    verdict = "Локальная проверка пройдена" if result.ready else "Локальная проверка не пройдена"
+    report.show(
+        f"{verdict} · {dataset.directory}. Строк — {result.row_count}, архивов — {result.archive_count}; "
+        f"замечаний — {len(result.findings)}, блокирующих условий — {len(result.blockers)}."
     )
-    sys.stdout.flush()
     if not result.ready:
         raise Cveta2Error("Управляемый набор не прошёл локальную проверку.")
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
@@ -26,6 +26,7 @@ class ManagedVerificationResult:
     findings: tuple[Issue, ...] = ()
     row_count: int = 0
     archive_count: int = 0
+    image_names: dict[int, str] = field(default_factory=dict, repr=False, compare=False)
 
     @property
     def ready(self) -> bool:

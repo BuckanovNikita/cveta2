@@ -661,3 +661,74 @@ def test_interrupted_write_leaves_no_bundle(
     with pytest.raises(UploadError):
         upload_dataset(prepared, services)
     assert store.calls == 0
+
+
+@pytest.mark.parametrize("clean", [False, True])
+def test_cli_preparation_keeps_artifacts_and_complete_diagnostics(
+    scenario: Scenario,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    *,
+    clean: bool,
+) -> None:
+    from cveta2.composition import dataset_bundle
+    from cveta2.interfaces.cli import main
+
+    source, options, services, _, _ = scenario
+    monkeypatch.setattr(dataset_bundle, "bundle_services", lambda: services)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    _duplicate_first_row(source)
+    prepared = tmp_path / "prepared"
+    args = [
+        "verify",
+        str(source),
+        "--output-dir",
+        str(prepared),
+        "--non-interactive",
+        "--local-root",
+        options.local_roots[0],
+        "--s3-root",
+        options.s3_roots[0],
+    ]
+    if clean:
+        main(args)
+    else:
+        with pytest.raises(SystemExit) as stopped:
+            main([*args, "--no-clean"])
+        assert stopped.value.code == 1
+    output = capsys.readouterr().out
+    assert (prepared / "dataset.csv").exists() is clean
+    assert ("cveta2 upload-dataset" in output) is clean
+    assert (prepared / "broken-images.csv").is_file()
+    log = Path(output.splitlines()[-1].removeprefix("Журнал: ")).read_text(encoding="utf-8")
+    assert "Строки затронутых изображений" in log
+    assert "Класс добавлен" in log
+    assert ("Нужна очистка" in log) is not clean
+    if not clean:
+        assert output.index("duplicate_row |") < output.index("Нужна очистка:")
+
+
+def test_cli_preparation_logs_missing_files_beyond_the_console_sample(
+    scenario: Scenario, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from cveta2.composition import dataset_bundle
+    from cveta2.interfaces.cli import main
+
+    source, _, services, _, _ = scenario
+    monkeypatch.setattr(dataset_bundle, "bundle_services", lambda: services)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    csv_path = source / "dataset.csv"
+    frame = pd.read_csv(csv_path).iloc[[0] * 30].copy()
+    paths = [tmp_path / f"missing-{i:02}.png" for i in range(len(frame))]
+    frame["image_path"] = [str(path) for path in paths]
+    frame.to_csv(csv_path, index=False)
+
+    with pytest.raises(SystemExit) as stopped:
+        main(["verify", str(source), "--non-interactive"])
+    assert stopped.value.code == 2
+    output = capsys.readouterr().out
+    assert "Нет файлов изображений | 30 файлов" in output
+    assert str(paths[-1]) not in output
+    log = Path(output.splitlines()[-1].removeprefix("Журнал: ")).read_text(encoding="utf-8")
+    assert all(str(path) in log for path in paths)

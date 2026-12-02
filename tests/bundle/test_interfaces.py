@@ -298,8 +298,14 @@ def test_verify_names_a_missing_path(
     assert capture_info_logs == [f"Ошибка проверки: Нет такого файла или каталога: {missing}"]
 
 
+def _verification_output(capsys: pytest.CaptureFixture[str]) -> tuple[str, str]:
+    output = capsys.readouterr().out
+    log = Path(output.splitlines()[-1].removeprefix("Журнал: "))
+    return output, log.read_text(encoding="utf-8")
+
+
 def test_verify_prints_prepared_path_pending_and_next_command(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capture_info_logs: list[str]
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     source = _source(tmp_path)
     directory = tmp_path / "fetch-prepared"
@@ -314,22 +320,21 @@ def test_verify_prints_prepared_path_pending_and_next_command(
         ),
     )
     CliApp().run(["verify", str(source)])
-    assert capture_info_logs[-3:] == [
-        f"Набор подготовлен: {directory}",
-        "Перед публикацией: заполните split у 120 изображений в out/fetch-prepared/dataset.csv",
-        f"Затем: cveta2 upload-dataset {directory}",
-    ]
-    assert capture_info_logs[1:-3] == [
+    output, diagnostics = _verification_output(capsys)
+    assert f"Затем: cveta2 upload-dataset {directory}" in output
+    for detail in (
+        "заполните split у 120 изображений",
         "Класс добавлен: 4 bowl",
-        "Класс переименован: 3 dog → canine",
-        "Класс 10 umbrella исключён",
-        "Класс 12 cup возвращён",
-        "Корень родителя /home/other/images не найден на этой машине и не перенесён",
-    ]
+        "3 dog → canine",
+        "10 umbrella исключён",
+        "12 cup возвращён",
+        "/home/other/images",
+    ):
+        assert detail in diagnostics
 
 
 def test_verify_blocked_preparation_exits_one(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capture_info_logs: list[str]
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     source = _source(tmp_path)
     directory = tmp_path / "fetch-prepared"
@@ -344,37 +349,37 @@ def test_verify_blocked_preparation_exits_one(
         ),
     )
     assert _run_verify([str(source)]) == 1
-    assert capture_info_logs[-2:] == [blocker, f"Набор не подготовлен; отчёт: {directory / 'report.json'}"]
-    assert not any(message.startswith(("Перед публикацией", "Набор подготовлен")) for message in capture_info_logs)
+    output, diagnostics = _verification_output(capsys)
+    assert "Набор не подготовлен" in output
+    assert str(directory / "report.json") in output
+    assert blocker in diagnostics
+    assert "заполните split у 3 изображений" in diagnostics
+    assert "cveta2 upload-dataset" not in output
 
 
 def test_verify_exit_zero_when_cleanup_dropped_rows(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capture_info_logs: list[str]
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     source = _source(tmp_path)
     directory = tmp_path / "fetch-prepared"
     _fake_prepare(monkeypatch, _prepared(directory, broken_rows=5))
     CliApp().run(["verify", str(source)])
-    assert capture_info_logs[0] == "Проверка: 6 строк; допустимых 1, отклонённых 5."
-    broken_line = (
-        f"В broken-images.csv записано 5 строк 1 изображений с отклонёнными строками: {directory / 'broken-images.csv'}"
-    )
-    assert broken_line in capture_info_logs
-    assert capture_info_logs[-2:] == [f"Набор подготовлен: {directory}", f"Затем: cveta2 upload-dataset {directory}"]
+    output, _ = _verification_output(capsys)
+    assert "6 строк; допустимых 1, отклонённых 5." in output
+    assert f"{directory / 'broken-images.csv'}" in output
+    assert f"Затем: cveta2 upload-dataset {directory}" in output
 
 
 def test_verify_prints_split_prefilled_count(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capture_info_logs: list[str]
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     source = _source(tmp_path)
     directory = tmp_path / "fetch-prepared"
     _fake_prepare(monkeypatch, _prepared(directory, split_prefilled=7))
     CliApp().run(["verify", str(source)])
-    assert capture_info_logs[1:] == [
-        "split заполнен из родителя у 7 изображений",
-        f"Набор подготовлен: {directory}",
-        f"Затем: cveta2 upload-dataset {directory}",
-    ]
+    output, _ = _verification_output(capsys)
+    assert "split заполнен из родителя у 7 изображений" in output
+    assert f"Затем: cveta2 upload-dataset {directory}" in output
 
 
 def test_verify_operational_error_exits_two(
@@ -387,7 +392,7 @@ def test_verify_operational_error_exits_two(
 
 
 def test_verify_counts_broken_rows_without_image_names(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capture_info_logs: list[str]
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     source = _source(tmp_path)
     directory = tmp_path / "fetch-prepared"
@@ -395,11 +400,12 @@ def test_verify_counts_broken_rows_without_image_names(
     rows = pd.DataFrame({"label": ["cat", "dog"]})
     _fake_prepare(monkeypatch, replace(prepared, validation=replace(prepared.validation, broken_images=rows)))
     assert _run_verify([str(source)]) == 1
-    assert f"В broken-images.csv записано 2 строк: {directory / 'broken-images.csv'}" in capture_info_logs
+    output, _ = _verification_output(capsys)
+    assert f"В broken-images.csv записано 2 строк: {directory / 'broken-images.csv'}" in output
 
 
 def test_verify_summarises_the_classes_of_a_first_preparation(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capture_info_logs: list[str]
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     source = _source(tmp_path)
     directory = tmp_path / "fetch-prepared"
@@ -417,8 +423,7 @@ def test_verify_summarises_the_classes_of_a_first_preparation(
     )
     _fake_prepare(monkeypatch, prepared)
     CliApp().run(["verify", str(source)])
-    assert capture_info_logs[1:-2] == [
-        "Родительской версии нет: 3 классов из API, исключено 1",
-        "Класс 10 umbrella исключён",
-    ]
-    assert not any(message.startswith("Класс добавлен") for message in capture_info_logs)
+    output, diagnostics = _verification_output(capsys)
+    assert "Классы | 3 классов" in output
+    assert "Класс добавлен: 2 cup" in diagnostics
+    assert "Класс 10 umbrella исключён" in diagnostics

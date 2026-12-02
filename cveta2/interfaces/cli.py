@@ -52,6 +52,7 @@ from cveta2.interfaces.commands.verification import (
     run_verify,
 )
 from cveta2.interfaces.commands.whats_new import configure_whats_new, run_whats_new
+from cveta2.interfaces.diagnostics import validation_diagnostic
 from cveta2.interfaces.managed_progress import command_progress
 
 if TYPE_CHECKING:
@@ -273,20 +274,12 @@ class CliApp:
                 sys.exit(str(error))
             if isinstance(error, OSError):
                 sys.exit(f"Ошибка ввода-вывода: {type(error).__name__}: {error}")
-            sys.exit(f"Некорректная конфигурация: {_invalid_fields(error)}. Проверьте YAML и переменные окружения.")
+            sys.exit(validation_diagnostic(error))
 
     def run(self, argv: list[str] | None = None) -> None:
         """Run the CLI with the given arguments."""
         args = self._parser.parse_args(argv)
         self._run_command(args)
-
-
-def _invalid_fields(error: ValidationError) -> str:
-    """Name each refused field and its rule, never the value that was supplied."""
-    return "; ".join(
-        f"{'.'.join(str(part) for part in item['loc'])}: {item['msg']}"
-        for item in error.errors(include_input=False, include_url=False)
-    )
 
 
 def main(argv: list[str] | None = None) -> None:
