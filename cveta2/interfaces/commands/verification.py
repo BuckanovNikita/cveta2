@@ -236,13 +236,19 @@ def _validate_csv_arguments(args: argparse.Namespace) -> None:
 def run_verify(args: argparse.Namespace) -> None:
     """Prepare a bundle from a directory, else check a CSV; findings exit one, operational errors two."""
     try:
-        directory = Path(args.input).is_dir()
-        mode = "verify directory" if directory else "verify CSV"
-        with verification_report(args.input, mode) as report:
+        with verification_report(args.input, "verify") as report:
+            directory = Path(args.input).is_dir()
+            report.record("Подготовка каталога" if directory else f"Проверка CSV · {args.profile}")
             try:
                 _verify(args, report, directory=directory)
             except MissingImageFilesError as error:
-                report.finding("Нет файлов изображений", str(error), blocker=True, affected=error.paths, unit="файлов")
+                report.finding(
+                    "Нет файлов изображений",
+                    error.paths[0],
+                    blocker=True,
+                    affected=error.paths,
+                    unit="файлов",
+                )
                 report.show("Подготовка прервана.")
                 raise
     except (KeyboardInterrupt, UploadCancelled):

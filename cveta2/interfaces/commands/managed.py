@@ -43,6 +43,15 @@ def configure_managed_verify(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--force-resplit", action="store_true", help="Разрешить изменение опубликованных split.")
 
 
+def _show_blocker(report: VerificationReport, blocker: str) -> None:
+    path, separator, reason = blocker.partition(": ")
+    if separator and path.startswith("/") and "/extended/" in path:
+        report.record(blocker)
+        report.finding("extended/" + path.split("/extended/", 1)[1], reason, blocker=True)
+    else:
+        report.finding(blocker, blocker, blocker=True)
+
+
 def _show_preview(
     result: "ManagedPublicationPreview", directory: Path, report: VerificationReport, *, force_resplit: bool
 ) -> None:
@@ -52,15 +61,16 @@ def _show_preview(
         report.validation(result.validation, by_image=True)
     for blocker in result.blockers:
         if blocker.startswith("Pending split for: ") and changes.missing_split_images:
+            report.record(blocker)
             report.finding(
                 "Pending split",
-                blocker,
+                f"Pending split for: {changes.missing_split_images[0]}",
                 blocker=True,
                 affected=changes.missing_split_images,
                 unit="изображений",
             )
         else:
-            report.finding(blocker, blocker, blocker=True)
+            _show_blocker(report, blocker)
     verdict = "Публикация возможна" if result.ready else "Публикация заблокирована"
     findings = len(result.validation.issues) if result.validation is not None else 0
     report.show(
@@ -116,7 +126,7 @@ def _verify_managed(args: argparse.Namespace, report: VerificationReport) -> Non
     for issue in result.findings:
         report.issue(issue, blocker=issue.severity == "error", images=result.image_names)
     for blocker in result.blockers:
-        report.finding(blocker, blocker, blocker=True)
+        _show_blocker(report, blocker)
     verdict = "Локальная проверка пройдена" if result.ready else "Локальная проверка не пройдена"
     report.show(
         f"{verdict} · {dataset.directory}. Строк — {result.row_count}, архивов — {result.archive_count}; "

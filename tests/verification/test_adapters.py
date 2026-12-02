@@ -441,3 +441,25 @@ def test_verify_cli_records_csv_outcome(
     log = Path(console.splitlines()[-1].removeprefix("Журнал: ")).read_text(encoding="utf-8")
     assert '"code":' in log
     assert "Отклонённые строки: (2,)" in log or kind == "clean"
+
+
+def test_verify_interruption_keeps_run_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from cveta2.interfaces.cli import main
+
+    source = tmp_path / "input.csv"
+    pd.DataFrame([row()]).to_csv(source, index=False)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+
+    def interrupt(_path: Path) -> bytes:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(Path, "read_bytes", interrupt)
+    with pytest.raises(SystemExit) as stopped:
+        main(["verify", str(source), "--profile", "clearml-yolo"])
+    assert stopped.value.code == 1
+    output = capsys.readouterr().out
+    log = Path(output.splitlines()[-1].removeprefix("Журнал: ")).read_text(encoding="utf-8")
+    assert str(source) in log
+    assert "проверка прервана" in log

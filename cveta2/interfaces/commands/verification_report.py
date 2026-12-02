@@ -51,7 +51,13 @@ class VerificationReport:
             raise _log_error(self._path, error) from error
 
     def finding(
-        self, cause: str, message: str, *, blocker: bool = False, affected: tuple[str | int, ...] = (), unit: str = ""
+        self,
+        cause: str,
+        message: str,
+        *,
+        blocker: bool = False,
+        affected: tuple[str | int, ...] = (),
+        unit: str = "",
     ) -> None:
         """Record the original detail and count distinct affected entities per cause."""
         self.record(f"{cause}: {message}" + (f" · {affected!r}" if affected else ""))

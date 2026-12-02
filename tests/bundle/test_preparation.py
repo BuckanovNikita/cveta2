@@ -705,3 +705,28 @@ def test_cli_preparation_keeps_artifacts_and_complete_diagnostics(
     assert "Строки затронутых изображений" in log
     assert "Класс добавлен" in log
     assert ("Нужна очистка" in log) is not clean
+
+
+def test_cli_preparation_logs_missing_files_beyond_the_console_sample(
+    scenario: Scenario, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from cveta2.composition import dataset_bundle
+    from cveta2.interfaces.cli import main
+
+    source, _, services, _, _ = scenario
+    monkeypatch.setattr(dataset_bundle, "bundle_services", lambda: services)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    csv_path = source / "dataset.csv"
+    frame = pd.read_csv(csv_path).iloc[[0] * 30].copy()
+    paths = [tmp_path / f"missing-{i:02}.png" for i in range(len(frame))]
+    frame["image_path"] = [str(path) for path in paths]
+    frame.to_csv(csv_path, index=False)
+
+    with pytest.raises(SystemExit) as stopped:
+        main(["verify", str(source), "--non-interactive"])
+    assert stopped.value.code == 2
+    output = capsys.readouterr().out
+    assert "Нет файлов изображений | 30 файлов" in output
+    assert str(paths[-1]) not in output
+    log = Path(output.splitlines()[-1].removeprefix("Журнал: ")).read_text(encoding="utf-8")
+    assert all(str(path) in log for path in paths)

@@ -313,7 +313,7 @@ def test_cli_groups_offline_findings_and_logs_every_image(
     frame = pd.read_csv(csv_path).iloc[[0] * 2000].copy()
     frame["image_name"] = [f"affected-{i:04}.jpg" for i in range(2000)]
     frame["split"] = ""
-    frame.to_csv(csv_path, index=False)
+    pd.concat([frame, frame.iloc[:1]], ignore_index=True).to_csv(csv_path, index=False)
 
     with pytest.raises(SystemExit):
         main(["dataset", "verify", str(payload)])

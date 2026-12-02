@@ -738,3 +738,89 @@ def test_cli_preview_logs_blocker_before_validation(
     diagnostics = log.read_text(encoding="utf-8")
     assert "required payload file is missing" in diagnostics
     assert "errors.csv" in diagnostics
+
+
+def _corrupt_preview_archives(directory: Path) -> list[str]:
+    definition_path = directory / "dataset.yaml"
+    snapshot_path = directory / "tasks.yaml"
+    definition = yaml.safe_load(definition_path.read_bytes())
+    snapshot = yaml.safe_load(snapshot_path.read_bytes())
+    for index in (1, 2):
+        source = {"type": "s3-csv", "uri": f"s3://bucket/{index}.csv"}
+        definition["sources"].append(source)
+        snapshot["sources"].append({**source, "etag": "v1"})
+    archives = [*PARTITION_ARCHIVES, "extended/raw.csv.tar.gz"]
+    archives.extend(f"extended/sources/source_{index}.csv.tar.gz" for index in range(3))
+    snapshot["extended"].update(raw=True, archives=archives)
+    definition_path.write_text(yaml.safe_dump(definition), encoding="utf-8")
+    snapshot_path.write_text(yaml.safe_dump(snapshot), encoding="utf-8")
+    for archive in archives:
+        path = directory / archive
+        path.parent.mkdir(exist_ok=True, parents=True)
+        path.write_bytes(b"not an archive")
+
+    return archives
+
+
+@pytest.mark.parametrize("corrupt_archives", [False, True])
+def test_preview_cli_keeps_quarantine_and_all_archive_blockers(
+    draft: tuple[Path, list[str]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    *,
+    corrupt_archives: bool,
+) -> None:
+    directory, _ = draft
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    csv_path = directory / "dataset.csv"
+    frame = pd.read_csv(csv_path)
+    invalid = frame.iloc[0].to_dict()
+    invalid.update(image_name="quarantined.jpg", bbox_x_br=-4)
+    baseline = frame.iloc[0].to_dict()
+    failures = [
+        invalid,
+        dict(baseline, image_name="unknown.jpg", instance_label="unknown label"),
+        dict(baseline, image_name="deleted.jpg", instance_shape="deleted"),
+        dict(baseline, image_name="missing.jpg", image_path=str(tmp_path / "missing.jpg")),
+        dict(baseline, image_name="wrong-size.jpg", image_width=400),
+        dict(baseline, image_name="wrong-bbox.jpg", bbox_x_tl=30, bbox_x_br=20),
+    ]
+    for failure in failures:
+        image = tmp_path / str(failure["image_name"])
+        if image.name != "missing.jpg":
+            Image.new("RGB", (40, 40)).save(image)
+        failure["image_path"] = str(image)
+    pd.concat([frame, pd.DataFrame(failures)], ignore_index=True).to_csv(csv_path, index=False)
+    archives = _corrupt_preview_archives(directory) if corrupt_archives else []
+
+    review = tmp_path / "review"
+    args = ["dataset", "verify", str(directory), "--for-publish", "--output", str(review)]
+    if corrupt_archives:
+        with pytest.raises(SystemExit):
+            main(args)
+    else:
+        main(args)
+    output = capsys.readouterr().out
+    log = Path(output.splitlines()[-1].removeprefix("Журнал: ")).read_text(encoding="utf-8")
+    result = json.loads((review / "report.json").read_bytes())
+    assert result["ready"] is not corrupt_archives
+    assert ("Публикация возможна" in output) is not corrupt_archives
+    assert "quarantined.jpg" in log
+    assert "bbox_x_tl" in log
+    if corrupt_archives:
+        assert len(result["blockers"]) == 7
+        rows = [line for line in output.splitlines() if "| 1 замечаний |" in line]
+        assert sum("invalid tar.gz archive" in line for line in rows) == 7
+        assert all(path in log for path in archives)
+        table = [line for line in output.splitlines() if " | " in line][1:]
+        assert all("invalid tar.gz archive" in line for line in table[:7])
+        counts: dict[str, int] = {}
+        for issue in result["issues"]:
+            code = issue["code"]
+            counts[code] = counts.get(code, 0) + 1
+        ordered = sorted(counts, key=lambda code: (-counts[code], code))
+        assert [line.split(" | ")[0] for line in table[7:12]] == ordered[:5]
+        hidden = ordered[5:]
+        assert hidden
+        assert table[-1] == f"Другие причины ({len(hidden)}) | {sum(counts[code] for code in hidden)} замечаний | —"
