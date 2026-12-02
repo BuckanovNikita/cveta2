@@ -518,7 +518,7 @@ ManagedDataset.observe_progress(observer=<вывод в stderr>, *, interval: fl
 - `failed` — этап закончился исключением, но оно не всегда доходит до вашего кода: например, `verify()` возвращает отсутствующий файл в `blockers`.
 - `interrupted` — этап прервали `KeyboardInterrupt` или `SystemExit`.
 
-`interval` должен быть больше нуля, иначе блок выбрасывает `ValueError` с текстом `Progress interval must be positive`. Без блока операции пишут в stderr строки вида `Чтение dataset.yaml · finished (0.0s)`.
+`interval` должен быть больше нуля, иначе блок выбрасывает `ValueError` с текстом `Progress interval must be positive`. Без блока операции пишут в stderr строки вида `Чтение dataset.yaml · finished (0.0s)`, а для этапа со счётчиком — `Чтение проекта 7 · 3/3 · finished (0.4s)`. По этим этапам видно, сколько задач `update` и `update_from` прочитали из CVAT (`Чтение проекта 7`), а сколько оставили без чтения (`Задачи проекта 7 без повторного чтения`, для CSV в S3 — `CSV без повторного чтения`): в событии `finished` это поля `completed` и `total`.
 
 ### Результат локальной проверки
 
