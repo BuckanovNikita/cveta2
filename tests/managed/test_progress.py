@@ -229,3 +229,32 @@ def test_default_python_progress_counts_completed_items(capsys: pytest.CaptureFi
     assert out == ""
     assert "tasks · 0/2 · started" in err
     assert "tasks · 2/2 · finished" in err
+
+
+def test_redirected_command_output_keeps_the_start_held_waits_and_counted_totals(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    waited = threading.Event()
+
+    class Captured(io.StringIO):
+        @override
+        def write(self, text: str) -> int:
+            written = super().write(text)
+            if self.getvalue().count("download · waiting") >= 2:
+                waited.set()
+            return written
+
+    stream = Captured()
+    monkeypatch.setattr(sys, "stdout", stream)
+    monkeypatch.setattr(progress, "monotonic", count(0, 10).__next__)
+    with observe_progress(interval=0.01), command_progress(), phase("get"), phase("files", 2) as advance:
+        advance()
+        with phase("download"):
+            assert waited.wait(3)
+        advance()
+    lines = stream.getvalue().splitlines()
+    assert _TIMER.sub("(Ns)", lines[0]) == "get · started (Ns)"
+    assert _TIMER.sub("(Ns)", lines[-1]) == "files · 2/2 · finished (Ns)"
+    waits = lines[1:-1]
+    assert {_TIMER.sub("(Ns)", line) for line in waits} == {"download · waiting (Ns)"}
+    assert len(set(waits)) >= 2
