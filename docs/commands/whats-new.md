@@ -20,7 +20,7 @@ cveta2 whats-new -p 123 -d output/dataset.csv
 
 | Аргумент | По умолчанию | Описание |
 |---|---|---|
-| `--project`, `-p` | выбор в терминале | Проект: ID, имя, `ORG/PROJECT` или `/PROJECT` (личное пространство), как у fetch ([fetch.md](fetch.md)). |
+| `--project`, `-p` | выбор в терминале | Проект: ID, имя, `ORG/PROJECT` или `/PROJECT` (личное пространство), как у [cveta2 fetch](fetch.md). |
 | `--dataset`, `-d` | обязателен | Путь к `dataset.csv` прошлой выгрузки. |
 
 ## Как это работает
@@ -66,7 +66,7 @@ id=20 shelves-batch-08 (updated 2026-11-20T11:40:02.118899+00:00)
 
 ## Интерактивный и неинтерактивный режим
 
-Без `-p` команда предлагает выбрать проект в терминале так же, как fetch ([fetch.md](fetch.md)). Если кэш списка проектов пуст, она загружает список с CVAT и сохраняет его в `projects.yaml` (см. [configuration.md](../configuration.md)). После выбора в stdout печатается команда для повторного запуска, например `cveta2 whats-new -p 'Retail shelves' -d output/dataset.csv`. Если логина или пароля CVAT нет в [конфигурации](../configuration.md), команда спрашивает их в терминале.
+Без `-p` команда предлагает выбрать проект в терминале так же, как [cveta2 fetch](fetch.md). Если кэш списка проектов пуст, она загружает список с CVAT и сохраняет его в `projects.yaml` (см. [configuration.md](../configuration.md)). После выбора в stdout печатается команда для повторного запуска, например `cveta2 whats-new -p 'Retail shelves' -d output/dataset.csv`. Если логина или пароля CVAT нет в [конфигурации](../configuration.md), команда спрашивает их в терминале.
 
 С `CVETA2_NO_INTERACTIVE=true` или когда стандартный ввод не терминал (например, в CI или в конвейере), `-p` обязателен: без него команда завершается с ошибкой до выбора проекта, не загружая список проектов с CVAT и не записывая `projects.yaml`. Учётные данные CVAT тоже не запрашиваются: если их нет в конфигурации, команда завершается с кодом 1.
 
@@ -103,6 +103,6 @@ for task in result.tasks:
 
 ## См. также
 
-- fetch ([fetch.md](fetch.md)) — полная выгрузка проекта
-- Формат данных ([dataset-format.md](../dataset-format.md))
-- Сценарии работы ([workflows.md](../workflows.md))
+- [cveta2 fetch](fetch.md) — полная выгрузка проекта
+- [Формат данных](../dataset-format.md)
+- [Сценарии работы](../workflows.md)

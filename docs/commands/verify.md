@@ -5,7 +5,7 @@
 - **файл** — проверка CSV: команда показывает [отклонённые строки](../../GLOSSARY.md#verification) с причинами и ничего не отправляет по сети;
 - **каталог** — [подготовка каталога](../../GLOSSARY.md#preparation-and-publication): из каталога полной выгрузки команда пишет [подготовленный датасет](../../GLOSSARY.md#preparation-and-publication), который потом публикует `upload-dataset`. При подготовке команда обращается к API классов, ClearML и S3.
 
-Назначение в ClearML, API классов, [исключённые классы](../../GLOSSARY.md#classes) и блок `images` команда берёт из флагов, из [черновика `dataset.yaml`](../../GLOSSARY.md#fetch-and-partition) и из [родительского датасета](../../GLOSSARY.md#preparation-and-publication) (см. «Откуда берутся значения»). Черновик пишет `fetch` по [настройкам публикации](../../GLOSSARY.md#configuration) проекта, облачному хранилищу CVAT и каталогу изображений.
+Назначение в ClearML, API классов, [исключённые классы](../../GLOSSARY.md#classes) и блок `images` команда берёт из флагов, из [черновика `dataset.yaml`](../../GLOSSARY.md#fetch-and-partition) и из [родительского датасета](../../GLOSSARY.md#preparation-and-publication) (см. «Откуда берутся значения»). Черновик пишет `fetch` по [настройкам публикации](../../GLOSSARY.md#configuration) проекта, cloud storage в CVAT и каталогу изображений.
 
 ## Примеры
 
@@ -208,7 +208,7 @@ bbox_clipped строка 8: Clipped image-boundary overflow below 10 px per edg
 
 ### Результат
 
-Если отчёт записать не удалось, команда возвращает код 2 без итоговой сводки. Иначе она печатает итог и по строке на каждую проблему; строки нумеруются с 0, заголовок не считается.
+Если отчёт записать не удалось, команда завершается с кодом 2 без итоговой сводки. Иначе она печатает итог и по строке на каждую проблему; строки нумеруются с 0, заголовок не считается.
 
 ```text
 Проверка: 31 строк; допустимых 16, отклонённых 15.
@@ -275,7 +275,7 @@ duplicate_row строка 30: Later full-row duplicate.
 
 В CSV нет обязательного столбца, а вы указали `--clean`. Добавьте столбец; `--clean` его не заменит.
 
-Для строки с пустым split проверка выдаёт замечание `invalid_split` и указывает номер строки.
+Для строки с пустым split проверка сообщает о проблеме `invalid_split` и указывает номер строки.
 
 Профиль `clearml-yolo` требует split у каждой строки, а `fetch` оставляет `split` пустым — заполните его перед проверкой (см. [dataset-format.md](../dataset-format.md)).
 
@@ -330,7 +330,7 @@ duplicate_row строка 30: Later full-row duplicate.
 4. Определяет проект и имя датасета ClearML (см. таблицу). Если их нет, спрашивает в терминале.
 5. Ищет в ClearML родительский датасет: последнюю финализированную неархивную версию с этим именем ровно в этом проекте (без подпроектов), и, если она есть, скачивает её `dataset.yaml`; родитель без `dataset.yaml` останавливает команду. Пока в проекте ClearML нет ни одного датасета, ClearML SDK печатает предупреждение `No projects were found with name(s): ...` — это не ошибка, проект появится при первой публикации.
 6. Заполняет пустые ячейки `split` из `dataset.csv` родителя (см. Split).
-7. Запрашивает реестр классов из API (GET без авторизации, тайм-аут 30 секунд). Классы сопоставляются с классами родителя по номеру класса — полю `number` в API, в `dataset.yaml` это `prod_id`:
+7. Запрашивает реестр классов из API (GET без авторизации, таймаут 30 секунд). Классы сопоставляются с классами родителя по номеру класса — полю `number` в API, в `dataset.yaml` это `prod_id`:
    - класс с новым номером — добавленный; без родителя добавленные — все классы;
    - класс с прежним номером и новым именем — переименованный; старое имя сохраняется как псевдоним (`alt_names`), а метки со старым именем в CSV заменяются на [каноническое имя класса](../../GLOSSARY.md#classes);
    - если номер класса из родителя пропал из API, команда останавливается.
@@ -495,7 +495,7 @@ ClearML не настроен на этом компьютере или недо
 Ошибка проверки: Invalid dataset metadata <путь>/dataset.yaml: …; format: Extra inputs are not permitted; …
 ```
 
-Если в тексте ошибки есть `format: Extra inputs are not permitted`, датасет с этим именем — [управляемый датасет](../../GLOSSARY.md#managed-datasets), и у его `dataset.yaml` другая схема. Укажите другое имя датасета или работайте с ним через `cveta2 dataset` ([dataset](dataset.md)).
+Если в тексте ошибки есть `format: Extra inputs are not permitted`, датасет с этим именем — [управляемый датасет](../../GLOSSARY.md#managed-datasets), и у его `dataset.yaml` другая схема. Укажите другое имя датасета или работайте с ним через [`cveta2 dataset`](dataset.md).
 
 ```text
 Ошибка проверки: Preparation directory already exists: ~/out/prepared-1
@@ -564,14 +564,14 @@ def prepare_dataset(
 
 - `ValidationOptions(iou_threshold=0.99, check_images=False, image_root=None, base_dir=None, emit_warnings=True)`. `base_dir` — каталог для относительных путей (по умолчанию у `verify` — каталог CSV, у `verify_dataframe` — текущий каталог). С `emit_warnings=True` предупреждения выдаются через модуль `warnings` (класс `cveta2.DatasetWarning`).
 - `ValidationResult` содержит `clean` и `broken` (DataFrame), `issues` (список `Issue` с полями `code`, `message`, `severity`, `row_position`, `columns`, `related_rows`, `iou`), свойства `is_valid` и `requires_cleanup`, метод `reasons_for(row_position)`. Поле `repaired_cells` содержит исправления: номер строки → словарь «столбец → новое значение», например `{0: {'bbox_x_br': '640'}}` после обрезки bbox. `verify_dataframe` ничего не пишет на диск.
-- `verify` бросает `cveta2.DatasetInputError`, если CSV не читается или каталог отчёта нельзя создать, а также при `clean=True` без `output_dir` и при `clean=True` для CSV со структурной ошибкой.
+- `verify` выбрасывает `cveta2.DatasetInputError`, если CSV не читается или каталог отчёта нельзя создать, а также при `clean=True` без `output_dir` и при `clean=True` для CSV со структурной ошибкой.
 - `prepare_dataset(source)` готовит датасет из каталога `fetch`, как `cveta2 verify <каталог>`. Без `output_dir` датасет пишется рядом с `source`: в `<source>-prepared`, а если он занят — в `<source>-prepared-2`, `-3` и так далее. Указанный `output_dir` не должен существовать. `options=None` означает `PrepareOptions()`.
 - `PrepareOptions(project=None, dataset_name=None, output_uri=None, api_url=None, local_roots=(), s3_roots=(), class_empty={}, clean=True)`. Незаданное значение берётся из черновика `dataset.yaml` в `source`, а `api_url` — затем из родительского датасета. Корни (`local_roots`, `s3_roots`) складываются с корнями из блока `images` черновика и родителя.
   - `project` и `dataset_name` — проект и имя датасета ClearML. Оба необязательны, если они есть в черновике (`clearml.project`, `clearml.dataset`).
   - `output_uri` — куда ClearML загружает файлы датасета; без него — из черновика (`clearml.output_uri`), иначе хранилище ClearML по умолчанию.
   - `class_empty` — словарь «номер класса → исключён ли». `{N: True}` исключает класс. `{N: False}` возвращает класс, исключённый в родительском датасете: без этого его отметка сохраняется. Номер, которого нет в реестре классов, — ошибка.
   - `clean=True` (по умолчанию): строки, которые отклонила проверка, не попадают в датасет и не мешают ему. С `clean=False` такие строки блокируют датасет.
-- Если не хватает решения, `prepare_dataset` бросает `cveta2.MissingDecisions` с кортежем `decisions`; у каждого решения есть `kind`, `message` и `choices`. Значения `kind`: `project`, `dataset_name`, `api_url` (URL API классов), `local_roots` (в `choices` — пути изображений вне разрешённых каталогов). Прочие ошибки — подклассы `cveta2.Cveta2Error`. Пустой или относительный `image_path` и отсутствующий файл изображения — тоже ошибка: тогда ничего не пишется.
+- Если не хватает решения, `prepare_dataset` выбрасывает `cveta2.MissingDecisions` с кортежем `decisions`; у каждого решения есть `kind`, `message` и `choices`. Значения `kind`: `project`, `dataset_name`, `api_url` (URL API классов), `local_roots` (в `choices` — пути изображений вне разрешённых каталогов). Прочие ошибки — подклассы `cveta2.Cveta2Error`. Пустой или относительный `image_path` и отсутствующий файл изображения — тоже ошибка: тогда ничего не пишется.
 - `PreparedDataset` содержит поля:
   - `directory`, `ready`, `validation`, `metadata`, `tasks`;
   - `parent` — родительский датасет, который видела подготовка (поля `dataset_id`, `project`, `name`, `version`), или `None`;
@@ -608,7 +608,7 @@ except cveta2.MissingDecisions as error:
         print(decision.kind, decision.message)
 ```
 
-Подробнее об API — на странице [python-api.md](../python-api.md).
+Подробнее об API — в [python-api.md](../python-api.md).
 
 ## См. также
 

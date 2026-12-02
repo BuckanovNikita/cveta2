@@ -1,6 +1,6 @@
 # cveta2 ignore
 
-Ведёт [список игнорируемых задач](../../GLOSSARY.md#fetch-and-partition) проекта: задачи (task) из этого списка `fetch` и `fetch-task` не выгружают. Нужна, когда задача сломана или её ещё переделывают и в датасет она попасть не должна.
+Ведёт [список игнорируемых задач](../../GLOSSARY.md#fetch-and-partition) проекта: задачи из этого списка `fetch` и `fetch-task` не выгружают. Нужна, когда задача сломана или её ещё переделывают и в датасет она попасть не должна.
 
 ## Примеры
 
@@ -85,8 +85,8 @@ projects:
 
 ### Что делает выгрузка с игнорируемой задачей
 
-- `fetch` ([fetch.md](fetch.md)) полностью пропускает задачу: её строк нет ни в одном из четырёх [файлов полной выгрузки](../../GLOSSARY.md#fetch-and-partition). Перед выгрузкой печатается предупреждение со списком пропущенных задач; задачи с `silent` в нём не упоминаются, хотя тоже пропускаются.
-- `fetch-task` ([fetch-task.md](fetch-task.md)) тоже убирает игнорируемые задачи из списка задач проекта, а если указать игнорируемую задачу явно, завершается с ошибкой `Task not found`.
+- [`fetch`](fetch.md) полностью пропускает задачу: её строк нет ни в одном из четырёх [файлов полной выгрузки](../../GLOSSARY.md#fetch-and-partition). Перед выгрузкой печатается предупреждение со списком пропущенных задач; задачи с `silent` в нём не упоминаются, хотя тоже пропускаются.
+- [`fetch-task`](fetch-task.md) тоже убирает игнорируемые задачи из списка задач проекта, а если указать игнорируемую задачу явно, завершается с ошибкой `Task not found`.
 
 Сама задача в CVAT не меняется.
 
@@ -207,9 +207,9 @@ cveta2.ignore(project, *, add=None, remove=None, description="", silent=False, c
 
 Функция делает то же, что `--add` и `--remove`, и возвращает записи проекта после изменения. Без `add` и `remove` она только возвращает текущие записи. У записи есть поля `id`, `name`, `description`, `silent`. Чтобы найти проект, функция всегда подключается к CVAT.
 
-Если задача не найдена, поднимается `cveta2.TaskNotFoundError`, если по имени не найден проект — `cveta2.ProjectNotFoundError`; оба исключения — подклассы `cveta2.Cveta2Error`.
+Если задача не найдена, функция выбрасывает `cveta2.TaskNotFoundError`, если по имени не найден проект — `cveta2.ProjectNotFoundError`; оба исключения — подклассы `cveta2.Cveta2Error`.
 
-Если общий файл не выбран, а адрес CVAT передан в `connection`, изменение списка поднимает `cveta2.Cveta2Error` с текстом `Team project settings require a global file. Run cveta2 setup.` Это проверяется при записи, уже после поиска задач в CVAT.
+Если общий файл не выбран, а адрес CVAT передан в `connection`, функция при изменении списка выбрасывает `cveta2.Cveta2Error` с текстом `Team project settings require a global file. Run cveta2 setup.` Это проверяется при записи, уже после поиска задач в CVAT.
 
 ```python
 import cveta2
@@ -225,6 +225,6 @@ cveta2.ignore("Retail shelves", remove=[15])
 
 ## См. также
 
-- `cveta2 fetch` ([fetch.md](fetch.md)), `cveta2 fetch-task` ([fetch-task.md](fetch-task.md))
-- Конфигурация ([configuration.md](../configuration.md))
-- Формат датасета ([dataset-format.md](../dataset-format.md))
+- [`cveta2 fetch`](fetch.md), [`cveta2 fetch-task`](fetch-task.md)
+- [Конфигурация](../configuration.md)
+- [Формат датасета](../dataset-format.md)

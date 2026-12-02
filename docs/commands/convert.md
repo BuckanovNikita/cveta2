@@ -57,7 +57,7 @@ cveta2 convert --from-yolo -i output/predictions -o output/predictions.csv \
 
 #### Индексы классов
 
-[Индекс класса](../../GLOSSARY.md#merge-and-detection-formats) — первое число строки разметки YOLO и `category_id` в COCO; это не [номер класса](../../GLOSSARY.md#classes) из [реестра классов](../../GLOSSARY.md#classes). Индексы строятся по меткам (label) строк bbox из всего CSV, сразу для всех split: метки сортируются по алфавиту и нумеруются подряд, в YOLO с 0, в COCO с 1. Получившаяся таблица печатается в начале работы:
+[Индекс класса](../../GLOSSARY.md#merge-and-detection-formats) — первое число строки разметки YOLO и `category_id` в COCO; это не [номер класса](../../GLOSSARY.md#classes) из [реестра классов](../../GLOSSARY.md#classes). Индексы строятся по меткам строк bbox из всего CSV, сразу для всех split: метки сортируются по алфавиту и нумеруются подряд, в YOLO с 0, в COCO с 1. Получившаяся таблица печатается в начале работы:
 
 ```text
 Классов: 3, map: {'dent': 0, 'rust': 1, 'scratch': 2}
@@ -376,7 +376,7 @@ cveta2.convert_to_coco(dataset, output_dir, *, image_dirs=None, link_mode="auto"
 cveta2.convert_from_yolo(input_dir, output_csv, *, names_file=None, read_all_sizes=True, image_dirs=None) -> pathlib.Path
 ```
 
-Параметры совпадают с флагами команды. Только из Python можно передать `read_all_sizes=False`: тогда размер читается из первого изображения и подставляется всем остальным. `convert_to_yolo` и `convert_to_coco` возвращают выходной каталог, `convert_from_yolo` — путь к CSV. При ошибке входных данных поднимается `cveta2.Cveta2Error`; подключение к CVAT не нужно.
+Параметры совпадают с флагами команды. Только из Python можно передать `read_all_sizes=False`: тогда размер читается из первого изображения и подставляется всем остальным. `convert_to_yolo` и `convert_to_coco` возвращают выходной каталог, `convert_from_yolo` — путь к CSV. При ошибке входных данных функции выбрасывают `cveta2.Cveta2Error`; подключение к CVAT не нужно.
 
 ```python
 import cveta2
@@ -392,7 +392,7 @@ print(out / "dataset.yaml")
 
 ## См. также
 
-- Формат данных ([dataset-format.md](../dataset-format.md))
-- Кэш изображений и аннотаций ([images-and-cache.md](../images-and-cache.md))
-- Конфигурация ([configuration.md](../configuration.md))
-- cveta2 upload ([upload.md](upload.md))
+- [Формат данных](../dataset-format.md)
+- [Кэш изображений и аннотаций](../images-and-cache.md)
+- [Конфигурация](../configuration.md)
+- [cveta2 upload](upload.md)

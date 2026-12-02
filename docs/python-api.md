@@ -48,10 +48,10 @@
 - Адрес CVAT и организация берутся из общей конфигурации. Общий файл выбирается через `CVETA2_GLOBAL_CONFIG` или ключ `global_config` [личной конфигурации](../GLOSSARY.md#configuration), а поля для него у `Connection` нет.
 - Если общий файл выбран, `Connection` не может его переопределить: другой `host` даёт `Cveta2Error` с текстом `Explicit host cannot override shared CVAT identity` (косая черта в конце адреса отличием не считается).
 - Другая `organization` даёт `Cveta2Error` с текстом `Explicit organization cannot override shared CVAT identity`. Если в общем файле организация задана, это относится и к `organization=""`.
-- Если общий файл не выбран, передайте адрес в `Connection(host=…)`, иначе функция вызовет `MissingHostError` с текстом `Хост CVAT не настроен. Передайте host= или задайте cvat.host в конфигурации.`
-- Логин и пароль берутся сначала из `Connection`, затем из непустых `CVAT_USERNAME` и `CVAT_PASSWORD`, затем из личного файла. Значения из личного файла подходят только к серверу общего файла из `global_config`: если выбран общий файл с другим адресом CVAT, функция их не использует. Если логина и пароля нет нигде, функция вызывает `MissingCredentialsError` с текстом `Учётные данные CVAT не настроены. Задайте CVAT_USERNAME и CVAT_PASSWORD или запустите cveta2 setup.`
+- Если общий файл не выбран, передайте адрес в `Connection(host=…)`, иначе функция выбросит `MissingHostError` с текстом `Хост CVAT не настроен. Передайте host= или задайте cvat.host в конфигурации.`
+- Логин и пароль берутся сначала из `Connection`, затем из непустых `CVAT_USERNAME` и `CVAT_PASSWORD`, затем из личного файла. Значения из личного файла подходят только к серверу общего файла из `global_config`: если выбран общий файл с другим адресом CVAT, функция их не использует. Если логина и пароля нет нигде, функция выбрасывает `MissingCredentialsError` с текстом `Учётные данные CVAT не настроены. Задайте CVAT_USERNAME и CVAT_PASSWORD или запустите cveta2 setup.`
 
-Если личный файл остался в прежнем формате, функция вызывает исключение (подкласс `Cveta2Error`) с текстом `Personal configuration needs an upgrade. Run cveta2 setup.` и сам файл не меняет. Запустите `cveta2 setup` в терминале, см. [cveta2 setup](commands/setup.md#обновление-личного-файла-прежней-версии).
+Если личный файл остался в прежнем формате, функция выбрасывает исключение (подкласс `Cveta2Error`) с текстом `Personal configuration needs an upgrade. Run cveta2 setup.` и сам файл не меняет. Запустите `cveta2 setup` в терминале, см. [cveta2 setup](commands/setup.md#обновление-личного-файла-прежней-версии).
 
 Функции не меняют содержимое личного файла, но если файл с паролем принадлежит вам и доступен группе или другим пользователям, функция ставит ему права `0600` и пишет предупреждение `Права файла с паролем <путь> ограничены до 0600.`
 
@@ -66,7 +66,7 @@ result = cveta2.fetch("Retail shelves", "output/fetch")
 print(len(result.dataset), len(result.obsolete), len(result.in_progress))
 ```
 
-Как и команда `cveta2 fetch`, функция кладёт рядом с CSV [черновик `dataset.yaml`](../GLOSSARY.md#fetch-and-partition) с [настройками публикации](../GLOSSARY.md#configuration) проекта из общего файла. Предупреждения о пробелах в черновике `dataset.yaml` и о покрытии классов уходят в журнал и исключений не вызывают. Подробнее — [fetch.md](commands/fetch.md).
+Как и команда `cveta2 fetch`, функция кладёт рядом с CSV [черновик `dataset.yaml`](../GLOSSARY.md#fetch-and-partition) с [настройками публикации](../GLOSSARY.md#configuration) проекта из общего файла. Предупреждения о пробелах в черновике `dataset.yaml` и о покрытии классов уходят в журнал и исключений не вызывают. Подробнее — в [fetch.md](commands/fetch.md).
 
 ### Пример: один клиент на несколько вызовов
 
@@ -84,19 +84,19 @@ with cveta2.CvatClient(cfg) as client:
     news = cveta2.whats_new(project_id, "output/fetch/dataset.csv", connection=conn)
 ```
 
-Переданный клиент функция не открывает и не закрывает: он должен быть уже открыт (`with CvatClient(...) as client:`) или создан с `api=`, иначе функция вызывает `Cveta2Error`:
+Переданный клиент функция не открывает и не закрывает: он должен быть уже открыт (`with CvatClient(...) as client:`) или создан с `api=`, иначе функция выбрасывает `Cveta2Error`:
 
 ```text
 Переданный client не готов к работе: войдите в его контекст (with CvatClient(cfg) as client: ...) или создайте его с фейковым api=.
 ```
 
-Если общий файл выбран, адрес клиента и его текущая организация должны совпадать с общим файлом, иначе функция вызывает `Cveta2Error` с текстом `Injected client conflicts with shared CVAT identity`. Проект с префиксом `ORG/` или `/` переключает текущую организацию клиента и назад её не возвращает, так что следующий вызов с этим клиентом остановится на этой ошибке. Возвращайте организацию сами: `client.set_organization(client.default_organization)`.
+Если общий файл выбран, адрес клиента и его текущая организация должны совпадать с общим файлом, иначе функция выбрасывает `Cveta2Error` с текстом `Injected client conflicts with shared CVAT identity`. Проект с префиксом `ORG/` или `/` переключает текущую организацию клиента и назад её не возвращает, так что следующий вызов с этим клиентом остановится на этой ошибке. Возвращайте организацию сами: `client.set_organization(client.default_organization)`.
 
 `config_path` из того же `Connection` по-прежнему выбирает личный файл. Через него функция находит общую конфигурацию: общие каталоги кэша, [список игнорируемых задач](../GLOSSARY.md#fetch-and-partition) и [описания проектов](../GLOSSARY.md#configuration).
 
 ### Как указать проект
 
-Аргумент `project` во всех функциях принимает ID (`123`), имя (`"Retail shelves"`) или `"ORG/PROJECT"`. Префикс `ORG/` переключает организацию сессии, а `"/PROJECT"` выбирает личное пространство. Если соединение открыла сама функция, переключение действует только в этом вызове, а клиент, переданный через `Connection(client=…)`, так и остаётся в этой организации (см. выше). Имя сравнивается без учёта регистра. Если проекта с таким именем нет, функция вызывает `ProjectNotFoundError`, а если имя совпадает у нескольких проектов — `Cveta2Error` с текстом `Имя проекта 'Retail shelves' неоднозначно: id=[123, 456]. Укажите числовой ID проекта.`
+Аргумент `project` во всех функциях принимает ID (`123`), имя (`"Retail shelves"`) или `"ORG/PROJECT"`. Префикс `ORG/` переключает организацию сессии, а `"/PROJECT"` выбирает личное пространство. Если соединение открыла сама функция, переключение действует только в этом вызове, а клиент, переданный через `Connection(client=…)`, так и остаётся в этой организации (см. выше). Имя сравнивается без учёта регистра. Если проекта с таким именем нет, функция выбрасывает `ProjectNotFoundError`, а если имя совпадает у нескольких проектов — `Cveta2Error` с текстом `Имя проекта 'Retail shelves' неоднозначно: id=[123, 456]. Укажите числовой ID проекта.`
 
 ## API никогда не спрашивает
 
@@ -105,9 +105,9 @@ with cveta2.CvatClient(cfg) as client:
 | Что спрашивает CLI | Что происходит в Python |
 | --- | --- |
 | Логин и пароль | `MissingCredentialsError`. |
-| Каталог для изображений | Аргумент `images_dir=` или `download_images=False`. С [общими каталогами кэша](#общие-каталоги-кэша) аргумент не нужен: изображения попадают в них. Без `images_dir=`, `download_images=False` и общих каталогов кэша функция вызывает `Cveta2Error`. |
-| Проект или задачи из списка | Аргументы `project` и `tasks`. Не найден проект: `ProjectNotFoundError`. Не найдена задача: `TaskNotFoundError`. `fetch_task` без `project` определяет проект по первому числовому ID задачи, а если числовых ID нет, вызывает `Cveta2Error`. |
-| Решения при [подготовке каталога](../GLOSSARY.md#preparation-and-publication): проект ClearML, имя датасета, API классов, каталоги изображений | Поля `PrepareOptions` или черновик `dataset.yaml` из `fetch`. Если решения не хватает, функция вызывает `MissingDecisions`. См. [verify.md](commands/verify.md#из-python). |
+| Каталог для изображений | Аргумент `images_dir=` или `download_images=False`. С [общими каталогами кэша](#общие-каталоги-кэша) аргумент не нужен: изображения попадают в них. Без `images_dir=`, `download_images=False` и общих каталогов кэша функция выбрасывает `Cveta2Error`. |
+| Проект или задачи из списка | Аргументы `project` и `tasks`. Не найден проект: `ProjectNotFoundError`. Не найдена задача: `TaskNotFoundError`. `fetch_task` без `project` определяет проект по первому числовому ID задачи, а если числовых ID нет, выбрасывает `Cveta2Error`. |
+| Решения при [подготовке каталога](../GLOSSARY.md#preparation-and-publication): проект ClearML, имя датасета, API классов, каталоги изображений | Поля `PrepareOptions` или черновик `dataset.yaml` из `fetch`. Если решения не хватает, функция выбрасывает `MissingDecisions`. См. [verify.md](commands/verify.md#из-python). |
 | Подтверждение удаления [меток проекта](../GLOSSARY.md#cvat-annotations), [shape](../GLOSSARY.md#cvat-annotations) или задачи | Подтверждения нет: `update_labels(delete=...)`, `task_drop_label`, `task_delete` и методы `CvatClient` сразу выполняют действие. |
 
 `InteractiveModeRequiredError` выбрасывает только CLI: так бывает, когда команде нужен ответ, а интерактивный режим выключен (`CVETA2_NO_INTERACTIVE=true`) или стандартный ввод — не терминал.
@@ -121,10 +121,10 @@ with cveta2.CvatClient(cfg) as client:
 | Функция | Как она использует общие каталоги кэша |
 | --- | --- |
 | `fetch`, `fetch_task` | Без `images_dir` изображения попадают в каталог проекта `<каталог>/images/<организация>/<имя проекта>.<ID>/` каждого общего каталога кэша, доступного для записи. `images_dir=` заменяет общие каталоги на один вызов. Записи [кэша аннотаций](../GLOSSARY.md#images-and-caches) хранятся в общих каталогах. |
-| `s3_sync(project, target_dir=None, *, root=None, connection=None)` | Без `target_dir` файлы попадают в каталог проекта каждого общего каталога кэша, доступного для записи, а с `target_dir` — только в него. Без `target_dir` и без `cache_folders` функция вызывает `Cveta2Error` с текстом `s3_sync: передайте target_dir= или задайте cache_folders в общей конфигурации.` Если ни в один общий каталог кэша нельзя записать, текст ошибки: `No shared cache folder in cache_folders can be written; check permissions and free space: cveta2 doctor`. |
+| `s3_sync(project, target_dir=None, *, root=None, connection=None)` | Без `target_dir` файлы попадают в каталог проекта каждого общего каталога кэша, доступного для записи, а с `target_dir` — только в него. Без `target_dir` и без `cache_folders` функция выбрасывает `Cveta2Error` с текстом `s3_sync: передайте target_dir= или задайте cache_folders в общей конфигурации.` Если ни в один общий каталог кэша нельзя записать, текст ошибки: `No shared cache folder in cache_folders can be written; check permissions and free space: cveta2 doctor`. |
 | `upload` | Изображения ищутся в `image_dirs`, затем в общих каталогах кэша. См. [upload.md](commands/upload.md). |
-| `upload`, `task_set_status`, `task_delete`, `task_drop_label`, `task_mark_deleted`, `fetch(skip_validation=True)` | До первого изменения в CVAT проверяют общие каталоги кэша. Если ни один нельзя прочитать, функция вызывает `Cveta2Error` с текстом `No shared cache folder in cache_folders can be read; check that the disks are mounted: cveta2 doctor`. |
-| `cveta2.config.resolve_images_cache_dir(project_name, config_path=None, project_id=None, *, organization=None)` | Возвращает каталог проекта в первом общем каталоге кэша, даже если его ещё нет на диске. С общими каталогами кэша нужен `project_id`, без него функция вызывает `Cveta2Error`. `organization=None` — организация общего файла, `organization=""` — личное пространство. Без общих каталогов кэша возвращает `None`. |
+| `upload`, `task_set_status`, `task_delete`, `task_drop_label`, `task_mark_deleted`, `fetch(skip_validation=True)` | До первого изменения в CVAT проверяют общие каталоги кэша. Если ни один нельзя прочитать, функция выбрасывает `Cveta2Error` с текстом `No shared cache folder in cache_folders can be read; check that the disks are mounted: cveta2 doctor`. |
+| `cveta2.config.resolve_images_cache_dir(project_name, config_path=None, project_id=None, *, organization=None)` | Возвращает каталог проекта в первом общем каталоге кэша, даже если его ещё нет на диске. С общими каталогами кэша нужен `project_id`, без него функция выбрасывает `Cveta2Error`. `organization=None` — организация общего файла, `organization=""` — личное пространство. Без общих каталогов кэша возвращает `None`. |
 | `cveta2.config.resolve_images_cache_dirs(...)` | Те же аргументы. Возвращает `list[Path]`: каталог проекта в каждом общем каталоге кэша, который сейчас доступен для чтения, в порядке списка. Без общих каталогов кэша возвращает пустой список. |
 
 `s3_sync` возвращает `DownloadStats` с полями `downloaded`, `cached`, `copied`, `failed` и `total`. `copied` — файлы, которые уже были в одном общем каталоге кэша и скопированы в остальные без обращения к S3.
@@ -143,7 +143,7 @@ CvatClient(cfg: CvatConfig | None = None, client_factory=None, *, api: CvatApiPo
 - `api` — своя реализация `CvatApiPort` вместо настоящего CVAT, например для тестов. С `api=` клиент готов к работе без `with`.
 - `client_factory` — служебный параметр, обычно его не передают.
 
-Соединение открывается при входе в `with` и закрывается при выходе. При входе же проверяются логин и пароль: если их нет, клиент вызывает `MissingCredentialsError`. Метод, которому нужен CVAT, вне `with` вызывает `RuntimeError`:
+Соединение открывается при входе в `with` и закрывается при выходе. При входе же проверяются логин и пароль: если их нет, клиент выбрасывает `MissingCredentialsError`. Метод, которому нужен CVAT, вне `with` выбрасывает `RuntimeError`:
 
 ```text
 list_projects() requires a context manager. Use: with CvatClient(cfg) as client: ...
@@ -177,7 +177,7 @@ list_projects() requires a context manager. Use: with CvatClient(cfg) as client:
 | `label_usage(project_id)` | Объект с полями `counts` (тот же словарь), `skipped_task_ids` (ID задач, которые не удалось прочитать) и свойством `complete` (`True`, если прочитаны все задачи). |
 | `list_new_completed_tasks(project_id, cutoff, known_task_ids)` | Задачи проекта со статусом CVAT `completed`, ID которых нет в `known_task_ids`, по возрастанию ID. `cutoff` на отбор не влияет. |
 | `count_task_shapes(task_id)` | Число shape в задаче. |
-| `count_task_label_shapes(task_id, label)` | Число shape метки `label` в задаче. Если такой метки в задаче нет, метод вызывает `Cveta2Error`. |
+| `count_task_label_shapes(task_id, label)` | Число shape метки `label` в задаче. Если такой метки в задаче нет, метод выбрасывает `Cveta2Error`. |
 
 ### Методы изменения задач
 
@@ -185,10 +185,10 @@ list_projects() requires a context manager. Use: with CvatClient(cfg) as client:
 
 | Метод | Что делает |
 | --- | --- |
-| `set_task_jobs_status(task_id, *, stage=None, state=None)` | Ставит stage и/или state всем [job](../GLOSSARY.md#cvat-annotations) задачи и возвращает число job. Без `stage` и `state` вызывает `Cveta2Error`. |
+| `set_task_jobs_status(task_id, *, stage=None, state=None)` | Ставит stage и/или state всем [job](../GLOSSARY.md#cvat-annotations) задачи и возвращает число job. Без `stage` и `state` выбрасывает `Cveta2Error`. |
 | `complete_task(task_id)` | Ставит всем job stage `acceptance` и state `completed`. Возвращает число job. |
 | `delete_task(task_id)` | Удаляет задачу навсегда, вместе с данными и job. |
-| `drop_label_annotations(task_id, label)` | Удаляет из задачи все shape метки `label` и возвращает число удалённых. Если такой метки в задаче нет, метод вызывает `Cveta2Error`. |
+| `drop_label_annotations(task_id, label)` | Удаляет из задачи все shape метки `label` и возвращает число удалённых. Если такой метки в задаче нет, метод выбрасывает `Cveta2Error`. |
 | `mark_frames_deleted(task_id, image_names)` | Помечает удалёнными кадры с этими именами изображений. Имена, которых нет в задаче, метод пропускает с предупреждением. Возвращает число кадров, которые стали удалёнными. |
 | `mark_frames_deleted_by_ids(task_id, frame_ids)` | Помечает удалёнными кадры с этими номерами. Номера вне задачи метод пропускает с предупреждением. Возвращает число кадров, которые стали удалёнными. |
 
@@ -220,7 +220,7 @@ list_projects() requires a context manager. Use: with CvatClient(cfg) as client:
 | `organization` | `str \| None` | Организация; пустая строка превращается в `None`. |
 | `username` | `str \| None` | Логин. |
 | `password` | `str \| None` | Пароль. |
-| `request_timeout` | `float \| None` | Тайм-аут запросов, секунды. |
+| `request_timeout` | `float \| None` | Таймаут запросов, секунды. |
 
 | Метод | Что делает |
 | --- | --- |
@@ -228,10 +228,10 @@ list_projects() requires a context manager. Use: with CvatClient(cfg) as client:
 | `CvatConfig.from_file(path)` | Только логин и пароль из личного файла. Адреса в личном файле нет. Нет файла — пустые настройки. |
 | `CvatConfig.from_env()` | Только `CVAT_USERNAME`, `CVAT_PASSWORD` и `CVETA2_DATA_TIMEOUT`. |
 | `cfg.merge(other)` | Новые настройки: непустые значения `other` заменяют значения `cfg`. |
-| `cfg.require_credentials()` | Возвращает `cfg`, если есть логин и пароль, иначе вызывает `MissingCredentialsError`. |
-| `cfg.save_to_file(path)` | Ничего не пишет. Вызывает `Cveta2Error` с текстом `To update credentials in <путь>, run cveta2 setup.` |
+| `cfg.require_credentials()` | Возвращает `cfg`, если есть логин и пароль, иначе выбрасывает `MissingCredentialsError`. |
+| `cfg.save_to_file(path)` | Ничего не пишет. Выбрасывает `Cveta2Error` с текстом `To update credentials in <путь>, run cveta2 setup.` |
 
-`load` и `from_file` на личном файле прежнего формата вызывают то же исключение `Personal configuration needs an upgrade. Run cveta2 setup.`
+`load` и `from_file` на личном файле прежнего формата выбрасывают то же исключение `Personal configuration needs an upgrade. Run cveta2 setup.`
 
 ### CvatApiPort
 
@@ -243,11 +243,11 @@ list_projects() requires a context manager. Use: with CvatClient(cfg) as client:
 
 | Класс | Родитель | Когда возникает | Что содержит |
 | --- | --- | --- | --- |
-| `Cveta2Error` | `Exception` | Базовый класс. Пакет вызывает его напрямую при неверных аргументах, конфликте с общей конфигурацией, неоднозначном имени проекта и других ошибках без отдельного класса. | Текст сообщения. |
+| `Cveta2Error` | `Exception` | Базовый класс. Пакет выбрасывает его напрямую при неверных аргументах, конфликте с общей конфигурацией, неоднозначном имени проекта и других ошибках без отдельного класса. | Текст сообщения. |
 | `CvatApiError` | `Cveta2Error` | CVAT вернул ошибку, или запрос не удался после всех повторов. | `status_code`, `retry_after`, `diagnostics`. |
 | `ProjectNotFoundError` | `Cveta2Error` | Проекта с таким именем нет. | Текст сообщения. |
 | `TaskNotFoundError` | `Cveta2Error` | Задача не найдена по ID или имени. | Текст сообщения. |
-| `TaskDataNotUploadedError` | `CvatApiError` | В задаче CVAT ещё нет загруженных данных: CVAT ответил `400 Data is not uploaded for the task yet`. Выгрузки такую задачу пропускают, а другие операции, которые читают её данные или аннотации, вызывают это исключение. | `status_code` (400), `diagnostics`. |
+| `TaskDataNotUploadedError` | `CvatApiError` | В задаче CVAT ещё нет загруженных данных: CVAT ответил `400 Data is not uploaded for the task yet`. Выгрузки такую задачу пропускают, а другие операции, которые читают её данные или аннотации, выбрасывают это исключение. | `status_code` (400), `diagnostics`. |
 | `MissingCredentialsError` | `Cveta2Error` | Нет логина или пароля CVAT. | Текст с подсказкой, где их задать. |
 | `MissingHostError` | `Cveta2Error` | Общая конфигурация не выбрана, и `Connection(host=…)` не передан. | Текст с подсказкой. |
 | `InteractiveModeRequiredError` | `Cveta2Error` | Только в CLI: нужен ответ пользователя, а интерактивный режим выключен или стандартный ввод — не терминал. | Текст с подсказкой, какой флаг или переменную использовать. |
@@ -465,7 +465,7 @@ print(len(parts.dataset), len(parts.obsolete), len(parts.in_progress))
 ManagedDataset.open(directory: str | Path) -> ManagedDataset
 ```
 
-`open` раскрывает `~`, делает путь абсолютным и читает `dataset.yaml`. Файл должен быть корректным определением управляемого датасета, иначе метод вызывает `ManagedDatasetError`; если `dataset.yaml` нет, текст ошибки такой: `<каталог>/dataset.yaml: required payload file is missing.` Остальные файлы `open` не читает, сеть ему не нужна.
+`open` раскрывает `~`, делает путь абсолютным и читает `dataset.yaml`. Файл должен быть корректным определением управляемого датасета, иначе метод выбрасывает `ManagedDatasetError`; если `dataset.yaml` нет, текст ошибки такой: `<каталог>/dataset.yaml: required payload file is missing.` Остальные файлы `open` не читает, сеть ему не нужна.
 
 Объект неизменяемый, его поле `directory` содержит абсолютный путь `Path` к каталогу.
 
@@ -473,7 +473,7 @@ ManagedDataset.open(directory: str | Path) -> ManagedDataset
 
 ### Определение датасета: metadata и parse_yaml
 
-Свойство `metadata` при каждом обращении заново читает текущий `dataset.yaml` и возвращает определение датасета, поэтому правки файла после `open` видны сразу. Если файла нет или он некорректен, свойство вызывает `ManagedDatasetError`.
+Свойство `metadata` при каждом обращении заново читает текущий `dataset.yaml` и возвращает определение датасета, поэтому правки файла после `open` видны сразу. Если файла нет или он некорректен, свойство выбрасывает `ManagedDatasetError`.
 
 `ManagedDataset.parse_yaml(text)` разбирает уже прочитанный текст `str` или UTF-8 байты `bytes` по тем же правилам и ничего не читает с диска. Ошибка разбора тоже даёт `ManagedDatasetError`, например `Invalid managed file dataset.yaml: clearml: Field required; …` или `Cannot parse dataset.yaml: Duplicate YAML key: 'a' (line 2)`.
 
@@ -515,7 +515,7 @@ ManagedDataset.observe_progress(observer=<вывод в stderr>, *, interval: fl
 - `failed` — этап закончился исключением, но оно не всегда доходит до вашего кода: например, `verify()` возвращает отсутствующий файл в `blockers`.
 - `interrupted` — этап прервали `KeyboardInterrupt` или `SystemExit`.
 
-`interval` должен быть больше нуля, иначе блок вызывает `ValueError` с текстом `Progress interval must be positive`. Без блока операции пишут в stderr строки вида `Чтение dataset.yaml · finished (0.0s)`, как CLI.
+`interval` должен быть больше нуля, иначе блок выбрасывает `ValueError` с текстом `Progress interval must be positive`. Без блока операции пишут в stderr строки вида `Чтение dataset.yaml · finished (0.0s)`, как CLI.
 
 ### Результат локальной проверки
 
@@ -529,7 +529,7 @@ ManagedDataset.observe_progress(observer=<вывод в stderr>, *, interval: fl
 | `row_count` | Число строк `dataset.csv`; `0`, если файлы не прочитаны. |
 | `archive_count` | Число прочитанных архивов `extended/`. |
 
-Если файла нет или он повреждён, метод не вызывает исключение, а возвращает blocker в `blockers`. С `output` или `force_resplit`, но без `for_publish` метод вызывает `ManagedDatasetError` с текстом `Review output and force_resplit require for_publish=True.`
+Если файла нет или он повреждён, метод не выбрасывает исключение, а возвращает blocker в `blockers`. С `output` или `force_resplit`, но без `for_publish` метод выбрасывает `ManagedDatasetError` с текстом `Review output and force_resplit require for_publish=True.`
 
 ### Результат проверки перед публикацией
 
@@ -564,9 +564,9 @@ ManagedDataset.observe_progress(observer=<вывод в stderr>, *, interval: fl
 ### Исключения управляемого датасета
 
 - `ManagedDatasetError` из `cveta2.domain.managed.metadata` — файлы каталога нельзя прочитать или разобрать, или аргументы метода несовместимы. Подкласс `Cveta2Error`.
-- `ManagedPublicationError` из `cveta2.domain.managed.publication` — подкласс `ManagedDatasetError`, его вызывает `publish`. Поле `result` описано в [dataset publish](commands/dataset.md#из-python-4).
-- Операции, которые обращаются к CVAT, S3 и ClearML, вызывают и другие подклассы `Cveta2Error`, например `CvatApiError` и ошибки конфигурации.
-- `observe_progress` с `interval <= 0` вызывает `ValueError`, а не `Cveta2Error`.
+- `ManagedPublicationError` из `cveta2.domain.managed.publication` — подкласс `ManagedDatasetError`, его выбрасывает `publish`. Поле `result` описано в [dataset publish](commands/dataset.md#из-python-4).
+- Операции, которые обращаются к CVAT, S3 и ClearML, выбрасывают и другие подклассы `Cveta2Error`, например `CvatApiError` и ошибки конфигурации.
+- `observe_progress` с `interval <= 0` выбрасывает `ValueError`, а не `Cveta2Error`.
 
 Оба класса из `cveta2` не экспортируются, поэтому ловите их как `cveta2.Cveta2Error`.
 

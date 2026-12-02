@@ -82,7 +82,7 @@ ClearML SDK печатает свои строки о загрузке файл�
 |---|---|---|
 | `Expected a regular, nonsymlink file: output/prepared-1/dataset.csv` | Нет `dataset.csv`, `dataset.yaml` или `sources.tar.gz`, или это символическая ссылка: подготовка была заблокирована (`ready: false`) или указан не тот каталог. | Посмотрите `blockers` в `report.json`, исправьте данные и подготовьте заново. |
 | `Архив sources.tar.gz повреждён или неполон: <причина>; запустите cveta2 verify заново.` | Архив испорчен или в нём не четыре файла выгрузки. | Подготовьте заново командой `cveta2 verify`. |
-| `Invalid dataset metadata …/dataset.yaml: …` | `dataset.yaml` не разбирается строго: опечатка в ключе, неверный тип. Если в тексте ошибки есть `format: Extra inputs are not permitted`, родитель — версия [управляемого датасета](../../GLOSSARY.md#managed-datasets). | Исправьте названный ключ. Для управляемого датасета выберите другое `clearml.dataset` или работайте с ним через `cveta2 dataset` ([dataset](dataset.md)). |
+| `Invalid dataset metadata …/dataset.yaml: …` | `dataset.yaml` не разбирается строго: опечатка в ключе, неверный тип. Если в тексте ошибки есть `format: Extra inputs are not permitted`, родитель — версия [управляемого датасета](../../GLOSSARY.md#managed-datasets). | Исправьте названный ключ. Для управляемого датасета выберите другое `clearml.dataset` или работайте с ним через [`cveta2 dataset`](dataset.md). |
 | `В dataset.yaml нет назначения публикации: добавьте блок clearml с ключами clearml.project и clearml.dataset.` | Нет блока `clearml` с `clearml.project` и `clearml.dataset`. | Добавьте блок `clearml`. |
 | `Cannot retrieve the latest finalized ClearML dataset; check ClearML configuration, credentials and connectivity (…)` | ClearML не настроен на этой машине, ключи неверны или сервер недоступен. | Проверьте настройку ClearML командой `cveta2 doctor`. |
 | `После verify появилась новая версия Quality/Steel/defects: сейчас последняя <новый ID> (версия 2), verify видел <старый ID> (версия 1). Запустите cveta2 verify заново.` | После подготовки в ClearML опубликована другая версия этого датасета. | Запустите `cveta2 verify` заново: новая подготовка возьмёт новую версию как родителя. |
@@ -153,7 +153,7 @@ if prepared.ready and not prepared.pending:
     print(publication.dataset_id, publication.version)
 ```
 
-Подробнее об API — на странице [python-api.md](../python-api.md).
+Подробнее об API — в [python-api.md](../python-api.md).
 
 ## См. также
 

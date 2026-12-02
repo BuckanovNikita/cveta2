@@ -1,6 +1,6 @@
 # cveta2 doctor
 
-Проверяет конфигурацию, ключи S3, подключение к ClearML и права на каталоги кэша. Запускайте команду после `cveta2 setup` ([setup.md](setup.md)) или когда другие команды завершаются с ошибками конфигурации.
+Проверяет конфигурацию, ключи S3, подключение к ClearML и права на каталоги кэша. Запускайте команду после [`cveta2 setup`](setup.md) или когда другие команды завершаются с ошибками конфигурации.
 
 ## Примеры
 
@@ -42,7 +42,7 @@ CVETA2_CONFIG=~/alt/config.yaml cveta2 doctor
    - Если в общей конфигурации заданы [общие каталоги кэша](../../GLOSSARY.md#images-and-caches) (`cache_folders`), для каждого печатает строку `cache_folders: <каталог> — <состояние>`. Состояния: `OK` (каталог читается, в него можно писать), `только чтение`, `нет каталога`, `это не каталог`, `нет прав на чтение`; всё, кроме `OK`, — предупреждение. Проверка не пройдена, только если не читается ни один каталог, то есть ни у одного нет состояния `OK` или `только чтение`: `config: ни один общий каталог кэша из cache_folders не доступен для чтения`.
    - К CVAT команда не подключается, поэтому неверный пароль или недоступный сервер она не обнаружит.
 2. **Ключи AWS (необязательная).** Просит boto3 найти ключи доступа обычным способом и выводит профиль, регион, а также первые и последние 4 символа ключа. К самому S3 запросов нет.
-3. **Подключение ClearML (необязательная).** Подключение нужно для `verify <каталог>` и `upload-dataset`, а из подкоманд `cveta2 dataset` ([dataset.md](dataset.md)) — для `get`, `publish`, `verify --for-publish` и для `update` по ссылке или с `--from-version`. Настройки читаются так же, как в ClearML SDK: файл `~/clearml.conf` и старый `~/trains.conf`, если он есть (а если задан `CLEARML_CONFIG_FILE` — только файл из этой переменной), а также переменные `CLEARML_API_HOST`, `CLEARML_API_ACCESS_KEY`, `CLEARML_API_SECRET_KEY`, которые важнее файла.
+3. **Подключение ClearML (необязательная).** Подключение нужно для `verify <каталог>` и `upload-dataset`, а из подкоманд [`cveta2 dataset`](dataset.md) — для `get`, `publish`, `verify --for-publish` и для `update` по ссылке или с `--from-version`. Настройки читаются так же, как в ClearML SDK: файл `~/clearml.conf` и старый `~/trains.conf`, если он есть (а если задан `CLEARML_CONFIG_FILE` — только файл из этой переменной), а также переменные `CLEARML_API_HOST`, `CLEARML_API_ACCESS_KEY`, `CLEARML_API_SECRET_KEY`, которые важнее файла.
    - Подключение настроено, если есть ключ доступа и секретный ключ (или `CLEARML_AUTH_TOKEN`) и SDK может определить адреса веб-приложения и сервера файлов. Иначе — `не настроен`, и к серверу команда не обращается.
    - Адреса веб-приложения и сервера файлов SDK вычисляет сам, только если у адреса сервера API вид `api.<домен>` или порт 8008. Для другого адреса задайте их явно: `CLEARML_WEB_HOST` и `CLEARML_FILES_HOST` или `api.web_server` и `api.files_server` в файле. Без адреса сервера файлов загрузка в ClearML не работает.
    - Если адрес сервера не задан, SDK использует свой адрес по умолчанию `https://api.clear.ml`; команда помечает его `(адрес SDK по умолчанию)`.
@@ -123,9 +123,9 @@ doctor: обязательные проверки пройдены
 
 | Сообщение | Причина | Что сделать |
 |---|---|---|
-| `config: 'host' is not configured (set cvat.host in config)` | Общий файл не выбран: личного файла нет, и переменная `CVETA2_GLOBAL_CONFIG` не задана. Адрес CVAT задаёт только общий файл. | Запустите `cveta2 setup` ([setup.md](setup.md)). |
-| `config: No credentials: provide CVAT_USERNAME + CVAT_PASSWORD` | Нет логина или пароля ни в личном файле, ни в окружении. Или `CVETA2_GLOBAL_CONFIG` выбирает общий файл с другим адресом CVAT, и логин из личного файла не используется. | Запустите `cveta2 setup` ([setup.md](setup.md)) или задайте `CVAT_USERNAME` и `CVAT_PASSWORD`. |
-| `doctor: обязательная проверка конфигурации недоступна: Cannot read configuration <путь>: FileNotFoundError` | Общий файл, на который указывает `CVETA2_GLOBAL_CONFIG` или `global_config`, не найден. Проверка кэша в этом случае тоже не выполняется: `doctor: необязательная проверка кэша недоступна: ...`. Код завершения `1`. | Проверьте путь или подключите файл заново: `cveta2 setup`. |
+| `config: 'host' is not configured (set cvat.host in config)` | Общий файл не выбран: личного файла нет, и переменная `CVETA2_GLOBAL_CONFIG` не задана. Адрес CVAT задаёт только общий файл. | Запустите [`cveta2 setup`](setup.md). |
+| `config: No credentials: provide CVAT_USERNAME + CVAT_PASSWORD` | Нет логина или пароля ни в личном файле, ни в окружении. Или `CVETA2_GLOBAL_CONFIG` выбирает общий файл с другим адресом CVAT, и логин из личного файла не используется. | Запустите [`cveta2 setup`](setup.md) или задайте `CVAT_USERNAME` и `CVAT_PASSWORD`. |
+| `doctor: обязательная проверка конфигурации недоступна: Cannot read configuration <путь>: FileNotFoundError` | Общий файл, на который указывает `CVETA2_GLOBAL_CONFIG` или `global_config`, не найден. Проверка кэша в этом случае тоже не выполняется: `doctor: необязательная проверка кэша недоступна: ...` Код завершения `1`. | Проверьте путь или подключите файл заново: `cveta2 setup`. |
 | `doctor: обязательная проверка конфигурации недоступна: Personal configuration needs an upgrade. Run cveta2 setup.` | Личный файл прежнего формата: в нём нет `schema_version` или стоит `schema_version: 1`. Проверка остановилась до чтения его настроек. Код завершения `1`. | Запустите [cveta2 setup](setup.md). |
 | `doctor: обязательная проверка конфигурации недоступна: A global configuration was supplied as the personal file. Check CVETA2_CONFIG.` | `CVETA2_CONFIG` указывает на общий файл, а не на личный. Код завершения `1`. | Укажите в `CVETA2_CONFIG` путь к личному файлу или уберите переменную. |
 | `doctor: обязательная проверка конфигурации недоступна: Cannot read configuration <путь>: <класс ошибки>, line <строка>, column <столбец>` | Личный файл не разбирается как YAML. Код завершения `1`. | Исправьте файл в указанном месте или создайте его заново: `cveta2 setup`. |
@@ -158,7 +158,7 @@ except cveta2.MissingCredentialsError as error:
 
 ## См. также
 
-- Конфигурация ([configuration.md](../configuration.md))
-- `cveta2 setup` ([setup.md](setup.md))
-- Изображения и кэши ([images-and-cache.md](../images-and-cache.md))
+- [Конфигурация](../configuration.md)
+- [`cveta2 setup`](setup.md)
+- [Изображения и кэши](../images-and-cache.md)
 - [GLOSSARY.md](../../GLOSSARY.md) — глоссарий
