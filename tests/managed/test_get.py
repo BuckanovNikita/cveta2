@@ -17,6 +17,7 @@ import yaml
 from cveta2 import CSV_COLUMNS, Cveta2Error, ManagedDataset
 from cveta2.interfaces.cli import main
 from tests.managed.layout import ROOT_FILES, load_classes, save_classes, save_fetch
+from tests.managed.test_progress import hold_terminal
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -320,3 +321,24 @@ def test_get_does_not_call_a_standalone_bundle_version_a_retired_layout(
     assert "missing managed payload files: snapshot.yaml, tasks.csv, classes.yaml." in str(refused.value)
     assert "retired" not in str(refused.value)
     assert not target.exists()
+
+
+def test_cli_get_on_a_terminal_shows_elapsed_time_while_the_last_file_download_is_held(
+    dataset_service: _DatasetService, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    terminal = hold_terminal(monkeypatch, _NESTED)
+
+    def hold_nested_file(filename: str) -> None:
+        if filename == _NESTED:
+            assert terminal.updated.wait(3)
+
+    dataset_service.versions["old"].on_download = hold_nested_file
+    with ManagedDataset.observe_progress(interval=0.01):
+        main(["dataset", "get", _REFERENCE, "--output", str(tmp_path / "checkout")])
+
+    held = terminal.frames()
+    assert all("6/7" in frame for frame in held)
+    assert len(terminal.timers()) >= 2
+    output = terminal.getvalue()
+    assert "· 7/7 · finished" in output
+    assert output.endswith(f"{tmp_path / 'checkout'}\n")

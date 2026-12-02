@@ -1,6 +1,7 @@
 """Observe managed operations while their underlying call is still held."""
 
 import io
+import re
 import sys
 import threading
 from itertools import chain, count
@@ -11,6 +12,44 @@ import pytest
 from cveta2.adapters.execution import progress
 from cveta2.adapters.execution.progress import ProgressEvent, observe_progress, phase
 from cveta2.interfaces.managed_progress import command_progress
+
+_TIMER = re.compile(r"\((\d+\.\d)s\)")
+
+
+class Terminal(io.StringIO):
+    """Stand in for a terminal and signal once a stage has shown two different elapsed times."""
+
+    def __init__(self, stage: str) -> None:
+        """Watch the redraws that name ``stage``."""
+        super().__init__()
+        self.stage = stage
+        self.updated = threading.Event()
+
+    @override
+    def isatty(self) -> bool:
+        return True
+
+    def frames(self) -> list[str]:
+        """Return each redraw of the progress line that names the stage."""
+        return [frame.rstrip() for frame in self.getvalue().split("\r") if self.stage in frame]
+
+    def timers(self) -> set[str]:
+        return {timer for frame in self.frames() for timer in _TIMER.findall(frame)}
+
+    @override
+    def write(self, text: str) -> int:
+        written = super().write(text)
+        if len(self.timers()) >= 2:
+            self.updated.set()
+        return written
+
+
+def hold_terminal(monkeypatch: pytest.MonkeyPatch, stage: str) -> Terminal:
+    """Attach stdout to a terminal whose clock advances ten seconds per reading."""
+    terminal = Terminal(stage)
+    monkeypatch.setattr(sys, "stdout", terminal)
+    monkeypatch.setattr(progress, "monotonic", count(0, 10).__next__)
+    return terminal
 
 
 def test_nested_wait_is_visible_before_release_and_stops_after_exit() -> None:
@@ -104,3 +143,57 @@ def test_command_respects_an_explicit_observer(capsys: pytest.CaptureFixture[str
     assert [event.status for event in seen] == ["started", "advanced", "finished"]
     assert seen[-1].completed == seen[-1].total == 1
     assert capsys.readouterr().out == ""
+
+
+def test_terminal_shows_elapsed_time_of_an_opaque_step_inside_counted_work(monkeypatch: pytest.MonkeyPatch) -> None:
+    terminal = hold_terminal(monkeypatch, "archive")
+    with observe_progress(interval=0.01), command_progress(), phase("get"), phase("files", 7) as advance:
+        for _ in range(6):
+            advance()
+        with phase("archive"):
+            assert terminal.updated.wait(3)
+    assert all("6/7" in frame for frame in terminal.frames())
+
+
+def test_terminal_shows_elapsed_time_while_one_counted_item_is_held(monkeypatch: pytest.MonkeyPatch) -> None:
+    terminal = hold_terminal(monkeypatch, "tasks")
+    with observe_progress(interval=0.01), command_progress(), phase("update"), phase("tasks", 2):
+        assert terminal.updated.wait(3)
+        assert all("0/2" in frame for frame in terminal.frames())
+
+
+def test_terminal_keeps_the_timer_and_counter_of_a_long_stage_on_a_narrow_screen(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("COLUMNS", "80")
+    monkeypatch.setenv("LINES", "24")
+    uri = "s3://example-bucket/" + "annotations/" * 12 + "extra.csv"
+    terminal = hold_terminal(monkeypatch, "s3://example-bucket")
+    with observe_progress(interval=0.01), command_progress(), phase("update"), phase("sources", 3) as advance:
+        advance()
+        with phase(f"Чтение CSV {uri}"):
+            assert terminal.updated.wait(3)
+            frames = terminal.frames()
+    assert all(len(frame) < 80 for frame in frames)
+    assert all("1/3" in frame and _TIMER.search(frame) for frame in frames)
+
+
+@pytest.mark.parametrize("interactive", [False, True])
+def test_command_leaves_counted_totals_on_stdout(monkeypatch: pytest.MonkeyPatch, *, interactive: bool) -> None:
+    stream = io.StringIO()
+    monkeypatch.setattr(stream, "isatty", lambda: interactive)
+    monkeypatch.setattr(sys, "stdout", stream)
+    with command_progress(), phase("update"), phase("tasks", 2) as advance:
+        advance()
+        advance()
+    assert re.search(r"^tasks · 2/2 · finished \(\d+\.\ds\)$", stream.getvalue().replace("\r", "\n"), re.MULTILINE)
+
+
+def test_default_python_progress_counts_completed_items(capsys: pytest.CaptureFixture[str]) -> None:
+    with phase("tasks", 2) as advance:
+        advance()
+        advance()
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert "tasks · 0/2 · started" in err
+    assert "tasks · 2/2 · finished" in err
