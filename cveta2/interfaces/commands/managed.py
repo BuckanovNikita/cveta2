@@ -45,9 +45,14 @@ def configure_managed_verify(parser: argparse.ArgumentParser) -> None:
 
 def _show_blocker(report: VerificationReport, blocker: str) -> None:
     path, separator, reason = blocker.partition(": ")
-    if separator and path.startswith("/") and "/extended/" in path:
+    _, archive, relative = path.rpartition("/extended/")
+    if separator and path.startswith("/") and archive:
+        name = "extended/" + relative
+        cause = (
+            reason.partition(" named ")[0] if reason.startswith("expected exactly one regular tar member") else reason
+        )
         report.record(blocker)
-        report.finding("extended/" + path.split("/extended/", 1)[1], reason, blocker=True)
+        report.finding(cause, name, blocker=True, affected=(name,), unit="архивов")
     else:
         report.finding(blocker, blocker, blocker=True)
 
@@ -67,6 +72,14 @@ def _show_preview(
                 f"Pending split for: {changes.missing_split_images[0]}",
                 blocker=True,
                 affected=changes.missing_split_images,
+                unit="изображений",
+            )
+        elif blocker.startswith("Published splits changed.") and changes.split_changes:
+            report.finding(
+                "Published splits changed",
+                blocker,
+                blocker=True,
+                affected=tuple(name for name, _, _ in changes.split_changes),
                 unit="изображений",
             )
         else:

@@ -1,8 +1,9 @@
 """Effects remain external and lexical input and cleanup are explicit."""
 
+import os
 from io import BytesIO
 from pathlib import Path
-from typing import override
+from typing import IO, override
 
 import pandas as pd
 import pytest
@@ -463,3 +464,76 @@ def test_verify_interruption_keeps_run_log(
     log = Path(output.splitlines()[-1].removeprefix("Журнал: ")).read_text(encoding="utf-8")
     assert str(source) in log
     assert "проверка прервана" in log
+
+
+def test_verify_cli_reports_partial_log_on_write_failure(
+    capture_info_logs: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from cveta2.interfaces.cli import main
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    original = os.fdopen
+
+    def open_log(fd: int, *, mode: str, encoding: str) -> IO[str]:
+        stream: IO[str] = original(fd, mode=mode, encoding=encoding)
+
+        def write(message: str) -> int:
+            if "Проверка CSV" in message:
+                raise OSError("disk full")
+            return original_write(message)
+
+        original_write = stream.write
+        monkeypatch.setattr(stream, "write", write)
+        return stream
+
+    monkeypatch.setattr(os, "fdopen", open_log)
+    with pytest.raises(SystemExit) as stopped:
+        main(["verify", str(tmp_path / "input.csv")])
+    assert stopped.value.code == 2
+    (path,) = (tmp_path / "cveta2" / "logs").glob("*.log")
+    assert str(path) in capsys.readouterr().out
+    assert path.read_text().startswith("Режим:")
+    assert f"частичный файл: {path}" in capture_info_logs[-1]
+    assert "disk full" in capture_info_logs[-1]
+
+
+def test_verify_cli_logs_sanitized_early_error_on_each_invocation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], capture_info_logs: list[str]
+) -> None:
+    from cveta2.interfaces.cli import main
+
+    source = tmp_path / "input.csv"
+    source.touch()
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    invalid_threshold = "-172.25"
+
+    paths = []
+    for _ in range(2):
+        with pytest.raises(SystemExit) as stopped:
+            main(["verify", str(source), "--iou-threshold", invalid_threshold])
+        assert stopped.value.code == 2
+        path = Path(capsys.readouterr().out.splitlines()[-1].removeprefix("Журнал: "))
+        paths.append(path)
+        message = capture_info_logs[-1].removeprefix("Ошибка проверки: ")
+        assert message.startswith("Некорректная конфигурация:")
+        assert "iou_threshold" in message
+        assert invalid_threshold not in message
+        assert invalid_threshold not in path.read_text()
+        assert f"Исход: {message}" in path.read_text()
+    assert paths[0] != paths[1]
+
+
+def test_verify_cli_reports_log_creation_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_info_logs: list[str]
+) -> None:
+    from cveta2.interfaces.cli import main
+
+    state = tmp_path / "state"
+    state.touch()
+    monkeypatch.setenv("XDG_STATE_HOME", str(state))
+    with pytest.raises(SystemExit) as stopped:
+        main(["verify", str(tmp_path / "input.csv")])
+    assert stopped.value.code == 2
+    assert str(state / "cveta2" / "logs") in capture_info_logs[-1]
+    assert "NotADirectoryError" in capture_info_logs[-1]
+    assert "частичный файл" not in capture_info_logs[-1]

@@ -16,6 +16,7 @@ from cveta2.domain.verification.models import ValidationOptions, ValidationResul
 from cveta2.interfaces.commands.interactive.bundle import collect_decisions
 from cveta2.interfaces.commands.verification_report import VerificationReport, verification_report
 from cveta2.interfaces.datasets import prepare_dataset, upload_dataset, verify
+from cveta2.interfaces.diagnostics import validation_diagnostic
 
 
 def configure_verify(parser: argparse.ArgumentParser) -> None:
@@ -170,8 +171,8 @@ def _broken_images(result: PreparedDataset) -> str | None:
     return f"В broken-images.csv записано {len(broken)} строк {images} изображений с отклонёнными строками: {path}"
 
 
-def _report_preparation(result: PreparedDataset, report: VerificationReport) -> None:
-    report.validation(result.validation.result, by_image=True)
+def _report_preparation(result: PreparedDataset, report: VerificationReport, *, clean: bool) -> None:
+    report.validation(result.validation.result, cleanup_refused=not clean, by_image=True)
     for blocker in result.blockers:
         report.finding(blocker, blocker, blocker=True)
     for change in result.changes:
@@ -219,7 +220,7 @@ def _prepare(args: argparse.Namespace, report: VerificationReport) -> None:
                 raise
             report.record(str(error))
             options = collect_decisions(options, error.decisions)
-    _report_preparation(result, report)
+    _report_preparation(result, report, clean=options.clean)
 
 
 def _validate_csv_arguments(args: argparse.Namespace) -> None:
@@ -255,7 +256,8 @@ def run_verify(args: argparse.Namespace) -> None:
         logger.info("Проверка отменена.")
         raise SystemExit(1) from None
     except (Cveta2Error, ValidationError, OSError) as error:
-        logger.info(f"Ошибка проверки: {error}")
+        detail = validation_diagnostic(error) if isinstance(error, ValidationError) else str(error)
+        logger.info(f"Ошибка проверки: {detail}")
         raise SystemExit(2) from error
 
 
@@ -276,8 +278,9 @@ def _verify(args: argparse.Namespace, report: VerificationReport, *, directory: 
         output_dir=args.output_dir,
         clean=args.clean,
     )
-    blocked = result.structural_errors or (result.requires_cleanup and not args.clean)
-    report.validation(result, blocked=blocked)
+    cleanup_refused = result.requires_cleanup and not args.clean
+    blocked = result.structural_errors or cleanup_refused
+    report.validation(result, cleanup_refused=cleanup_refused)
     verdict = "CSV не прошёл проверку" if blocked else "CSV прошёл проверку"
     report.show(f"{verdict}: {_totals(result)}")
     if args.output_dir is not None:

@@ -8,7 +8,11 @@ from pathlib import Path
 from tempfile import mkstemp
 from typing import TYPE_CHECKING
 
+from pydantic import ValidationError
+
 from cveta2.domain.errors import Cveta2Error
+from cveta2.domain.verification.models import REPAIR_CODES
+from cveta2.interfaces.diagnostics import validation_diagnostic
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -48,7 +52,7 @@ class VerificationReport:
             self._stream.write(message + "\n")
             self._stream.flush()
         except (OSError, UnicodeError) as error:
-            raise _log_error(self._path, error) from error
+            raise _log_error(self._path, error, partial=True) from error
 
     def finding(
         self,
@@ -80,7 +84,7 @@ class VerificationReport:
         )
         self.record(issue.model_dump_json())
 
-    def validation(self, result: "ValidationResult", *, blocked: bool = False, by_image: bool = False) -> None:
+    def validation(self, result: "ValidationResult", *, cleanup_refused: bool = False, by_image: bool = False) -> None:
         """Record all findings, affected positions, and proposed repairs."""
         images: dict[int, str] | None = None
         if by_image:
@@ -96,7 +100,9 @@ class VerificationReport:
                         if isinstance(name, str) and name
                     )
         for issue in result.issues:
-            self.issue(issue, blocker=blocked and issue.severity == "error", images=images)
+            structural = result.structural_errors and issue.row_position is None and issue.severity == "error"
+            requires_consent = cleanup_refused and (issue.severity == "error" or issue.code in REPAIR_CODES)
+            self.issue(issue, blocker=structural or requires_consent, images=images)
         self.record(f"Отклонённые строки: {tuple(position + 2 for position in result.broken_row_positions)!r}")
         self.record(f"Исправления (позиции с нуля): {result.repaired_cells!r}")
         self.record(f"Проверки: {result.checked_checks!r}; пропущены: {result.skipped_checks!r}")
@@ -124,8 +130,13 @@ class VerificationReport:
             sys.stdout.write(f"Другие причины ({hidden_causes}) | {hidden_findings} замечаний | —" + "\n")
 
 
-def _log_error(path: str | Path, error: BaseException) -> Cveta2Error:
-    return Cveta2Error(f"Ошибка журнала проверки {path}: {type(error).__name__}: {error}")
+class _VerificationLogError(Cveta2Error):
+    """The log itself failed, so it cannot reliably record the outcome."""
+
+
+def _log_error(path: str | Path, error: BaseException, *, partial: bool = False) -> _VerificationLogError:
+    retained = f" (частичный файл: {path})" if partial else ""
+    return _VerificationLogError(f"Ошибка журнала проверки {path}: {type(error).__name__}: {error}{retained}")
 
 
 @contextmanager
@@ -144,7 +155,7 @@ def verification_report(source: str | Path, mode: str) -> "Iterator[Verification
         stream = files.enter_context(os.fdopen(fd, mode="w", encoding="utf-8"))
     except OSError as error:
         os.close(fd)
-        raise _log_error(path, error) from error
+        raise _log_error(path, error, partial=True) from error
     report = VerificationReport(stream, path)
     try:
         report.record(f"Режим: {mode}\nВход: {source}")
@@ -152,6 +163,11 @@ def verification_report(source: str | Path, mode: str) -> "Iterator[Verification
             yield report
         except KeyboardInterrupt:
             report.record("Исход: проверка прервана.")
+            raise
+        except _VerificationLogError:
+            raise
+        except ValidationError as error:
+            report.record(f"Исход: {validation_diagnostic(error)}")
             raise
         except BaseException as error:
             report.record(
@@ -165,6 +181,6 @@ def verification_report(source: str | Path, mode: str) -> "Iterator[Verification
         try:
             files.close()
         except (OSError, UnicodeError) as error:
-            raise _log_error(path, error) from error
+            raise _log_error(path, error, partial=True) from error
         sys.stdout.write(f"Журнал: {path}\n")
         sys.stdout.flush()

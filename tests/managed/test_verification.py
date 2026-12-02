@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import io
 import json
 import shlex
+import tarfile
 import threading
 from contextlib import nullcontext
 from pathlib import Path
@@ -19,7 +21,7 @@ from pydantic import TypeAdapter
 from cveta2 import CSV_COLUMNS, ManagedDataset
 from cveta2.adapters.class_api.http import HttpClassApi
 from cveta2.adapters.clearml.bundle import ClearMLStore
-from cveta2.adapters.files.managed_archives import PARTITION_ARCHIVES, write_extended_csv
+from cveta2.adapters.files.managed_archives import PARTITION_ARCHIVES, archive_member_name, write_extended_csv
 from cveta2.domain.bundle.models import ApiClass, DatasetParent, UploadError
 from cveta2.domain.models import ProjectInfo
 from cveta2.domain.storage import CloudStorageInfo
@@ -316,7 +318,7 @@ def test_preview_refuses_explicit_empty_dictionary_and_replaces_ready_payload(
 
 
 def test_preview_canonicalizes_parent_name_and_reports_deliberate_resplit(
-    draft: tuple[Path, list[str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    draft: tuple[Path, list[str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     directory, _ = draft
     metadata = directory / "dataset.yaml"
@@ -350,6 +352,10 @@ def test_preview_canonicalizes_parent_name_and_reports_deliberate_resplit(
     blocked = dataset.verify(for_publish=True)
     assert not blocked.ready
     assert blocked.changes.split_changes == (("train.jpg", "train", "val"), ("val.jpg", "val", "train"))
+
+    with pytest.raises(SystemExit):
+        main(["dataset", "verify", str(directory), "--for-publish"])
+    assert "Published splits changed | 2 изображений" in capsys.readouterr().out
 
     accepted = dataset.verify(for_publish=True, force_resplit=True)
 
@@ -745,19 +751,26 @@ def _corrupt_preview_archives(directory: Path) -> list[str]:
     snapshot_path = directory / "tasks.yaml"
     definition = yaml.safe_load(definition_path.read_bytes())
     snapshot = yaml.safe_load(snapshot_path.read_bytes())
-    for index in (1, 2):
+    for index in (1, 2, 3):
         source = {"type": "s3-csv", "uri": f"s3://bucket/{index}.csv"}
         definition["sources"].append(source)
         snapshot["sources"].append({**source, "etag": "v1"})
     archives = [*PARTITION_ARCHIVES, "extended/raw.csv.tar.gz"]
-    archives.extend(f"extended/sources/source_{index}.csv.tar.gz" for index in range(3))
+    archives.extend(f"extended/sources/source_{index}.csv.tar.gz" for index in range(4))
     snapshot["extended"].update(raw=True, archives=archives)
     definition_path.write_text(yaml.safe_dump(definition), encoding="utf-8")
     snapshot_path.write_text(yaml.safe_dump(snapshot), encoding="utf-8")
-    for archive in archives:
+    samples = (None, None, b"wrong_schema\n", b"a\n", b"a\x00", b"a\xff", b'a\n"bad', b"a,a\n")
+    for index, (archive, content) in enumerate(zip(archives, samples, strict=True)):
         path = directory / archive
         path.parent.mkdir(exist_ok=True, parents=True)
-        path.write_bytes(b"not an archive")
+        if content is None:
+            path.write_bytes(b"not an archive")
+            continue
+        member = tarfile.TarInfo("wrong.csv" if index == 3 else archive_member_name(archive))
+        member.size = len(content)
+        with tarfile.open(path, "w:gz") as payload:
+            payload.addfile(member, io.BytesIO(content))
 
     return archives
 
@@ -807,12 +820,13 @@ def test_preview_cli_keeps_quarantine_and_all_archive_blockers(
     assert "quarantined.jpg" in log
     assert "bbox_x_tl" in log
     if corrupt_archives:
-        assert len(result["blockers"]) == 7
-        rows = [line for line in output.splitlines() if "| 1 замечаний |" in line]
-        assert sum("invalid tar.gz archive" in line for line in rows) == 7
+        assert len(result["blockers"]) == 8
         assert all(path in log for path in archives)
         table = [line for line in output.splitlines() if " | " in line][1:]
-        assert all("invalid tar.gz archive" in line for line in table[:7])
+        assert "invalid tar.gz archive" in table[0]
+        assert "| 2 архивов |" in table[0]
+        assert len({line.split(" | ")[0] for line in table[:7]}) == 7
+        assert all("архивов |" in line for line in table[:7])
         counts: dict[str, int] = {}
         for issue in result["issues"]:
             code = issue["code"]
@@ -822,3 +836,15 @@ def test_preview_cli_keeps_quarantine_and_all_archive_blockers(
         hidden = ordered[5:]
         assert hidden
         assert table[-1] == f"Другие причины ({len(hidden)}) | {sum(counts[code] for code in hidden)} замечаний | —"
+
+
+def test_preview_cli_prioritizes_structural_causes(
+    draft: tuple[Path, list[str]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    directory, _ = draft
+    path = directory / "dataset.csv"
+    pd.read_csv(path).drop(columns=["instance_label", "bbox_x_br"]).assign(extra="extra").to_csv(path, index=False)
+    with pytest.raises(SystemExit):
+        main(["dataset", "verify", str(directory), "--for-publish"])
+    output = capsys.readouterr().out
+    assert output.index("missing_column |") < output.index("No valid images remain for publication. |")

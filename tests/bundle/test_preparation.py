@@ -705,6 +705,8 @@ def test_cli_preparation_keeps_artifacts_and_complete_diagnostics(
     assert "Строки затронутых изображений" in log
     assert "Класс добавлен" in log
     assert ("Нужна очистка" in log) is not clean
+    if not clean:
+        assert output.index("duplicate_row |") < output.index("Нужна очистка:")
 
 
 def test_cli_preparation_logs_missing_files_beyond_the_console_sample(
