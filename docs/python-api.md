@@ -482,7 +482,7 @@ ManagedDataset.open(directory: str | Path) -> ManagedDataset
 | Поле | Значение |
 | --- | --- |
 | `format` | Всегда `"cveta2-managed"`. |
-| `schema_version` | Версия формата, `1`. |
+| `schema_version` | Версия формата, `2`. С `1` разбор выбрасывает `ManagedDatasetError`, в тексте которого есть `the retired tasks.yaml layout is no longer read; create the dataset again with cveta2 dataset init`. |
 | `clearml` | Назначение в ClearML: `project`, `dataset` и `output_uri` (`None`, если не задан). |
 | `api_url` | Адрес API [реестра классов](../GLOSSARY.md#classes). |
 | `sources` | Список источников в [порядке источников](../GLOSSARY.md#managed-datasets). У проекта CVAT поля `type="cvat-project"` и `project_id`, у CSV в S3 — `type="s3-csv"` и `uri`. |
@@ -527,7 +527,7 @@ ManagedDataset.observe_progress(observer=<вывод в stderr>, *, interval: fl
 | Поле | Значение |
 | --- | --- |
 | `ready` | `True`, если `blockers` пуст. |
-| `blockers` | Кортеж строк: найденные [blocker](../GLOSSARY.md#verification). Например, нет файла или архива, источники в `dataset.yaml` и `tasks.yaml` расходятся, в `dataset.yaml` нет блока `classes`, `dataset.csv` не прошёл проверку. |
+| `blockers` | Кортеж строк: найденные [blocker](../GLOSSARY.md#verification). Например, нет файла или архива, источники в `dataset.yaml` и `snapshot.yaml` расходятся, в `dataset.yaml` нет блока `classes`, `dataset.csv` не прошёл проверку. |
 | `findings` | Кортеж `cveta2.Issue`: находки проверки `dataset.csv`. Находка с `severity="error"` добавляет blocker `dataset.csv failed offline validation.` |
 | `row_count` | Число строк `dataset.csv`; `0`, если файлы не прочитаны. |
 | `archive_count` | Число прочитанных архивов `extended/`, включая архивы источников `extended/sources/source_<N>.csv.tar.gz`. |
@@ -561,7 +561,7 @@ ManagedDataset.observe_progress(observer=<вывод в stderr>, *, interval: fl
 | `split_changes` | Тройки «имя изображения, split в родителе, новый split». |
 | `missing_split_images` | Изображения с пустым `split`. |
 | `quarantined_images` | Изображения черновика, все строки которых проверка убрала. |
-| `registry_changes` | Отличия текущего ответа реестра классов от ответа, сохранённого в `tasks.yaml`, по строке на отличие. |
+| `registry_changes` | Отличия текущего ответа реестра классов от записей, сохранённых в `classes.yaml`, по строке на отличие. |
 | `autofixes` | Число исправлений, целое. |
 
 ### Исключения управляемого датасета
@@ -616,7 +616,7 @@ Quality/Steel defects
 ['cvat-project', 's3-csv']
 {'0': ('scratch', False), '1': ('dent', True)}
 True 2 5
-28 ('Открытие каталога датасета', 'started', 0.0) ('Проверка управляемого датасета', 'finished', 0.1)
+37 ('Открытие каталога датасета', 'started', 0.0) ('Проверка управляемого датасета', 'finished', 0.1)
 ```
 
 Время этапов у вас будет другим. В stderr пример ничего не пишет: все события получает `record`. Если в том же каталоге у одного изображения пустой `split`, вывод проверки будет другим:

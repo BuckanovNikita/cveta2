@@ -350,7 +350,7 @@ obsolete:
 
 Управляемый датасет — каталог, который создают и читают команды `cveta2 dataset`. Здесь описаны его файлы; что делает каждая команда, рассказано в [commands/dataset.md](commands/dataset.md), а пример полного цикла есть в [managed-workflow.md](managed-workflow.md).
 
-Команды `dataset` читают `dataset.yaml` и `tasks.yaml` строго: неизвестный ключ, повтор ключа или значение другого типа — ошибка. Например, `project_id: "123"` вместо `project_id: 123` не читается.
+Команды `dataset` читают `dataset.yaml`, `snapshot.yaml` и `classes.yaml` строго: неизвестный ключ, повтор ключа или значение другого типа — ошибка. Например, `project_id: "123"` вместо `project_id: 123` не читается. Лишние ключи допускаются только в записи `api` файла `classes.yaml`, где они сохраняются как есть.
 
 ### Каталоги
 
@@ -359,7 +359,9 @@ obsolete:
 ```text
 first/
 ├── dataset.yaml
-├── tasks.yaml
+├── snapshot.yaml
+├── tasks.csv
+├── classes.yaml
 ├── dataset.csv
 ├── extended/
 │   ├── obsolete.csv.tar.gz
@@ -388,12 +390,14 @@ first/
     └── publication-pending.json       пока публикация не завершена
 ```
 
-[Рабочая копия](../GLOSSARY.md#managed-datasets) — каталог, который пишет `dataset get`. В ней лежат `dataset.yaml`, `tasks.yaml`, `dataset.csv` и архивы из `tasks.yaml` опубликованной версии, а также служебный каталог `.cveta2/`:
+[Рабочая копия](../GLOSSARY.md#managed-datasets) — каталог, который пишет `dataset get`. В ней лежат `dataset.yaml`, `snapshot.yaml`, `tasks.csv`, `classes.yaml`, `dataset.csv` и архивы из `snapshot.yaml` опубликованной версии, а также служебный каталог `.cveta2/`:
 
 ```text
 defects/
 ├── dataset.yaml
-├── tasks.yaml
+├── snapshot.yaml
+├── tasks.csv
+├── classes.yaml
 ├── dataset.csv
 ├── extended/
 │   ├── …
@@ -413,7 +417,9 @@ first-review/
 ├── errors.csv
 └── preview/           только если публикацию ничто не блокирует
     ├── dataset.yaml
-    ├── tasks.yaml
+    ├── snapshot.yaml
+    ├── tasks.csv
+    ├── classes.yaml
     ├── dataset.csv
     └── extended/
         ├── …
@@ -428,7 +434,7 @@ first-review/
 | Ключ | Тип | Обязательный | Значение |
 |---|---|---|---|
 | `format` | строка | да | Всегда `cveta2-managed`. |
-| `schema_version` | целое | да | Всегда `1`. |
+| `schema_version` | целое | да | Всегда `2`. Каталог прежнего формата с `tasks.yaml` и `schema_version: 1` не читается: `the retired tasks.yaml layout is no longer read; create the dataset again with cveta2 dataset init`. |
 | `clearml.project` | строка | да | Проект ClearML, например `Quality/Steel`. |
 | `clearml.dataset` | строка | да | Имя датасета ClearML, например `defects`. |
 | `clearml.output_uri` | строка | нет | Хранилище файлов новой версии, без логина и пароля. `dataset init` этот ключ не пишет: добавьте его сами, если версии должны храниться не в хранилище ClearML по умолчанию. |
@@ -449,7 +455,7 @@ first-review/
 
 ```yaml
 format: cveta2-managed
-schema_version: 1
+schema_version: 2
 clearml:
   project: Quality/Steel
   dataset: defects
@@ -478,46 +484,27 @@ classes:
     is_empty: true
 ```
 
-### tasks.yaml
+### snapshot.yaml
 
-`tasks.yaml` — [снимок источников](../GLOSSARY.md#managed-datasets): что команда увидела в источниках при выгрузке. Разметки в нём нет, bbox лежат в CSV.
-
-`dataset init` и `dataset update` пишут `schema_version: 3`, но команды читают и снимки версий 1 и 2, которые писали прежние версии cveta2. В версиях 1 и 2 нет списка `classes`, а у проектов CVAT есть ключ `labels_digest`; в версии 1 есть ещё список `candidates` с [выбранной разметкой](../GLOSSARY.md#managed-datasets) каждого изображения. Предпросмотр публикации всегда пишет версию 3.
+`snapshot.yaml` вместе с [`tasks.csv`](#taskscsv) — [снимок источников](../GLOSSARY.md#managed-datasets): что команда увидела в источниках при выгрузке. Разметки в них нет, bbox лежат в `dataset.csv` и архивах `extended/`. `dataset init` и `dataset update` пишут `schema_version: 4`, другие версии снимка не читаются.
 
 | Ключ | Тип | Обязательный | Значение |
 |---|---|---|---|
 | `format` | строка | да | Всегда `cveta2-managed-snapshot`. |
-| `schema_version` | целое | да | `1`, `2` или `3`. |
+| `schema_version` | целое | да | Всегда `4`. |
 | `observed_at` | строка | да | Время выгрузки, ISO 8601. |
 | `expected_parent` | строка или `null` | да | [Expected parent](../GLOSSARY.md#managed-datasets): ID версии ClearML. После `dataset init` — `null`. |
 | `sources` | список | да | Состояние каждого источника, в том же порядке, что `sources` в `dataset.yaml`. |
-| `classes` | список | в версии 3 | Полный ответ реестра классов, отсортированный по `number`. В версиях 1 и 2 ключа нет. |
-| `candidates` | список | в версии 1 | Выбранная разметка каждого изображения (см. ниже). В версиях 2 и 3 ключа нет. |
 | `extended` | словарь | да | Какие [архивы `extended/`](../GLOSSARY.md#managed-datasets) записаны. |
 
-Запись проекта CVAT в `sources`:
+Запись проекта CVAT в `sources` (задачи проекта лежат в `tasks.csv`):
 
 | Ключ | Тип | Значение |
 |---|---|---|
 | `type`, `project_id` | | Как в `dataset.yaml`. |
 | `host` | строка | Адрес сервера CVAT. Только HTTP(S), без логина и пароля. |
 | `organization` | строка или `null` | Организация CVAT. `null`, пустая строка или отсутствующий ключ — личное пространство. |
-| `labels_digest` | строка | Только в версиях 1 и 2, и там обязателен. Строку записала прежняя версия cveta2. Команды проверяют только, что она не пустая. |
 | `ignored_task_ids` | список целых | Задачи из списка игнорируемых задач на момент выгрузки. |
-| `tasks` | список | Все задачи проекта. |
-| `tasks[].task_id` | целое | ID задачи. |
-| `tasks[].status` | строка | Статус задачи в CVAT. |
-| `tasks[].updated_at` | строка | Время изменения задачи. |
-| `tasks[].outcome` | строка | `read` — разметка прочитана; `ignored` — задача в списке игнорируемых; `no-data` — [задача без данных](../GLOSSARY.md#fetch-and-partition). |
-| `tasks[].jobs` | список | Все job задачи: `job_id`, `type`, `start_frame`, `stop_frame`, `stage`, `state`, `updated_at`. |
-| `tasks[].jobs[].job_id` | целое | ID job, больше нуля. |
-| `tasks[].jobs[].type` | строка | Тип job в CVAT, например `annotation`. |
-| `tasks[].jobs[].start_frame`, `stop_frame` | целое | Первый и последний кадр job. `stop_frame` не меньше `start_frame`. |
-| `tasks[].jobs[].stage`, `state` | строка | stage и state job. |
-| `tasks[].jobs[].updated_at` | строка | Время изменения job. |
-| `tasks[].frames` | список | Только в версии 1, необязательный. Изображения задачи (см. ниже). |
-
-Задача с `outcome: ignored` должна быть в `ignored_task_ids`, и наоборот. ID задачи и ID job не повторяются на одном сервере.
 
 Запись объекта S3 в `sources`:
 
@@ -527,83 +514,37 @@ classes:
 | `version_id` | строка, необязательный | Версия объекта S3, если бакет хранит версии. |
 | `etag` | строка, необязательный | ETag объекта. |
 
-Запись реестра в `classes` содержит `id`, `number`, `name`, `threshold` и флаги `techClass`, `isPeriodical`, `isCritical`, если реестр их вернул; другие ключи ответа сохраняются как есть. Номера `number` не повторяются.
-
-| Ключ | Тип | Значение |
-|---|---|---|
-| `classes[].id` | целое | ID записи в реестре. |
-| `classes[].number` | целое | Номер класса в реестре. |
-| `classes[].name` | строка | Имя класса, не пустое. |
-| `classes[].threshold` | число | Порог из реестра. |
-| `classes[].techClass`, `isPeriodical`, `isCritical` | логический, необязательный | Флаги из реестра. Отсутствующий флаг читается как `false`. |
-
 Ключи `extended`:
 
 | Ключ | Тип | Значение |
 |---|---|---|
 | `raw` | логический | `true`, если выгрузка шла с `--raw`. Тогда в `archives` есть `extended/raw.csv.tar.gz`. |
 | `save_tasks` | логический | `true`, если выгрузка шла с `--save-tasks`. Только тогда в `archives` могут быть архивы задач. |
-| `archives` | список строк | Пути всех архивов от корня каталога. Три архива `obsolete`, `in_progress` и `deleted` обязательны, а архив задачи должен относиться к задаче с `outcome: read`. [Архивы источников](#архивы-extended) `extended/sources/source_<N>.csv.tar.gz` перечислены либо все, по одному на каждую запись `sources` (`N` от `0`), либо ни одного; иначе это ошибка `tasks.yaml: source archives must correspond to the entire source inventory.` `dataset init` и `dataset update` ставят их в конец списка, в порядке источников. |
+| `archives` | список строк | Пути всех архивов от корня каталога. Три архива `obsolete`, `in_progress` и `deleted` обязательны, а архив задачи должен относиться к задаче с `outcome` = `read` в `tasks.csv`. [Архивы источников](#архивы-extended) `extended/sources/source_<N>.csv.tar.gz` перечислены либо все, по одному на каждую запись `sources` (`N` от `0`), либо ни одного; иначе это ошибка `snapshot.yaml: source archives must correspond to the entire source inventory.` `dataset init` и `dataset update` ставят их в конец списка, в порядке источников. |
 
-Запись в `candidates` (только версия 1):
-
-| Ключ | Тип | Значение |
-|---|---|---|
-| `image_name` | строка | Имя изображения. |
-| `source_index` | целое | Номер источника в `sources`, с нуля. |
-| `task_id` | целое или `null` | ID задачи. `null` — строка без `task_id`. |
-| `outcome` | строка | `live` — разметка, `deleted` — удаление, `reopened` — переоткрытое удаление. |
-| `digest` | строка | Строку записала прежняя версия cveta2. Команды проверяют только, что она не пустая. |
-| `winner` | логический | `true` у выбранной разметки изображения. |
-| `image_width`, `image_height` | целое, необязательный | Размер изображения. |
-
-Команды проверяют, что `winner: true` стоит ровно у одной записи изображения. Это запись с наибольшим `task_id`, а при равенстве — из более раннего источника. [Локальная проверка](../GLOSSARY.md#managed-datasets) требует, чтобы каждая строка `dataset.csv` относилась к выбранной разметке `live` с тем же `task_id`.
-
-Запись в `tasks[].frames` (только версия 1):
-
-| Ключ | Тип | Значение |
-|---|---|---|
-| `image_name` | строка | Имя изображения. |
-| `deleted` | логический | `true`, если задача удалила кадр. |
-| `completed` | логический | Признак завершённости. Запись в `candidates` из этой задачи должна совпадать с кадром, у которого `completed: true`. |
-| `width`, `height` | целое | Размер изображения. |
-| `digest` | строка | Строку записала прежняя версия cveta2. Команды проверяют только, что она не пустая. |
-| `source_digest` | строка, необязательный | Как `digest`. |
-
-Пример (сокращён):
+Пример:
 
 ```yaml
 format: cveta2-managed-snapshot
-schema_version: 3
-observed_at: '2026-12-01T10:00:00+00:00'
+schema_version: 4
+observed_at: '2026-12-02T23:01:49.589709+00:00'
 expected_parent: null
 sources:
 - host: https://cvat.example
   organization: example-org
   type: cvat-project
   project_id: 123
+  ignored_task_ids:
+  - 16
+- host: https://cvat.example
+  organization: example-org
+  type: cvat-project
+  project_id: 456
   ignored_task_ids: []
-  tasks:
-  - task_id: 15
-    status: completed
-    updated_at: '2026-12-01T10:00:00+00:00'
-    outcome: read
-    jobs:
-    - job_id: 150
-      type: annotation
-      start_frame: 0
-      stop_frame: 1
-      stage: acceptance
-      state: completed
-      updated_at: '2026-12-01T10:00:00+00:00'
 - type: s3-csv
   uri: s3://example-bucket/annotations/extra.csv
   version_id: 3HL4kqtJlcpXroDTDmJ
-classes:
-- id: 11
-  number: 1
-  name: scratch
-  threshold: 0.5
+  etag: '"9b2cf535f27731c974343645a3985328"'
 extended:
   raw: false
   save_tasks: false
@@ -613,6 +554,76 @@ extended:
   - extended/deleted.csv.tar.gz
   - extended/sources/source_0.csv.tar.gz
   - extended/sources/source_1.csv.tar.gz
+  - extended/sources/source_2.csv.tar.gz
+```
+
+### tasks.csv
+
+В `tasks.csv` лежат все задачи каждого проекта CVAT из `snapshot.yaml`, по строке на job. Заголовок файла — ровно эти столбцы в этом порядке:
+
+| Столбец | Значение |
+|---|---|
+| `source_index` | Номер проекта CVAT в `sources` файла `snapshot.yaml`, с нуля. |
+| `task_id` | ID задачи, больше нуля. |
+| `task_status` | Статус задачи в CVAT. |
+| `task_updated_at` | Время изменения задачи, ISO 8601. |
+| `outcome` | `read` — разметка прочитана; `ignored` — задача в списке игнорируемых; `no-data` — [задача без данных](../GLOSSARY.md#fetch-and-partition). |
+| `job_id` | ID job, больше нуля. |
+| `job_type` | Тип job в CVAT, например `annotation`. |
+| `start_frame`, `stop_frame` | Первый и последний кадр job. `stop_frame` не меньше `start_frame`. |
+| `job_stage`, `job_state` | stage и state job. |
+| `job_updated_at` | Время изменения job, ISO 8601. |
+
+Первые пять столбцов повторяются в каждой строке задачи и должны совпадать. В строке job заполнены все семь столбцов job, а у задачи без job ровно одна строка, где они пустые. Команды пишут строки по порядку `source_index`, `task_id` и `job_id`, а если задач CVAT нет, в файле остаётся только заголовок. Числа записываются как обычные десятичные целые, без знака, дробной части и ведущих нулей. Задача с `outcome` = `ignored` должна быть в `ignored_task_ids` своего проекта, и наоборот. ID job не повторяется на одном сервере CVAT, а ID задачи не встречается в двух проектах одного сервера.
+
+Ошибку в строке команда называет по пути файла и номеру строки, считая заголовок первой строкой, например `…/tasks.csv, row 6: source_index does not refer to a CVAT project in snapshot.yaml.` Если файл не в UTF-8 или заголовок другой, в ошибке назван только файл.
+
+Пример (сокращён):
+
+```csv
+source_index,task_id,task_status,task_updated_at,outcome,job_id,job_type,start_frame,stop_frame,job_stage,job_state,job_updated_at
+0,15,completed,2026-12-01T10:00:00+00:00,read,150,annotation,0,1,acceptance,completed,2026-12-01T10:00:00+00:00
+0,16,completed,2026-12-01T10:00:00+00:00,ignored,160,annotation,0,1,acceptance,completed,2026-12-01T10:00:00+00:00
+1,31,completed,2026-12-01T10:00:00+00:00,read,310,annotation,0,4,acceptance,completed,2026-12-01T10:00:00+00:00
+1,31,completed,2026-12-01T10:00:00+00:00,read,311,ground_truth,0,4,annotation,new,2026-12-01T10:00:00+00:00
+```
+
+### classes.yaml
+
+В `classes.yaml` под ключом `classes` лежит по записи на каждый номер класса из реестра; команды пишут их по возрастанию номера.
+
+| Ключ | Тип | Значение |
+|---|---|---|
+| `api` | словарь | Запись реестра целиком: `id`, `number`, `name`, `threshold` и флаги `techClass`, `isPeriodical`, `isCritical`, если реестр их вернул; другие ключи ответа сохраняются как есть. `number` не повторяется, `name` не пустое, отсутствующий флаг читается как `false`. |
+| `retired` | логический | `dataset init` пишет `false`. |
+| `old_names` | список строк | Непустые строки без повторов. `dataset init` пишет `[]`. |
+| `is_empty` | логический | `true` — отметка, что в датасете нет bbox этого класса. `dataset init` пишет `false`. |
+
+`dataset update` и предпросмотр публикации берут записи `api` из текущего ответа реестра и переносят `retired`, `old_names` и `is_empty` тех номеров, которые в ответе остались; новый номер получает значения как после `dataset init`, а номер, которого в ответе больше нет, из файла пропадает. Если реестр вернул один номер дважды, `dataset init` и `dataset update` останавливаются: `The class API returned one registry number more than once.`
+
+Ни одна команда не сверяет `is_empty`, `retired` и `old_names` из `classes.yaml` с разметкой: эти поля только хранятся и переносятся. `is_empty` в блоке `classes` файла `dataset.yaml` — другое поле, его вычисляет проверка перед публикацией по текущему реестру и очищенному `dataset.csv`.
+
+Пример (сокращён):
+
+```yaml
+classes:
+- api:
+    id: 11
+    number: 1
+    name: scratch
+    isCritical: true
+    threshold: 0.5
+  retired: false
+  old_names: []
+  is_empty: false
+- api:
+    id: 12
+    number: 2
+    name: dent
+    threshold: 0.5
+  retired: false
+  old_names: []
+  is_empty: false
 ```
 
 ### dataset.csv управляемого датасета
@@ -644,9 +655,9 @@ extended:
 
 Все эти таблицы, кроме архивов источников, `dataset init` и `dataset update` строят для каждого проекта CVAT отдельно и объединяют в [порядке источников](../GLOSSARY.md#managed-datasets); объекты S3 строк в них не добавляют.
 
-Архивы источников `dataset init` пишет по одному на каждый источник, даже если источник не дал ни одной строки: тогда в архиве только заголовок. В архиве проекта CVAT лежат все строки каждой задачи с `outcome: read`, завершённой или нет, включая строки `deleted`, со столбцами CSV. Если между обновлениями добавили обычные job, в строках задачи может появиться служебный столбец `deferred_job_ids`: это ID через пробел тех job, разметку которых команда ещё не читала. Это позволяет сохранить исходные bbox перекрывающихся кадров только пока их покрывает хотя бы одна уже прочитанная job. В архиве объекта S3 — все строки объекта с его собственными столбцами; меняется только относительный `s3_image_path`: к нему команда дописывает бакет объекта, `s3://bucket/key`.
+Архивы источников `dataset init` пишет по одному на каждый источник, даже если источник не дал ни одной строки: тогда в архиве только заголовок. В архиве проекта CVAT лежат все строки каждой задачи с `outcome` = `read` в `tasks.csv`, завершённой или нет, включая строки `deleted`, со столбцами CSV. Если между обновлениями добавили обычные job, в строках задачи может появиться служебный столбец `deferred_job_ids`: это ID через пробел тех job, разметку которых команда ещё не читала. Это позволяет сохранить исходные bbox перекрывающихся кадров только пока их покрывает хотя бы одна уже прочитанная job. В архиве объекта S3 — все строки объекта с его собственными столбцами; меняется только относительный `s3_image_path`: к нему команда дописывает бакет объекта, `s3://bucket/key`.
 
-Из архивов источников `dataset update` берёт строки неизменённых задач и объектов S3 и по ним же восстанавливает прежнюю выбранную разметку, от которой зависит, останутся ли ваши правки (подробнее — в [commands/dataset.md](commands/dataset.md#что-update-берёт-из-входного-каталога-и-что-читает-заново)). Если команда пересобирает черновик, архивы источников она пишет заново, а если переносит входной каталог без пересборки, они переходят в черновик без изменений. В каталоге, который cveta2 записал до появления архивов источников, их нет, и `dataset update` добавляет их в новый черновик, только когда пересобирает его.
+Из архивов источников `dataset update` берёт строки неизменённых задач и объектов S3 и по ним же восстанавливает прежнюю выбранную разметку, от которой зависит, останутся ли ваши правки (подробнее — в [commands/dataset.md](commands/dataset.md#что-update-берёт-из-входного-каталога-и-что-читает-заново)). Если команда пересобирает черновик, архивы источников она пишет заново, а если переносит входной каталог без пересборки, они переходят в черновик без изменений. Если `snapshot.yaml` не перечисляет архивов источников, `dataset update` добавляет их в новый черновик, только когда пересобирает его.
 
 pandas читает архив без распаковки:
 
@@ -735,7 +746,7 @@ c.jpg: val
 | `split_changes` | `[image_name, опубликованный split, новый split]` для изображений родителя с другим split. |
 | `missing_split_images` | Изображения с пустым `split`. |
 | `quarantined_images` | Изображения, которые проверка убрала из очищенного `dataset.csv`. Публикацию они не блокируют и в версию не попадают. |
-| `registry_changes` | Изменения реестра классов после выгрузки, по номеру класса. `#3 + rust` — класс добавлен, `#3 − rust` — класс удалён, `#3 name: 'rust' → 'corrosion'` — изменено поле записи. `#3 + isCritical=True` и `#3 − isCritical=True` — поле записи появилось или пропало. Если в `tasks.yaml` нет `classes` (версии 1 и 2), список пустой. |
+| `registry_changes` | Изменения реестра классов относительно записей `api` в `classes.yaml` управляемого датасета, по номеру класса. `#3 + rust` — класс добавлен, `#3 − rust` — класс удалён, `#3 name: 'rust' → 'corrosion'` — изменено поле записи. `#3 + isCritical=True` и `#3 − isCritical=True` — поле записи появилось или пропало. |
 | `autofixes` | Число автоматических исправлений. |
 
 Запись `unplaced_review_findings`: `image_name` (или `null`), `row_position` (от нуля), `code` и `reason`. Причина — `Frame name unavailable or invalid.` или `Frame dimensions unavailable.`
@@ -773,10 +784,10 @@ e.jpg,64,48,,,0,0,64,48,Box extends outside image bounds 0..64 x 0..48; image/ta
 
 - `dataset.csv` — очищенные строки;
 - `dataset.yaml` — с блоком `classes` и пересчитанным `images.local_root`;
-- `tasks.yaml` — версии 3, с текущим ответом реестра классов;
-- архивы `extended/` — байт в байт из управляемого датасета.
+- `classes.yaml` — с текущими записями реестра классов и перенесёнными `retired`, `old_names` и `is_empty`;
+- `snapshot.yaml`, `tasks.csv` и архивы `extended/` — байт в байт из управляемого датасета.
 
-`preview/` проходит локальную проверку `dataset verify`. `dataset publish` этот каталог не читает: он заново строит свой предпросмотр.
+`preview/` проходит локальную проверку `dataset verify`. `dataset publish` этот каталог не читает: он заново строит свой предпросмотр. Если `snapshot.yaml`, `tasks.csv` или `classes.yaml` управляемого датасета изменились, пока шла проверка, предпросмотр не пишется, а в `blockers` появляется `The fetch snapshot or classes.yaml changed during preview. Run the verification again.`
 
 Каталог проверки при каждом запуске заменяется целиком. Если он уже существует и не пуст, в нём должен быть `.cveta2-review` и могут лежать только `.cveta2-review`, `report.json`, `errors.csv` и `preview/`, иначе команда останавливается: `Review output <каталог> contains unrelated files. Choose a different --output.` Если управляемый датасет лежит внутри `--output` или совпадает с ним, команда тоже останавливается: `Review output must be separate from the editable draft.`
 
