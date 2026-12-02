@@ -19,7 +19,9 @@ def live(monkeypatch: pytest.MonkeyPatch) -> Sources:
     return reader
 
 
-def test_source_unchanged_retains_removed_image_and_explicit_classes(live: Sources, tmp_path: Path) -> None:
+def test_source_unchanged_retains_removed_image_and_explicit_classes(
+    live: Sources, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     parent = initialize(tmp_path / "parent", raw=True, save_tasks=True)
     csv_path = parent.directory / "dataset.csv"
     reviewed = pd.read_csv(csv_path)
@@ -39,9 +41,11 @@ def test_source_unchanged_retains_removed_image_and_explicit_classes(live: Sourc
     assert not (output / "extended/.tasks").exists()
     live.tasks[9] = [box("new.jpg", "newer source", 9)]
     live.reads.clear()
-    newer = parent.update(output=tmp_path / "changed")
+    newer = tmp_path / "changed"
+    main(["dataset", "update", "--from-dir", str(parent.directory), "--output", str(newer)])
+    assert "Обновление проекта 7 · 4/4 · finished" in capsys.readouterr().out
     assert live.reads == [9]
-    assert set(pd.read_csv(newer.directory / "dataset.csv").image_name) == {"new.jpg", "other.jpg"}
+    assert set(pd.read_csv(newer / "dataset.csv").image_name) == {"new.jpg", "other.jpg"}
 
 
 def test_new_winner_restores_image_and_repartitions_older_rows(live: Sources, tmp_path: Path) -> None:

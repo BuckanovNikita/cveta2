@@ -18,6 +18,7 @@ from cveta2.adapters.files.managed_archives import read_managed_csv, read_payloa
 from cveta2.adapters.files.managed_checkout import expected_parent
 from cveta2.adapters.files.managed_yaml import parse_metadata, parse_snapshot
 from cveta2.adapters.files.verification import report_dict
+from cveta2.application.ports.managed_progress import silent_phase
 from cveta2.domain.managed.metadata import ManagedDatasetError
 from cveta2.domain.managed.publication import ManagedPublicationPreview, PublicationDraft, PublicationParent
 from cveta2.domain.managed.review import ReviewRows, build_review_rows
@@ -26,7 +27,7 @@ from cveta2.domain.models import CSV_COLUMNS
 from cveta2.domain.output import CSV_WRITE_OPTIONS
 
 if TYPE_CHECKING:
-    from cveta2.application.ports.managed_progress import Phase
+    from cveta2.application.ports.managed_progress import CountedPhase, Phase
     from cveta2.domain.managed.publication import PublicationAttempt
 
 _REPORT = "report.json"
@@ -57,7 +58,7 @@ def read_publication_parent(metadata: Path, annotations: Path) -> PublicationPar
     return PublicationParent(definition, rows)
 
 
-def _stage_payload(directory: Path, preview: Path, attempt: PublicationAttempt, phase: Phase) -> tuple[str, ...]:
+def _stage_payload(directory: Path, preview: Path, attempt: PublicationAttempt, phase: CountedPhase) -> tuple[str, ...]:
     if attempt.draft is None or attempt.snapshot is None or attempt.definition is None or attempt.validation is None:
         return ("No verified publication payload is available.",)
     preview.mkdir()
@@ -144,7 +145,7 @@ def _install_review(stage: Path, output: Path, backup: Path) -> None:
 
 
 def write_publication_preview(
-    directory: Path, output: Path | None, attempt: PublicationAttempt, *, phase: Phase = nullcontext
+    directory: Path, output: Path | None, attempt: PublicationAttempt, *, phase: CountedPhase = silent_phase
 ) -> ManagedPublicationPreview:
     """Persist current diagnostics and, when ready, the exact managed payload."""
     with phase("Запись результатов проверки публикации"):

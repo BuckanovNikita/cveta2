@@ -4,7 +4,7 @@ from collections import defaultdict
 
 import pandas as pd
 
-from cveta2.application.ports.managed_progress import Phase
+from cveta2.application.ports.managed_progress import CountedPhase
 from cveta2.application.ports.managed_sources import ManagedSourceReader
 from cveta2.domain.managed.merge import (
     FetchOptions,
@@ -28,7 +28,7 @@ from cveta2.domain.models import CSV_COLUMNS
 
 
 def fetch_source(
-    reader: ManagedSourceReader, source: ObservedSource, phase: Phase
+    reader: ManagedSourceReader, source: ObservedSource, phase: CountedPhase
 ) -> tuple[ObservedSource, pd.DataFrame]:
     """Read each eligible task or CSV object once, carrying the actual observed identity."""
     if isinstance(source, ObservedObject):
@@ -36,11 +36,13 @@ def fetch_source(
             return reader.read(source)
     project_id = source.project_id
     parts = []
-    for task in source.tasks:
-        if task.outcome == "read":
-            with phase(f"Чтение проекта {project_id}, задача {task.task_id}"):
+    tasks = [task for task in source.tasks if task.outcome == "read"]
+    if tasks:
+        with phase(f"Чтение проекта {project_id}", len(tasks)) as advance:
+            for task in tasks:
                 source, rows = reader.read(source, task.task_id)
                 parts.append(rows)
+                advance()
     return source, concatenate(parts)
 
 
@@ -56,7 +58,11 @@ def extended_tables(groups: list[SourceTables], *, raw: bool) -> dict[str, pd.Da
 
 
 def fetch_initial(
-    definition: ManagedDefinition, reader: ManagedSourceReader, phase: Phase, options: FetchOptions, observed_at: str
+    definition: ManagedDefinition,
+    reader: ManagedSourceReader,
+    phase: CountedPhase,
+    options: FetchOptions,
+    observed_at: str,
 ) -> ManagedFetch:
     """Capture a complete inventory and merge its eligible source annotations."""
     with phase("Чтение реестра классов"):

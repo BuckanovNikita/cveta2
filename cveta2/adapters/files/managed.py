@@ -17,6 +17,7 @@ from cveta2.adapters.files.managed_archives import (
     read_payload_bytes,
 )
 from cveta2.adapters.files.managed_yaml import parse_metadata, parse_snapshot
+from cveta2.application.ports.managed_progress import silent_phase
 from cveta2.domain.managed.merge import source_archive
 from cveta2.domain.managed.metadata import ManagedDatasetError
 from cveta2.domain.managed.snapshot import ObservedProject
@@ -27,7 +28,7 @@ if TYPE_CHECKING:
 
     import pandas as pd
 
-    from cveta2.application.ports.managed_progress import Phase
+    from cveta2.application.ports.managed_progress import CountedPhase, Phase
     from cveta2.domain.managed.metadata import ManagedDefinition
     from cveta2.domain.managed.snapshot import FetchSnapshot
 
@@ -106,7 +107,7 @@ def payload_paths(snapshot: FetchSnapshot) -> tuple[str, ...]:
     return (*ROOT_FILES, *archives)
 
 
-def _check_archives(directory: Path, snapshot: FetchSnapshot, phase: Phase) -> tuple[list[str], int]:
+def _check_archives(directory: Path, snapshot: FetchSnapshot, phase: CountedPhase) -> tuple[list[str], int]:
     blockers: list[str] = []
     count = 0
     with phase("Проверка состава extended/"):
@@ -114,17 +115,20 @@ def _check_archives(directory: Path, snapshot: FetchSnapshot, phase: Phase) -> t
             paths = payload_paths(snapshot)
         except ManagedDatasetError as error:
             return [str(error)], count
-    for relative in paths[len(ROOT_FILES) :]:
-        try:
-            read_extended_csv(directory, relative, phase=phase)
-        except ManagedDatasetError as error:
-            blockers.append(str(error))
-        else:
-            count += 1
+    archives = paths[len(ROOT_FILES) :]
+    with phase("Проверка архивов", len(archives)) as advance:
+        for relative in archives:
+            try:
+                read_extended_csv(directory, relative, phase=phase)
+            except ManagedDatasetError as error:
+                blockers.append(str(error))
+            else:
+                count += 1
+            advance()
     return blockers, count
 
 
-def verify_version(directory: Path, *, phase: Phase = nullcontext) -> ManagedVerificationResult:
+def verify_version(directory: Path, *, phase: CountedPhase = silent_phase) -> ManagedVerificationResult:
     """Check one local managed version against its recorded fetch evidence."""
     with phase("Проверка управляемого датасета"):
         try:

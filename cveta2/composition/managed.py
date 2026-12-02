@@ -2,12 +2,20 @@
 
 from pathlib import Path
 
-from cveta2.adapters.execution.progress import observe_progress, phase
+from cveta2.adapters.execution.progress import ProgressEvent, observe_command_progress, observe_progress, phase
 from cveta2.adapters.files import managed, managed_yaml
 from cveta2.domain.managed.metadata import ManagedDefinition
 from cveta2.domain.managed.verification import ManagedVerificationResult
 
-__all__ = ["observe_progress", "parse_metadata", "read_metadata", "resolve_directory", "verify_version"]
+__all__ = [
+    "ProgressEvent",
+    "observe_command_progress",
+    "observe_progress",
+    "parse_metadata",
+    "read_metadata",
+    "resolve_directory",
+    "verify_version",
+]
 
 
 def resolve_directory(directory: str | Path) -> Path:

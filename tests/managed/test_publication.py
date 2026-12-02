@@ -94,8 +94,8 @@ def test_publish_uses_current_storage_and_exact_fresh_staging(
     assert len(calls) == 2
     assert len(sent) == 1
     captured = capsys.readouterr()
-    assert captured.out == ""
-    assert "created" in captured.err
+    assert "Проверка архивов" in captured.out
+    assert "created" in captured.out
     assert (directory / "errors.csv").is_file()
     assert not (directory / _PENDING).exists()
     result = json.loads((directory / "publication.json").read_text(encoding="utf-8"))

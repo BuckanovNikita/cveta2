@@ -106,7 +106,12 @@ class ManagedSources:
         ignored, _ = load_ignore_sets(name, project_id=project_id)
         ignored = ignored or set()
         tasks = {task.id: task for task in context.tasks}
-        observed = [_task(client, tasks[number], ignored) for number in sorted(tasks)]
+        observed = []
+        if tasks:
+            with phase(f"Инвентаризация задач проекта {project_id}", len(tasks)) as advance:
+                for number in sorted(tasks):
+                    observed.append(_task(client, tasks[number], ignored))
+                    advance()
         roots = tuple(resolve_images_cache_dirs(name, project_id=project_id, organization=client.organization or ""))
         storage = client.detect_project_cloud_storage(project_id)
         settings = CacheConfig.load().for_project(name, project_id)

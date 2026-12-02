@@ -18,6 +18,8 @@ from cveta2.domain.managed.checkout import is_directory_name, parse_reference
 from cveta2.domain.managed.metadata import ManagedDatasetError
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from cveta2.adapters.clearml.bundle import PinnedClearMLDataset
 
 
@@ -29,10 +31,11 @@ def _check_manifest(advertised: list[str], expected: tuple[str, ...]) -> None:
         raise ManagedDatasetError("ClearML dataset manifest differs from the archives declared in tasks.yaml.")
 
 
-def _copy(pinned: "PinnedClearMLDataset", stage: Path, files: tuple[str, ...], start: int, total: int) -> None:
-    for ordinal, filename in enumerate(files, start=start):
-        with phase(f"ClearML {pinned.receipt.version_id} · файл {ordinal}/{total} · {filename}"):
+def _copy(pinned: "PinnedClearMLDataset", stage: Path, files: tuple[str, ...], advance: "Callable[[], None]") -> None:
+    for filename in files:
+        with phase(f"ClearML {pinned.receipt.version_id} · {filename}"):
             copy_checkout_file(pinned.cached_file(filename), stage / filename)
+        advance()
 
 
 def _restore(pinned: "PinnedClearMLDataset", output: Path) -> None:
@@ -42,18 +45,22 @@ def _restore(pinned: "PinnedClearMLDataset", output: Path) -> None:
             missing = [filename for filename in ROOT_FILES if filename not in advertised]
             if missing:
                 raise ManagedDatasetError(f"ClearML dataset is missing managed payload files: {', '.join(missing)}.")
-        roots = ("dataset.yaml", "tasks.yaml")
-        _copy(pinned, stage, roots, 1, len(advertised))
-        definition = read_metadata(stage, phase=phase)
-        if (definition.clearml.project, definition.clearml.dataset) != (pinned.receipt.project, pinned.receipt.dataset):
-            raise ManagedDatasetError("dataset.yaml ClearML destination differs from the pinned version.")
-        if definition.classes is None:
-            raise ManagedDatasetError("The finalized version does not contain frozen classes in dataset.yaml.")
-        with phase("Проверка состава управляемого набора"):
-            expected = payload_paths(read_snapshot(stage, phase=phase))
-            _check_manifest(advertised, expected)
-        remaining = tuple(filename for filename in expected if filename not in roots)
-        _copy(pinned, stage, remaining, len(roots) + 1, len(expected))
+        with phase(f"Копирование файлов ClearML {pinned.receipt.version_id}", len(advertised)) as advance:
+            roots = ("dataset.yaml", "tasks.yaml")
+            _copy(pinned, stage, roots, advance)
+            definition = read_metadata(stage, phase=phase)
+            if (definition.clearml.project, definition.clearml.dataset) != (
+                pinned.receipt.project,
+                pinned.receipt.dataset,
+            ):
+                raise ManagedDatasetError("dataset.yaml ClearML destination differs from the pinned version.")
+            if definition.classes is None:
+                raise ManagedDatasetError("The finalized version does not contain frozen classes in dataset.yaml.")
+            with phase("Проверка состава управляемого набора"):
+                expected = payload_paths(read_snapshot(stage, phase=phase))
+                _check_manifest(advertised, expected)
+            remaining = tuple(filename for filename in expected if filename not in roots)
+            _copy(pinned, stage, remaining, advance)
         with phase("Сохранение квитанции версии ClearML"):
             write_checkout_receipt(stage, pinned.receipt.model_copy(update={"published_classes": definition.classes}))
             rows = read_managed_csv(read_payload_bytes(stage, "dataset.csv"), source="dataset.csv")

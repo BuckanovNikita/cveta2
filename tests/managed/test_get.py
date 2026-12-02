@@ -180,7 +180,7 @@ def test_get_pins_exact_nested_reference_and_makes_an_independent_copy(
         assert (sibling.directory / filename).read_bytes() == content
 
 
-def test_cli_get_by_exact_id_prints_progress_and_keeps_stdout_clean(
+def test_cli_get_by_exact_id_prints_progress_on_stdout(
     dataset_service: _DatasetService, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     target = tmp_path / "old-checkout"
@@ -188,10 +188,10 @@ def test_cli_get_by_exact_id_prints_progress_and_keeps_stdout_clean(
 
     assert dataset_service.events[0] == ("get", {"dataset_id": "old"})
     output = capsys.readouterr()
-    assert output.out == ""
-    assert "old" in output.err
-    assert _NESTED in output.err
-    assert str(target) in output.err
+    assert "\r" not in output.out
+    assert "Копирование файлов ClearML old" in output.out
+    assert " · finished" in output.out
+    assert str(target) in output.out
     assert ManagedDataset.open(target).verify().ready
 
 

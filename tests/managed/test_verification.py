@@ -154,9 +154,9 @@ def test_preview_replaces_earlier_attempt_and_lists_unassigned_splits(
         main(cmd)
 
     captured = capsys.readouterr()
-    assert captured.out == ""
-    assert "Pending split for: val.jpg" in captured.err
-    assert f"cveta2 dataset verify {shlex.quote(str(directory))}" in captured.err
+    assert captured.out
+    assert "Pending split for: val.jpg" in captured.out
+    assert f"cveta2 dataset verify {shlex.quote(str(directory))}" in captured.out
     assert not (output / "preview").exists()
     declined = json.loads((output / "report.json").read_text(encoding="utf-8"))
     assert not declined["ready"]
@@ -167,8 +167,8 @@ def test_preview_replaces_earlier_attempt_and_lists_unassigned_splits(
     csv_path.write_text(original, encoding="utf-8")
     main(cmd)
     captured = capsys.readouterr()
-    assert f"cveta2 dataset publish {shlex.quote(str(directory))}" in captured.err
-    assert "s3://bucket/versions" in captured.err
+    assert f"cveta2 dataset publish {shlex.quote(str(directory))}" in captured.out
+    assert "s3://bucket/versions" in captured.out
     assert (output / "preview" / "dataset.csv").is_file()
     assert len(calls) == 2
 

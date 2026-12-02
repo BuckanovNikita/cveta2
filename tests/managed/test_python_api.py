@@ -154,10 +154,10 @@ def test_public_api_and_cli_verify_a_relocated_dataset_offline(
 
     main(["dataset", "verify", str(relocated_dataset)])
     captured = capsys.readouterr()
-    assert captured.out == ""
-    assert str(relocated_dataset) in captured.err
-    assert "Строк — 2" in captured.err
-    assert "архивов — 3" in captured.err
+    assert "Проверка архивов · 3/3 · finished" in captured.out
+    assert str(relocated_dataset) in captured.out
+    assert "Строк — 2" in captured.out
+    assert "архивов — 3" in captured.out
 
 
 def test_cli_verify_reports_declared_missing_archive(
@@ -171,8 +171,8 @@ def test_cli_verify_reports_declared_missing_archive(
 
     assert isinstance(error.value.code, str)
     captured = capsys.readouterr()
-    assert captured.out == ""
-    assert archive.name in captured.err
+    assert captured.out
+    assert archive.name in captured.out
 
 
 def test_verify_reloads_class_dictionary_after_open(relocated_dataset: Path) -> None:

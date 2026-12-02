@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import pandas as pd
 
-from cveta2.application.ports.managed_progress import Phase
+from cveta2.application.ports.managed_progress import CountedPhase
 from cveta2.application.ports.managed_sources import ManagedSourceReader
 from cveta2.application.use_cases.managed_fetch import extended_tables, fetch_source
 from cveta2.domain.class_registry import registry_differences
@@ -93,7 +93,7 @@ def _surviving_rows(rows: pd.DataFrame, previous: ObservedTask, current: Observe
 class IncrementalFetch:
     """Reuse an unchanged generation and replay sources when their ownership can change."""
 
-    def __init__(self, inputs: UpdateInputs, reader: ManagedSourceReader, phase: Phase) -> None:
+    def __init__(self, inputs: UpdateInputs, reader: ManagedSourceReader, phase: CountedPhase) -> None:
         """Bind the source reader and task inventory for one update."""
         self.inputs, self.reader, self.phase = inputs, reader, phase
         self.before = inputs.previous.snapshot.inventory()
@@ -149,17 +149,20 @@ class IncrementalFetch:
         by_task = {int(str(key)): group for key, group in raw.groupby(raw.task_id.map(nonnegative_id), sort=False)}
         archived = {task.task_id: task for task in old.tasks}
         parts = []
-        for task in source.tasks:
-            if task.outcome != "read":
-                continue
-            previous = archived.get(task.task_id)
-            if previous is not None and not _requires_read(previous, task):
-                rows = _surviving_rows(by_task.get(task.task_id, raw.iloc[:0]), previous, task).copy()
-                rows["task_completed"] = [None if is_missing(v) else explicitly_true(v) for v in rows.task_completed]
-            else:
-                with self.phase(f"Чтение проекта {source.project_id}, задача {task.task_id}"):
-                    _, rows = self.reader.read(source, task.task_id)
-            parts.append(rows)
+        tasks = [task for task in source.tasks if task.outcome == "read"]
+        if tasks:
+            with self.phase(f"Обновление проекта {source.project_id}", len(tasks)) as advance:
+                for task in tasks:
+                    previous = archived.get(task.task_id)
+                    if previous is not None and not _requires_read(previous, task):
+                        rows = _surviving_rows(by_task.get(task.task_id, raw.iloc[:0]), previous, task).copy()
+                        rows["task_completed"] = [
+                            None if is_missing(v) else explicitly_true(v) for v in rows.task_completed
+                        ]
+                    else:
+                        _, rows = self.reader.read(source, task.task_id)
+                    parts.append(rows)
+                    advance()
         return source, concatenate(parts)
 
     def _historical_csvs(self, changed: set[int]) -> dict[int, SourceTables]:

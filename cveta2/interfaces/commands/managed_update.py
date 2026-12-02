@@ -26,4 +26,4 @@ def run_managed_update(args: argparse.Namespace) -> None:
         dataset = ManagedDataset.update_from(
             args.reference, version_id=args.version_id, output=args.output, raw=args.raw, save_tasks=args.save_tasks
         )
-    sys.stderr.write(f"Обновлённый черновик: {dataset.directory}\n")
+    sys.stdout.write(f"Обновлённый черновик: {dataset.directory}\n")
