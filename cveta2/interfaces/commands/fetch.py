@@ -87,9 +87,12 @@ def configure_fetch(parser: "argparse.ArgumentParser") -> None:
     """Declare the ``fetch`` command arguments."""
     add_project_arg(parser)
     parser.add_argument(
-        "--skip-validation",
+        "--no-skip-validation",
         action="store_true",
-        help="Accept completed annotation jobs in eligible tasks in CVAT before fetching.",
+        help=(
+            "Do not accept ready annotation in CVAT before fetching "
+            "(by default the annotation-stage jobs of eligible tasks move to acceptance)."
+        ),
     )
     parser.add_argument(
         "--output-dir",
@@ -150,7 +153,7 @@ def run_fetch(args: "argparse.Namespace") -> None:
                 "-p": project_cli_spec(client, project_name),
                 "-o": str(output_dir),
                 "--raw": options.raw,
-                "--skip-validation": options.skip_validation,
+                "--no-skip-validation": not options.skip_validation,
             }
             | _common_fetch_echo_args(args),
             prompted=prompted,
@@ -223,7 +226,7 @@ def _build_project_fetch_options(
     to_folders = _images_to_cache_folders(args)
     return FetchOptions(
         completed_only=args.completed_only,
-        skip_validation=args.skip_validation,
+        skip_validation=not args.no_skip_validation,
         ignore_task_ids=ignore_set,
         silent_task_ids=silent_set,
         use_cache=not args.no_cache,

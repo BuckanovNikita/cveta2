@@ -180,13 +180,25 @@ def test_option_default_preserves_normal_reads_and_leaves_jobs_unchanged(
     assert set(partition.in_progress["task_id"]) == {11}
 
 
-def test_public_api_default_leaves_completed_annotation_jobs_unchanged(
-    tmp_path: Path,
-) -> None:
+def test_public_api_promotes_by_default(tmp_path: Path) -> None:
     api = PromotionApi({11: [_job(101)]})
     partition = cveta2.fetch(
         1,
         tmp_path,
+        download_images=False,
+        cache="off",
+        connection=cveta2.Connection(client=client_with_api(api)),
+    )
+    assert api.writes.job_updates == [(101, "acceptance", "completed")]
+    assert set(partition.dataset["task_id"]) == {11}
+
+
+def test_public_api_opt_out_leaves_jobs_unchanged(tmp_path: Path) -> None:
+    api = PromotionApi({11: [_job(101)]})
+    partition = cveta2.fetch(
+        1,
+        tmp_path,
+        skip_validation=False,
         download_images=False,
         cache="off",
         connection=cveta2.Connection(client=client_with_api(api)),

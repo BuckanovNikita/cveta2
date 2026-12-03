@@ -599,6 +599,17 @@ def test_fetch_forwards_skip_validation(normal_fake: "LoadedFixtures", tmp_path:
     assert service.call_args.args[2].skip_validation is enabled
 
 
+def test_fetch_promotes_when_the_keyword_is_omitted(normal_fake: "LoadedFixtures", tmp_path: "Path") -> None:
+    with patch("cveta2.interfaces.api.fetch.fetch_project") as service:
+        cveta2.fetch(
+            normal_fake.project.id,
+            tmp_path,
+            download_images=False,
+            connection=fake_connection(normal_fake),
+        )
+    assert service.call_args.args[2].skip_validation is True
+
+
 # ---------------------------------------------------------------------------
 # Shared cache folders (``cache_folders`` in the global configuration)
 # ---------------------------------------------------------------------------
