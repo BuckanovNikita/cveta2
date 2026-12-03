@@ -270,9 +270,8 @@ def build_search_dirs(  # noqa: PLR0913 - the search inputs of both configuratio
 
     With *folders* (the command's shared cache folders) the explicit
     directories are followed by the project's image directory in every
-    readable folder, in list order, and the personal image directories are
-    not searched. *organization* ``""`` is the personal workspace; ``None``
-    takes the organization of the global configuration.
+    readable folder, in list order. *organization* ``""`` is the personal
+    workspace; ``None`` takes the organization of the global configuration.
     """
     if isinstance(image_dirs, (str, Path)):
         image_dirs = [image_dirs]

@@ -96,8 +96,9 @@ def build_search_dirs(
 ) -> list[Path]:
     """Assemble already resolved local search roots in precedence order.
 
-    *cache_dir* is the project's personal image directory, or the project's
-    directory in every readable shared cache folder, in list order.
+    *cache_dir* is the project's directory in the first shared cache folder,
+    or in every readable shared cache folder, in list order; ``None``
+    without shared cache folders.
     """
     if isinstance(image_dirs, (str, Path)):
         image_dirs = [image_dirs]
