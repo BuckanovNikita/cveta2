@@ -53,7 +53,7 @@ def fetch_dependencies(
     shared cache folders and the global configuration lists none: it lost
     ``cache_folders`` after the entry point read it.
     """
-    folders = open_cache_folders(options.config_path, stale_hint=options.skip_validation)
+    folders = open_cache_folders(options.config_path)
     if folders is None:
         if options.images_to_cache_folders:
             # Going on would download nothing and leave every image_path empty.
