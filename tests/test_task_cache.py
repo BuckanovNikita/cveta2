@@ -18,6 +18,7 @@ from botocore.exceptions import ClientError, EndpointConnectionError, ProfileNot
 import cveta2
 import cveta2.task_cache
 from cveta2.adapters.execution.retry import RetryPolicy, configure_retries
+from cveta2.adapters.s3.folder_task_cache import FolderCacheFactory
 from cveta2.adapters.s3.task_cache import (
     CachedAnnotationsEntry,
     S3CacheBackend,
@@ -33,6 +34,7 @@ from cveta2.application.ports.dtos import (
     RawJob,
     RawShape,
 )
+from cveta2.application.settings import CacheProjectSettings
 from cveta2.application.use_cases.fetch import FetchOptions, FetchTarget
 from cveta2.application.use_cases.upload import UploadOptions, UploadOutcome, UploadPlan, UploadRequest
 from cveta2.composition.client import CvatClient
@@ -1392,14 +1394,23 @@ class TestInvalidationFollowsTheSelectedConfig:
         cveta2.fetch(normal_fake.project.id, tmp_path / "out2", download_images=False, connection=connection)
         assert task.id in api.annotation_calls
 
-    def test_upload_invalidates_the_cached_entry(self, tmp_path: Path) -> None:
-        config_path = tmp_path / "custom.yaml"
-        cache_dir = get_task_cache_dir(5)
-        TaskAnnotationCache(cache_dir).put(make_task(updated=_UPDATED), _scope(), _shapes())
+    def test_upload_invalidates_the_entry_in_the_selected_cache_folder(self, tmp_path: Path) -> None:
+        """Only the selected file lists the folder, so the entry is gone only if upload reads that file."""
+        folder = tmp_path / "folder"
+        folder.mkdir()
+        config_path = write_split_config_yaml(
+            tmp_path / "custom.yaml", project_ids={"proj": 5}, global_sections={"cache_folders": [str(folder)]}
+        )
+        folders = open_cache_folders(config_path)
+        assert folders is not None
+        cache = FolderCacheFactory().create(5, None, CacheProjectSettings(), local_only=True, folders=folders)
+        cache.put(make_task(updated=_UPDATED), _scope(), _shapes())
+        task_dir = folder / "task_annotations" / f"v{CACHE_SCHEMA_VERSION}" / "project_5" / "task_1"
+        assert list(task_dir.glob("*.json"))
 
-        upload_dependencies(config_path=config_path).invalidate(5, 1, "")
+        upload_dependencies(config_path=config_path).invalidate(5, 1, "proj")
 
-        assert not (cache_dir / "task_1").exists()
+        assert not list(task_dir.glob("*.json"))
 
     def test_api_upload_forwards_the_selected_config(
         self, normal_fake: LoadedFixtures, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
