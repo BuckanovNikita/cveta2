@@ -1,6 +1,7 @@
 """Bundle policy regression contracts."""
 
 import os
+import re
 from collections.abc import Iterator
 from contextlib import AbstractContextManager
 from pathlib import Path
@@ -9,7 +10,7 @@ import pandas as pd
 import pytest
 
 from cveta2.adapters.files.bundle_paths import LocalRoots
-from cveta2.domain.bundle.models import ImageRoots, UploadError
+from cveta2.domain.bundle.models import ImageRoots, UploadError, refuse_url_roots
 
 
 def test_roots_resolve_symlinks_and_use_path_boundaries(tmp_path: Path) -> None:
@@ -237,6 +238,8 @@ CREDENTIAL_PATHS = [
     "https://reader:hunter2@host/images/a.png",
     "s3://reader:hunter2@bucket/images/a.png",
     "reader:hunter2@host/images/a.png",
+    "/mnt/https://reader:hunter2@host/images/a.png",
+    "//reader:hunter2@host/images/a.png",
 ]
 
 
@@ -265,17 +268,25 @@ def test_local_image_path_is_still_printed(value: str) -> None:
     assert repr(value) in _uncovered_message([value])
 
 
-@pytest.mark.parametrize("root", ["https://reader:hunter2@host/images", "reader:hunter2@host/images"])
+def test_missing_files_leave_url_shaped_cells_to_the_row_check(tmp_path: Path) -> None:
+    local = str(tmp_path / "team:a@b" / "photo@2x.png")
+    frame = pd.DataFrame({"image_path": [*CREDENTIAL_PATHS, local]})
+    assert LocalRoots().missing_files(frame) == [local]
+
+
+URL_ROOT_REFUSAL = "Local root must be an absolute directory path, not a URL"
+
+
+@pytest.mark.parametrize(
+    "root", ["https://reader:hunter2@host/images", "reader:hunter2@host/images", "//reader:hunter2@host/images"]
+)
 def test_url_shaped_local_root_is_refused_before_any_file_access(root: str, capture_logs: list[str]) -> None:
     with pytest.raises(UploadError) as checked:
         LocalRoots().check_local_root(root)
     frame = pd.DataFrame({"image_path": ["/data/a.png"]})
     with pytest.raises(UploadError) as listed:
         LocalRoots().usable_local_roots(frame, [root])
-    for message in (str(checked.value), str(listed.value)):
-        assert "not a URL" in message
-        assert "hunter2" not in message
-        assert "reader" not in message
+    assert str(checked.value) == str(listed.value) == URL_ROOT_REFUSAL
     assert capture_logs == []
 
 
@@ -286,3 +297,35 @@ def test_absolute_root_with_at_sign_and_colon_is_still_a_local_path(tmp_path: Pa
     missing = str(tmp_path / "gone:a@b")
     assert LocalRoots().usable_local_roots(pd.DataFrame({"image_path": ["/data/a.png"]}), [missing]) == []
     assert len([m for m in capture_logs if missing in m]) == 1
+
+
+def test_relative_root_with_at_sign_is_refused_asking_for_the_absolute_spelling(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "photos@2024").mkdir()
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(UploadError) as flagged:
+        refuse_url_roots(["/data", "photos@2024"], "--local-root")
+    assert str(flagged.value) == f"{URL_ROOT_REFUSAL}: --local-root entry 2"
+    with pytest.raises(UploadError, match=URL_ROOT_REFUSAL):
+        LocalRoots().check_local_root("photos@2024")
+    absolute = str(tmp_path / "photos@2024")
+    refuse_url_roots([absolute], "--local-root")
+    assert LocalRoots().check_local_root(absolute) == str((tmp_path / "photos@2024").resolve())
+
+
+def test_relative_root_without_url_shape_is_accepted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "images").mkdir()
+    monkeypatch.chdir(tmp_path)
+    refuse_url_roots(["images"], "--local-root")
+    assert LocalRoots().check_local_root("images") == str((tmp_path / "images").resolve())
+
+
+def test_local_root_errors_still_print_the_local_path(tmp_path: Path) -> None:
+    missing = str(tmp_path / "gone:a@b")
+    with pytest.raises(UploadError, match=re.escape(f"Cannot use local root {missing!r}")):
+        LocalRoots().check_local_root(missing)
+    file = tmp_path / "file"
+    file.write_bytes(b"")
+    with pytest.raises(UploadError, match=re.escape(f"Local root is not a directory: {str(file)!r}")):
+        LocalRoots().check_local_root(str(file))

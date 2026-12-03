@@ -2,8 +2,8 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from pathlib import Path
-from typing import Literal
+from pathlib import Path, PurePath
+from typing import Literal, TypeGuard
 from urllib.parse import urlsplit
 
 import pandas as pd
@@ -18,6 +18,21 @@ from cveta2.domain.verification.models import ValidationResult
 
 class UploadError(Cveta2Error):
     """An actionable input, configuration or publication failure."""
+
+
+URL_ROOT_REFUSAL = "Local root must be an absolute directory path, not a URL"
+"""The refusal of a local root shaped like a URL; a relative root with ``@`` is one."""
+
+
+def is_local_image_path(value: object) -> TypeGuard[str]:
+    """Say whether an ``image_path`` cell is an absolute local path that may be printed and looked at."""
+    return (
+        isinstance(value, str)
+        and bool(value)
+        and "\x00" not in value
+        and PurePath(value).is_absolute()
+        and not looks_like_url(value)
+    )
 
 
 def image_path_error(value: object, row: int) -> UploadError:
@@ -35,7 +50,7 @@ def refuse_url_roots(roots: Sequence[str], where: str) -> None:
     """Refuse a local root shaped like a URL, naming its entry in *where*; the value may hold a secret."""
     for entry, root in enumerate(roots, 1):
         if looks_like_url(root):
-            raise UploadError(f"Local root must be a directory path, not a URL: {where} entry {entry}")
+            raise UploadError(f"{URL_ROOT_REFUSAL}: {where} entry {entry}")
 
 
 class MissingImageFilesError(UploadError):

@@ -9,7 +9,7 @@ import pandas as pd
 from detection_dataset_contract import ContractError, validate_rows
 
 from cveta2.domain.bundle.classes import class_lookup
-from cveta2.domain.bundle.models import BundleValidation, DatasetMetadata, image_path_error
+from cveta2.domain.bundle.models import BundleValidation, DatasetMetadata, image_path_error, is_local_image_path
 from cveta2.domain.verification.cells import is_missing
 from cveta2.domain.verification.models import (
     Issue,
@@ -198,7 +198,7 @@ def _prepare_policy(
     if frame.columns.is_unique:
         if "image_path" in frame:
             for row, value in enumerate(frame["image_path"], 2):
-                if not isinstance(value, str) or not value or "\x00" in value or not PurePath(value).is_absolute():
+                if not is_local_image_path(value):
                     raise image_path_error(value, row)
         if not allow_empty_split and (
             "split" not in frame

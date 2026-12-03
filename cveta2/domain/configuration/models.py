@@ -80,9 +80,12 @@ def looks_like_url(value: str) -> bool:
     """Say whether a value meant to be a local path is shaped like a URL and so may hold a secret.
 
     That is any ``://``, and :func:`has_url_userinfo` in a value that is not an
-    absolute path: ``/data/team:a@b`` is a directory, ``user:pass@host/x`` is not.
+    absolute path or that starts like a network-path reference (two slashes or
+    two backslashes): ``/data/team:a@b`` is a directory, ``user:pass@host/x``
+    and ``//user:pass@host/x`` are not.
     """
-    return "://" in value or (not PurePath(value).is_absolute() and has_url_userinfo(value))
+    network = value.startswith(("//", "\\\\"))
+    return "://" in value or ((network or not PurePath(value).is_absolute()) and has_url_userinfo(value))
 
 
 def hide_url_userinfo(value: str) -> str:

@@ -22,6 +22,7 @@ from cveta2.domain.bundle.models import (
     DatasetMetadata,
     DatasetParent,
     ImageRoots,
+    MissingImageFilesError,
     Publication,
     UploadError,
 )
@@ -735,37 +736,35 @@ def test_cli_preparation_logs_missing_files_beyond_the_console_sample(
 
 
 SECRET_ROOT = "https://reader:hunter2@host/images"
+SECRET_ROOTS = [SECRET_ROOT, "//reader:hunter2@host/images"]
 
 
-@pytest.mark.parametrize(
-    ("origin", "named"),
-    [
-        ("flag", "--local-root entry 2"),
-        ("draft", "draft images.local_root entry 1"),
-    ],
-)
+@pytest.mark.parametrize("secret", SECRET_ROOTS)
+@pytest.mark.parametrize("origin", [("flag", "--local-root entry 2"), ("draft", "draft images.local_root entry 1")])
 def test_url_shaped_local_root_is_refused_naming_its_origin(
-    scenario: Scenario, tmp_path: Path, capture_logs: list[str], origin: str, named: str
+    scenario: Scenario, tmp_path: Path, capture_logs: list[str], origin: tuple[str, str], secret: str
 ) -> None:
     source, options, services, _store, _classes = scenario
-    if origin == "flag":
-        options = options.model_copy(update={"local_roots": (*options.local_roots, SECRET_ROOT)})
+    kind, named = origin
+    if kind == "flag":
+        options = options.model_copy(update={"local_roots": (*options.local_roots, secret)})
     else:
         destination = {"project": PROJECT, "dataset": DATASET}
-        write_draft(source, {"clearml": destination, "api_url": API_URL, "images": {"local_root": [SECRET_ROOT]}})
+        write_draft(source, {"clearml": destination, "api_url": API_URL, "images": {"local_root": [secret]}})
     prepared = tmp_path / "prepared"
     with pytest.raises(UploadError) as caught:
         prepare_dataset(source, prepared, options, services)
-    assert str(caught.value) == f"Local root must be a directory path, not a URL: {named}"
+    assert str(caught.value) == f"Local root must be an absolute directory path, not a URL: {named}"
     assert not prepared.exists()
     assert not any("hunter2" in message for message in capture_logs)
 
 
+@pytest.mark.parametrize("secret", SECRET_ROOTS)
 def test_url_shaped_parent_local_root_is_left_out_naming_its_entry(
-    scenario: Scenario, tmp_path: Path, capture_logs: list[str]
+    scenario: Scenario, tmp_path: Path, capture_logs: list[str], secret: str
 ) -> None:
     source, options, services, store, _classes = scenario
-    _set_parent(store, tmp_path, images=ImageRoots(local_root=["/nonexistent/root", SECRET_ROOT]))
+    _set_parent(store, tmp_path, images=ImageRoots(local_root=["/nonexistent/root", secret]))
     prepared = tmp_path / "prepared"
     result = prepare_dataset(source, prepared, options, services)
     assert result.ready
@@ -786,3 +785,34 @@ def test_invalid_fetch_task_id_blocks_without_its_value(scenario: Scenario, tmp_
     assert not result.ready
     assert "Invalid task_id in fetch evidence: dataset.csv, row 3" in result.blockers
     assert "hunter2" not in (prepared / "report.json").read_text(encoding="utf-8")
+
+
+def test_relative_local_root_with_at_sign_is_refused_asking_for_the_absolute_spelling(
+    scenario: Scenario, tmp_path: Path
+) -> None:
+    source, options, services, _store, _classes = scenario
+    options = options.model_copy(update={"local_roots": (*options.local_roots, "photos@2024")})
+    with pytest.raises(UploadError) as caught:
+        prepare_dataset(source, tmp_path / "prepared", options, services)
+    assert str(caught.value) == "Local root must be an absolute directory path, not a URL: --local-root entry 2"
+
+
+@pytest.mark.parametrize("secret", ["/mnt/https://reader:hunter2@host/a.png", "//reader:hunter2@host/a.png"])
+def test_absolute_url_shaped_image_path_is_named_by_row(scenario: Scenario, tmp_path: Path, secret: str) -> None:
+    source, options, services, _store, _classes = scenario
+    _edit_source(source, lambda frame: frame.assign(image_path=frame["image_path"].where(frame.index != 1, secret)))
+    prepared = tmp_path / "prepared"
+    with pytest.raises(UploadError) as caught:
+        prepare_dataset(source, prepared, options, services)
+    assert str(caught.value) == "Upload image_path must be an absolute local path: image_path, row 3"
+    assert not prepared.exists()
+
+
+def test_missing_absolute_image_path_with_at_sign_and_colon_is_still_listed(scenario: Scenario, tmp_path: Path) -> None:
+    source, options, services, _store, _classes = scenario
+    missing = str(Path(options.local_roots[0]) / "team:a@b" / "photo@2x.png")
+    _edit_source(source, lambda frame: frame.assign(image_path=frame["image_path"].where(frame.index != 1, missing)))
+    with pytest.raises(MissingImageFilesError) as caught:
+        prepare_dataset(source, tmp_path / "prepared", options, services)
+    assert caught.value.paths == (missing,)
+    assert missing in str(caught.value)

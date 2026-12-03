@@ -8,14 +8,20 @@ from urllib.parse import urlsplit
 import pandas as pd
 from loguru import logger
 
-from cveta2.domain.bundle.models import ImageRoots, UploadError, image_path_error
+from cveta2.domain.bundle.models import (
+    URL_ROOT_REFUSAL,
+    ImageRoots,
+    UploadError,
+    image_path_error,
+    is_local_image_path,
+)
 from cveta2.domain.configuration.models import looks_like_url
 from cveta2.domain.verification.cells import is_missing
 
 
 def absolute_image_path(value: object, row: int) -> Path:
     """Require an explicit absolute local path before resolving symlinks; *row* names a refused cell."""
-    if not isinstance(value, str) or not value or "\x00" in value or not Path(value).is_absolute():
+    if not is_local_image_path(value):
         raise image_path_error(value, row)
     try:
         return Path(value).resolve()
@@ -75,7 +81,7 @@ def _holds_row(frame: pd.DataFrame, root: str) -> bool:
     return any(
         path.is_relative_to(spelling)
         for value in frame["image_path"]
-        if isinstance(value, str) and "\x00" not in value and Path(value).is_absolute()
+        if is_local_image_path(value)
         for path in (Path(value), Path(os.path.realpath(value)))
         for spelling in bases
     )
@@ -92,7 +98,7 @@ class LocalRoots:
         where it came from refuse it first with ``refuse_url_roots``.
         """
         if looks_like_url(root):
-            raise UploadError("Local root must be a directory path, not a URL")
+            raise UploadError(URL_ROOT_REFUSAL)
         try:
             if not root or "\x00" in root:
                 raise UploadError("Local roots must be nonempty directory paths")
@@ -144,14 +150,15 @@ class LocalRoots:
     def missing_files(self, frame: pd.DataFrame) -> list[str]:
         """List each distinct absolute ``image_path`` that is not a regular file, in row order.
 
-        Empty, relative or malformed values are left to ``absolute_image_path``,
-        which ``uncovered_paths`` applies to every row.
+        Empty, relative, URL-shaped or malformed values are left to
+        ``absolute_image_path``, which ``uncovered_paths`` applies to every row
+        and which never prints a URL-shaped value.
         """
         if "image_path" not in frame or not frame.columns.is_unique:
             return []
         missing: dict[str, None] = {}
         for value in frame["image_path"]:
-            if not isinstance(value, str) or not value or "\x00" in value or not Path(value).is_absolute():
+            if not is_local_image_path(value):
                 continue
             if value not in missing and not Path(value).is_file():
                 missing[value] = None

@@ -570,15 +570,29 @@ def test_upload_checks_reserved_labels_in_the_edited_csv(scenario: Scenario, tmp
     assert store.calls == 0
 
 
+@pytest.mark.parametrize("secret", ["https://reader:hunter2@host/images", "//reader:hunter2@host/images"])
 def test_upload_refuses_a_url_shaped_local_root_naming_its_entry(
-    scenario: Scenario, tmp_path: Path, capture_logs: list[str]
+    scenario: Scenario, tmp_path: Path, capture_logs: list[str], secret: str
 ) -> None:
     _source, _options, services, store, _classes = scenario
     prepared = _prepare(scenario, tmp_path)
-    secret = "https://reader:hunter2@host/images"
     _edit_metadata(prepared, lambda data: cast("dict[str, list[str]]", data["images"])["local_root"].append(secret))
     with pytest.raises(UploadError) as caught:
         upload_dataset(prepared, services)
-    assert str(caught.value) == "Local root must be a directory path, not a URL: images.local_root entry 2"
+    assert str(caught.value) == "Local root must be an absolute directory path, not a URL: images.local_root entry 2"
+    assert store.calls == 0
+    assert not any("hunter2" in message for message in capture_logs)
+
+
+@pytest.mark.parametrize("secret", ["/mnt/https://reader:hunter2@host/a.png", "//reader:hunter2@host/a.png"])
+def test_upload_names_an_absolute_url_shaped_image_path_by_row(
+    scenario: Scenario, tmp_path: Path, capture_logs: list[str], secret: str
+) -> None:
+    _source, _options, services, store, _classes = scenario
+    prepared = _prepare(scenario, tmp_path)
+    _edit_rows(prepared, lambda frame: frame.assign(image_path=frame["image_path"].where(frame.index != 1, secret)))
+    with pytest.raises(UploadError) as caught:
+        upload_dataset(prepared, services)
+    assert str(caught.value) == "Upload image_path must be an absolute local path: image_path, row 3"
     assert store.calls == 0
     assert not any("hunter2" in message for message in capture_logs)
