@@ -359,7 +359,7 @@ class TestUploadApi:
     ) -> None:
         """``build_search_dirs`` needs the project *name* and the config path.
 
-        The ``image_cache`` entry lives only in the connection's config
+        The ``cache_folders`` list lives only in the connection's config
         file; the ambient config is empty, so the fallback is found only
         if ``Connection.config_path`` reaches the lookup.
         """

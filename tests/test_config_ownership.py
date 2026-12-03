@@ -344,16 +344,61 @@ def test_shared_policy_writers_accept_registry_key_alias(tmp_path: Path) -> None
     assert project.ignore[0]["id"] == 42
 
 
-def test_combined_cache_policy_and_personal_path_edit_writes_neither(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "build",
+    [
+        pytest.param(lambda root: CacheConfig(images_root=root), id="cache-images-root"),  # type: ignore[call-arg]
+        pytest.param(lambda root: CacheConfig(tasks_root=root), id="cache-tasks-root"),  # type: ignore[call-arg]
+        pytest.param(
+            lambda root: CacheConfig.model_validate(
+                {"projects": {"main": {"ignored_prefix": "raw/", "tasks_root": root}}}
+            ),
+            id="project-tasks-root",
+        ),
+        pytest.param(
+            lambda root: CacheConfig(
+                projects={"main": CacheProjectSettings(ignored_prefix="raw/", images_root=root)}  # type: ignore[call-arg]
+            ),
+            id="project-images-root",
+        ),
+        pytest.param(lambda root: CacheProjectSettings(ignored_prefx=str(root)), id="misspelt-policy"),  # type: ignore[call-arg]
+    ],
+)
+def test_a_cache_directory_or_unknown_cache_setting_is_refused(tmp_path: Path, build: Callable[[Path], object]) -> None:
+    """Cache directories come only from ``cache_folders``; a removed or misspelt keyword fails loudly."""
+    with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
+        build(tmp_path / "images")
+
+
+@pytest.mark.filterwarnings("ignore:Pydantic serializer warnings:UserWarning")
+def test_save_refuses_an_unvalidated_cache_directory_entry(tmp_path: Path) -> None:
+    """A raw mapping assigned into ``projects`` skips validation, so ``save`` refuses its extra key."""
     team = shared(tmp_path / "team.yaml")
     cfg = personal(tmp_path / "personal.yaml", team)
     before = cfg.read_bytes(), team.read_bytes()
-    cache = CacheConfig(projects={"main": CacheProjectSettings(ignored_prefix="raw/", images_root=tmp_path / "images")})
+    cache = CacheConfig.load(cfg)
+    cache.projects["main"] = {"ignored_prefix": "raw/", "tasks_root": str(tmp_path / "tasks")}  # type: ignore[assignment]
 
     with pytest.raises(ConfigurationError, match="global cache_folders"):
         cache.save(cfg)
 
     assert (cfg.read_bytes(), team.read_bytes()) == before
+
+
+def test_cache_policy_round_trip_through_the_team_file(tmp_path: Path) -> None:
+    """Strict cache models still load, edit and save the team-owned cache policy."""
+    team = shared(tmp_path / "team.yaml")
+    cfg = personal(tmp_path / "personal.yaml", team)
+    personal_before = cfg.read_bytes()
+    cache = CacheConfig.load(cfg)
+    cache.projects["main"] = cache.for_project("main").model_copy(update={"ignored_prefix": "raw/"})
+
+    cache.save(cfg)
+
+    reloaded = CacheConfig.load(cfg).for_project("main")
+    assert (reloaded.ignored_prefix, reloaded.task_cache_s3) == ("raw/", "s3://bucket/cache")
+    assert read_global_file(team).projects["main"].ignored_prefix == "raw/"
+    assert cfg.read_bytes() == personal_before
 
 
 # ---------------------------------------------------------------------------

@@ -248,7 +248,10 @@ def write_split_config_yaml(
     organization = cvat.pop("organization", None)
     sync = personal.pop("sync_roots", {})
     ignored = personal.pop("ignore", {})
-    cache = personal.get("cache", {})
+    cache = personal.pop("cache", {})
+    if personal or set(cache) - {"projects"}:
+        unknown = sorted([*personal, *(f"cache.{key}" for key in set(cache) - {"projects"})])
+        raise TypeError(f"write_split_config_yaml does not write these sections: {unknown}")
     cache_projects = cache.get("projects", {})
     projects = {}
     for name, project_id in project_ids.items():

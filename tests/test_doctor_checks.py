@@ -203,7 +203,7 @@ def test_check_cache_permissions_fixes_owned_paths(tmp_path: Path) -> None:
 
     with patch(
         "cveta2.interfaces.commands.doctor.collect_cache_roots",
-        return_value={"cache.images_root": tmp_path},
+        return_value={"cache_dir": tmp_path},
     ):
         assert check_cache_permissions(fix=True) is True
 
@@ -225,7 +225,7 @@ def test_check_cache_permissions_lists_users_that_must_run_doctor(tmp_path: Path
     with (
         patch(
             "cveta2.interfaces.commands.doctor.collect_cache_roots",
-            return_value={"cache.images_root": tmp_path},
+            return_value={"cache_dir": tmp_path},
         ),
         patch("cveta2.interfaces.commands.doctor.os.getuid", return_value=os.getuid() + 1),
     ):
@@ -245,7 +245,7 @@ def test_check_cache_permissions_reports_own_unfixable_paths(tmp_path: Path, cap
     with (
         patch(
             "cveta2.interfaces.commands.doctor.collect_cache_roots",
-            return_value={"cache.images_root": tmp_path},
+            return_value={"cache_dir": tmp_path},
         ),
         patch.object(Path, "chmod", side_effect=OSError("read-only file system")),
     ):
@@ -426,14 +426,9 @@ def test_doctor_reports_that_legacy_personal_cache_paths_need_migration(
 def test_doctor_cache_scans_every_folder_and_the_personal_cache_base(
     tmp_path: Path, isolated_config_path: Path
 ) -> None:
-    personal_root = tmp_path / "personal"
     cache_base = tmp_path / "xdg-cache" / "cveta2"
-    _make_dirs(tmp_path / "a", tmp_path / "b", personal_root, cache_base)
-    _with_folders(
-        isolated_config_path,
-        [tmp_path / "a", tmp_path / "b", tmp_path / "gone"],
-        cache={"images_root": str(personal_root)},
-    )
+    _make_dirs(tmp_path / "a", tmp_path / "b", cache_base)
+    _with_folders(isolated_config_path, [tmp_path / "a", tmp_path / "b", tmp_path / "gone"])
     roots = collect_cache_roots(isolated_config_path)
     assert list(roots) == ["cache_folders[0]", "cache_folders[1]", "cache_dir"]
     assert list(roots.values()) == [tmp_path / "a", tmp_path / "b", cache_base]

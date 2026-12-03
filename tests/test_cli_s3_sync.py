@@ -79,10 +79,7 @@ def test_s3_sync_uses_canonical_project_settings(
         project_ids={"original-key": 1},
         cvat={"host": "http://localhost:8080", "username": "u", "password": "p"},
         global_sections={"cache_folders": [str(tmp_path)]},
-        cache={
-            "images_root": str(tmp_path / "global"),
-            "projects": {"original-key": {"ignored_prefix": "raw"}},
-        },
+        cache={"projects": {"original-key": {"ignored_prefix": "raw"}}},
         sync_roots={"original-key": "s3://override/raw/data"},
     )
     fake = FakeCvatApi.from_tasks([], project_name="Dataset")

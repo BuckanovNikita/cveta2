@@ -90,20 +90,15 @@ def test_empty_coco_export_creates_output_root(tmp_path: Path) -> None:
     assert output.is_dir()
 
 
-def test_yolo_dataset_import_does_not_discover_image_cache_config(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from cveta2.adapters.config.settings import ImageCacheConfig
+def test_yolo_dataset_import_does_not_read_the_configuration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A dataset import takes its images from the dataset, so an old personal file does not stop it."""
     from cveta2.composition.conversion import convert_from_yolo
+    from tests.legacy_layouts import OLD_LAYOUTS, write_layout
 
+    monkeypatch.setenv("CVETA2_CONFIG", str(write_layout(tmp_path, OLD_LAYOUTS["v0.1.0"])))
     source = tmp_path / "yolo"
     source.mkdir()
     (source / "dataset.yaml").write_text("names: {0: cat}\n", encoding="utf-8")
-
-    def unexpected_load() -> ImageCacheConfig:
-        raise AssertionError("Dataset imports do not use configured prediction search directories")
-
-    monkeypatch.setattr(ImageCacheConfig, "load", unexpected_load)
     output = tmp_path / "output.csv"
     assert convert_from_yolo(source, output) == output
     assert output.is_file()

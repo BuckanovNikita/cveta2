@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import ClassVar, NamedTuple, Self, override
 
 from loguru import logger
-from pydantic import BaseModel, Field, PrivateAttr, field_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator
 
 from cveta2.adapters.config.cache_locations import resolve_cache_locations
 from cveta2.adapters.config.project import (
@@ -22,7 +22,6 @@ from cveta2.adapters.files.cache_folders import folder_state
 from cveta2.application.settings import (
     CacheProjectSettings,
     IgnoredTask,
-    _none_if_falsy,
 )
 from cveta2.domain.cache_folders import encode_cache_component
 from cveta2.domain.configuration.models import (
@@ -146,46 +145,48 @@ def _restrict_to_owner(path: Path) -> None:
     logger.warning(f"Права файла с паролем {path} ограничены до 0600.")
 
 
-def _shared_section(section: str, personal: object, shared: ProjectConfig) -> object:
-    """Supply policy exclusively from shared data while keeping local paths."""
+_CACHE_POLICY_FIELDS = ("ignored_prefix", "task_cache_s3")
+
+
+def _shared_section(section: str, shared: ProjectConfig) -> object:
+    """Supply team-owned policy from shared data."""
     if section == "sync_roots":
         return {key: value.sync_root for key, value in shared.projects.items() if value.sync_root is not None}
     if section == "ignore":
         return {key: value.ignore for key, value in shared.projects.items() if value.ignore}
     if section == "cache":
-        result = dict(personal) if isinstance(personal, dict) else {}
-        projects = dict(result.get("projects", {}))
+        projects: dict[str, dict[str, str]] = {}
         for key, value in shared.projects.items():
-            local_value = projects.get(key, {})
-            local = dict(local_value) if isinstance(local_value, dict) else {}
-            if value.ignored_prefix is not None:
-                local["ignored_prefix"] = value.ignored_prefix
-            if value.task_cache_s3 is not None:
-                local["task_cache_s3"] = value.task_cache_s3
-            if local:
-                projects[key] = local
-        result["projects"] = projects
-        return result
-    return personal
+            values = {field: getattr(value, field) for field in _CACHE_POLICY_FIELDS}
+            policy = {field: setting for field, setting in values.items() if setting is not None}
+            if policy:
+                projects[key] = policy
+        return {"projects": projects}
+    return None
 
 
 def _split_cache_policy(
     values: dict[str, object], shared: ProjectConfig, loaded: object = None
 ) -> dict[str, dict[str, object]]:
-    """Remove shared fields from serialized local cache values.
+    """Return the policy edits in serialized cache values, by project.
 
     With *loaded* (the section as serialized when it was loaded), only policy
     the caller edited since then counts as a change; otherwise every value
-    that differs from *shared* does.
+    that differs from *shared* does.  Any other key is refused: validation
+    rejects it, but a raw mapping assigned into ``projects`` is not validated.
     """
     changes: dict[str, dict[str, object]] = {}
     projects = values.get("projects", {})
     loaded_projects = _dict_value(_dict_value(loaded).get("projects"))
+    if any(
+        set(fields) - set(_CACHE_POLICY_FIELDS) for fields in _dict_value(projects).values() if isinstance(fields, dict)
+    ):
+        raise ConfigurationError("Cache directories belong in the global cache_folders list.")
     if isinstance(projects, dict):
         for name, fields in projects.items():
             if not isinstance(fields, dict):
                 continue
-            policy = {key: fields.pop(key) for key in ("ignored_prefix", "task_cache_s3") if key in fields}
+            policy = {key: fields[key] for key in _CACHE_POLICY_FIELDS if key in fields}
             if policy:
                 selected_project = shared.projects.get(name)
                 if selected_project is None:
@@ -197,11 +198,6 @@ def _split_cache_policy(
                     changed = {key: value for key, value in policy.items() if value != before.get(key)}
                 if changed:
                     changes[name] = changed
-    values["projects"] = (
-        {name: fields for name, fields in projects.items() if fields} if isinstance(projects, dict) else {}
-    )
-    if any(values.values()):
-        raise ConfigurationError("Cache directories belong in the global cache_folders list.")
     return changes
 
 
@@ -294,11 +290,9 @@ class SectionConfig(BaseModel):
     def _dump(self) -> dict[str, object]:
         """Model → YAML-safe mapping with defaulted fields dropped.
 
-        ``mode="json"`` is load-bearing: ``Path`` values (``image_cache``,
-        ``cache.images_root``) have no ``yaml.safe_dump`` representer, so the
-        python-mode dump cannot be written at all.  Every optional field in
-        this hierarchy defaults to ``None``, so ``exclude_defaults`` already
-        subsumes ``exclude_none``.
+        ``mode="json"`` keeps every value a plain YAML type.  Every optional
+        field in this hierarchy defaults to ``None``, so ``exclude_defaults``
+        already subsumes ``exclude_none``.
         """
         return self.model_dump(mode="json", exclude_defaults=True)
 
@@ -311,7 +305,7 @@ class SectionConfig(BaseModel):
         """Load this section from the config YAML (defaults when absent)."""
         path = get_config_path(config_path)
         shared = optional_global_config(path, project_path)
-        raw = _shared_section(cls.section_key, None, shared) if shared is not None else None
+        raw = _shared_section(cls.section_key, shared) if shared is not None else None
         section = cls.model_validate(cls._wrap_raw(raw)) if isinstance(raw, dict) else cls()
         if shared is not None:
             section._remember_shared(shared)  # noqa: SLF001 - this factory owns the snapshot
@@ -496,54 +490,29 @@ class CvatConfig(BaseModel):
 def _coerce_mapping_scalars(value: object) -> object:
     """Coerce a raw YAML mapping's keys and values to str (pre-validation).
 
-    A ``null`` or empty value means "not configured", as in
-    :class:`CacheConfig`; ``str(None)`` would otherwise become a real path.
+    A ``null`` or empty value means "not configured", so ``str(None)`` does
+    not become the root ``"None"``.
     """
     if isinstance(value, dict):
         return {str(k): str(v) for k, v in value.items() if v is not None and v != ""}
     return value
 
 
-class ImageCacheConfig(_ProjectsSection):
-    """Per-project mapping: project_name -> local directory for images.
-
-    The explicit entry here wins; projects without one fall back to the
-    ``cache.images_root`` setting (see :class:`CacheConfig` and
-    :func:`resolve_images_cache_dir`).
-    """
-
-    section_key: ClassVar[str] = "image_cache"
-
-    projects: dict[str, Path] = Field(default_factory=dict)
-
-    coerce_scalars = field_validator("projects", mode="before")(_coerce_mapping_scalars)
-
-    def get_cache_dir(self, project_name: str, project_id: int | None = None) -> Path | None:
-        """Return the cache directory for *project_name*, or None if not configured."""
-        return next(
-            (self.projects[key] for key in self.project_keys(project_name, project_id) if key in self.projects), None
-        )
-
-    def set_cache_dir(self, project_name: str, path: Path) -> None:
-        """Add or update the cache directory for *project_name*."""
-        self.projects[project_name] = path
-
-
 class CacheConfig(SectionConfig):
-    """Global cache settings plus per-project overrides.
+    """Team-owned cache policy of each project.
 
-    ``images_root`` is only the fallback image-cache root: an explicit
-    per-project path in the ``image_cache`` section
-    (:class:`ImageCacheConfig`) always wins.
+    Cache directories come only from the global ``cache_folders`` list, so
+    validation refuses an unknown keyword (such as a former ``images_root``)
+    and :meth:`save` refuses one in a raw mapping assigned into ``projects``;
+    pydantic's unvalidated ``model_copy(update=)`` and ``model_construct``
+    do not check keywords.
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     section_key: ClassVar[str] = "cache"
 
-    images_root: Path | None = None
-    tasks_root: Path | None = None
     projects: dict[str, CacheProjectSettings] = Field(default_factory=dict)
-
-    none_if_falsy = field_validator("images_root", "tasks_root", mode="before")(_none_if_falsy)
 
     @field_validator("projects", mode="before")
     @classmethod
@@ -565,12 +534,10 @@ class CacheConfig(SectionConfig):
         return data or None
 
     def for_project(self, project_name: str, project_id: int | None = None) -> CacheProjectSettings:
-        """Resolve effective settings for *project_name* (overrides win)."""
-        entries = [self.projects[key] for key in self.project_keys(project_name, project_id) if key in self.projects]
-        project = entries[0] if entries else CacheProjectSettings()
+        """Return the policy of *project_name* (first matching key)."""
+        keys = self.project_keys(project_name, project_id)
+        project = next((self.projects[key] for key in keys if key in self.projects), CacheProjectSettings())
         return CacheProjectSettings(
-            images_root=next((entry.images_root for entry in entries if entry.images_root), self.images_root),
-            tasks_root=next((entry.tasks_root for entry in entries if entry.tasks_root), self.tasks_root),
             ignored_prefix=project.ignored_prefix,
             task_cache_s3=project.task_cache_s3,
         )
@@ -582,26 +549,6 @@ def cache_dir_for_project(root: Path, project_name: str) -> Path:
     if not destination.resolve().is_relative_to(root.resolve()):
         raise Cveta2Error(f"Путь кэша проекта {project_name!r} выходит за корень {root}")
     return destination
-
-
-def images_cache_dir_from(
-    image_cache: "ImageCacheConfig",
-    project_settings: CacheProjectSettings,
-    project_name: str,
-    project_id: int | None = None,
-) -> Path | None:
-    """Return the image-cache dir for a project from already-loaded config.
-
-    The explicit ``image_cache`` entry wins; otherwise the project's
-    effective ``images_root`` yields ``images_root/<sanitized_name>``;
-    with neither configured the result is None.
-    """
-    cached_dir = image_cache.get_cache_dir(project_name, project_id)
-    if cached_dir is not None:
-        return cached_dir
-    if project_settings.images_root is not None:
-        return cache_dir_for_project(project_settings.images_root, project_name)
-    return None
 
 
 def resolve_images_cache_dir(

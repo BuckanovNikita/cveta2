@@ -466,8 +466,8 @@ class TestFetchCacheModes:
 
     An autouse fixture sets ``CVETA2_DISABLE_CACHE=true`` for the whole
     suite, which makes ``_build_task_cache`` return None and both flags
-    unobservable. These tests opt back in and point ``cache.tasks_root``
-    at a directory of their own, so the cache is also proof that the
+    unobservable. These tests opt back in and list a directory of their own
+    as the only shared cache folder, so the cache is also proof that the
     connection's config path reached ``FetchOptions``.
     """
 
@@ -478,17 +478,17 @@ class TestFetchCacheModes:
         monkeypatch: pytest.MonkeyPatch,
     ) -> "tuple[_ProjectScopedApi, cveta2.Connection, Path]":
         monkeypatch.setenv("CVETA2_DISABLE_CACHE", "false")
-        tasks_root = tmp_path / "task-cache"
-        tasks_root.mkdir()
+        folder = tmp_path / "task-cache"
+        folder.mkdir()
         config = write_split_config_yaml(
-            tmp_path / "cache.yaml", project_ids={}, global_sections={"cache_folders": [str(tasks_root)]}
+            tmp_path / "cache.yaml", project_ids={}, global_sections={"cache_folders": [str(folder)]}
         )
         api, connection = _scoped(fake, config_path=config)
-        return api, connection, tasks_root
+        return api, connection, folder
 
     @staticmethod
-    def _cached_files(tasks_root: "Path") -> "list[Path]":
-        return sorted(tasks_root.rglob("*.json")) if tasks_root.exists() else []
+    def _cached_files(folder: "Path") -> "list[Path]":
+        return sorted(folder.rglob("*.json")) if folder.exists() else []
 
     @staticmethod
     def _run(
@@ -524,10 +524,10 @@ class TestFetchCacheModes:
         entry: str,
     ) -> None:
         fake = normal_fake
-        api, connection, tasks_root = self._setup(fake, tmp_path, monkeypatch)
+        api, connection, folder = self._setup(fake, tmp_path, monkeypatch)
 
         self._run(entry, fake, tmp_path / "first", connection)
-        assert self._cached_files(tasks_root)
+        assert self._cached_files(folder)
         after_first = list(api.annotation_calls)
         self._run(entry, fake, tmp_path / "second", connection)
 
@@ -542,11 +542,11 @@ class TestFetchCacheModes:
         entry: str,
     ) -> None:
         fake = normal_fake
-        _api, connection, tasks_root = self._setup(fake, tmp_path, monkeypatch)
+        _api, connection, folder = self._setup(fake, tmp_path, monkeypatch)
 
         self._run(entry, fake, tmp_path / "out", connection, cache="off")
 
-        assert not self._cached_files(tasks_root)
+        assert not self._cached_files(folder)
 
     @pytest.mark.parametrize("entry", _ENTRY_POINTS)
     def test_refresh_re_downloads_a_cached_task(

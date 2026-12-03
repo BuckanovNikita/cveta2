@@ -92,8 +92,8 @@ def _parse_entry[Entry: CachedEntryHeader](  # noqa: PLR0913 - one validation fo
 def get_task_cache_dir(project_id: int, root: Path | None = None) -> Path:
     """Return the local cache directory for a project's task annotations.
 
-    *root* (the ``cache.tasks_root`` setting) replaces the default
-    ``~/.cache/cveta2/task_annotations`` base when provided.
+    *root* replaces the default ``~/.cache/cveta2/task_annotations`` base
+    when provided.
     """
     if root is not None:
         return root / f"project_{project_id}"
@@ -478,7 +478,7 @@ class AnnotationCacheFactory:
     ) -> TaskAnnotationCache:
         """Build a project cache, optionally restricting it to local files."""
         return TaskAnnotationCache(
-            get_task_cache_dir(project_id, root=settings.tasks_root),
+            get_task_cache_dir(project_id),
             s3=S3CacheBackend.from_cloud_storage(cs_info, task_cache_s3=settings.task_cache_s3)
             if not local_only
             else None,

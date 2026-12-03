@@ -9,7 +9,7 @@ from loguru import logger
 
 from cveta2.adapters.config.cache_locations import resolve_cache_locations
 from cveta2.adapters.config.project import project_config_path
-from cveta2.adapters.config.settings import ImageCacheConfig, get_config_path
+from cveta2.adapters.config.settings import get_config_path
 from cveta2.adapters.files.conversion import LocalConversionFiles
 from cveta2.adapters.files.dataset import LocalDatasetFiles
 from cveta2.adapters.files.image_search import cache_project_dirs, searchable_cache_dir
@@ -24,20 +24,11 @@ from cveta2.domain.cache_folders import IMAGES_SUBDIR
 from cveta2.domain.errors import Cveta2Error
 
 
-def _build_search_dirs(image_dir_args: Sequence[str | Path] | None) -> list[Path]:
-    """Resolve command-provided directories and configured cache search values."""
-    dirs = [Path(directory) for directory in image_dir_args or ()]
-    for cache_dir in ImageCacheConfig.load().projects.values():
-        if cache_dir not in dirs:
-            dirs.append(cache_dir)
-    return dirs
-
-
 class _Sources(NamedTuple):
     """Where one conversion looks for images."""
 
     search_dirs: list[Path]
-    """The ``--image-dir`` directories and, without shared cache folders, the personal ``image_cache`` ones."""
+    """The ``--image-dir`` directories."""
     images_roots: list[Path]
     """The ``images/`` subtrees of the readable shared cache folders."""
     use_image_paths: bool
@@ -49,14 +40,14 @@ class _Sources(NamedTuple):
 def _sources(image_dir_args: Sequence[str | Path] | None) -> _Sources:
     """Return where one conversion looks for images.
 
-    With shared cache folders the personal ``image_cache`` directories are
-    not searched. The folders are opened once, so each unavailable folder is
-    reported once.
+    Without shared cache folders only the ``--image-dir`` directories are
+    searched. With them, the folders are opened once, so each unavailable
+    folder is reported once.
     """
     explicit = [Path(directory) for directory in image_dir_args or ()]
     # A fault of the personal file (an old layout, a global file given as personal) is raised here, as before.
     if project_config_path(get_config_path()) is None:
-        return _Sources(_build_search_dirs(image_dir_args), [], use_image_paths=False, folder_roots=[])
+        return _Sources(explicit, [], use_image_paths=False, folder_roots=[])
     try:
         locations = resolve_cache_locations()
     except Cveta2Error as error:
@@ -65,7 +56,7 @@ def _sources(image_dir_args: Sequence[str | Path] | None) -> _Sources:
         )
         return _Sources(explicit, [], use_image_paths=False, folder_roots=[])
     if not locations.configured:
-        return _Sources(_build_search_dirs(image_dir_args), [], use_image_paths=False, folder_roots=[])
+        return _Sources(explicit, [], use_image_paths=False, folder_roots=[])
     folders = open_cache_folders(locations=locations)
     if folders is None:
         return _Sources(explicit, [], use_image_paths=True, folder_roots=list(locations.folders))

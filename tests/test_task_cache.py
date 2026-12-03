@@ -18,6 +18,7 @@ from botocore.exceptions import ClientError, EndpointConnectionError, ProfileNot
 import cveta2
 import cveta2.task_cache
 from cveta2.adapters.execution.retry import RetryPolicy, configure_retries
+from cveta2.adapters.s3.folder_task_cache import FolderCacheFactory
 from cveta2.adapters.s3.task_cache import (
     CachedAnnotationsEntry,
     S3CacheBackend,
@@ -33,6 +34,7 @@ from cveta2.application.ports.dtos import (
     RawJob,
     RawShape,
 )
+from cveta2.application.settings import CacheProjectSettings
 from cveta2.application.use_cases.fetch import FetchOptions, FetchTarget
 from cveta2.application.use_cases.upload import UploadOptions, UploadOutcome, UploadPlan, UploadRequest
 from cveta2.composition.client import CvatClient
@@ -1089,7 +1091,7 @@ class TestFullFetchPrunesCache:
 
 
 # ---------------------------------------------------------------------------
-# Cache settings (tasks_root / task_cache_s3)
+# Cache settings (custom root / task_cache_s3)
 # ---------------------------------------------------------------------------
 
 
@@ -1376,20 +1378,13 @@ def test_strict_invalidation_reports_s3_failure_and_can_retry(
 class TestInvalidationFollowsTheSelectedConfig:
     """``Connection(config_path=...)`` selects one cache state for every step."""
 
-    def _custom_config(self, tmp_path: Path) -> tuple[Path, Path]:
-        root = get_task_cache_dir(1).parent
+    def test_api_task_mutation_drops_the_entry_fetch_cached(self, normal_fake: LoadedFixtures, tmp_path: Path) -> None:
+        """Fetch caches the task's entry, so the mutation must clear it there."""
         config_path = tmp_path / "custom.yaml"
-        return config_path, root
-
-    def test_api_task_mutation_drops_the_entry_under_the_selected_tasks_root(
-        self, normal_fake: LoadedFixtures, tmp_path: Path
-    ) -> None:
-        """Fetch caches under the custom root, so the mutation must clear it there."""
-        config_path, root = self._custom_config(tmp_path)
         api, connection = _scoped(normal_fake, config_path=config_path)
         task = normal_fake.tasks[0]
         cveta2.fetch(normal_fake.project.id, tmp_path / "out", download_images=False, connection=connection)
-        entry = _entry(get_task_cache_dir(normal_fake.project.id, root=root), task.id)
+        entry = _entry(get_task_cache_dir(normal_fake.project.id), task.id)
         assert entry.exists()
 
         cveta2.task_set_status(normal_fake.project.id, task.id, state="in progress", connection=connection)
@@ -1399,19 +1394,28 @@ class TestInvalidationFollowsTheSelectedConfig:
         cveta2.fetch(normal_fake.project.id, tmp_path / "out2", download_images=False, connection=connection)
         assert task.id in api.annotation_calls
 
-    def test_upload_invalidates_under_the_selected_tasks_root(self, tmp_path: Path) -> None:
-        config_path, root = self._custom_config(tmp_path)
-        cache_dir = get_task_cache_dir(5, root=root)
-        TaskAnnotationCache(cache_dir).put(make_task(updated=_UPDATED), _scope(), _shapes())
+    def test_upload_invalidates_the_entry_in_the_selected_cache_folder(self, tmp_path: Path) -> None:
+        """Only the selected file lists the folder, so the entry is gone only if upload reads that file."""
+        folder = tmp_path / "folder"
+        folder.mkdir()
+        config_path = write_split_config_yaml(
+            tmp_path / "custom.yaml", project_ids={"proj": 5}, global_sections={"cache_folders": [str(folder)]}
+        )
+        folders = open_cache_folders(config_path)
+        assert folders is not None
+        cache = FolderCacheFactory().create(5, None, CacheProjectSettings(), local_only=True, folders=folders)
+        cache.put(make_task(updated=_UPDATED), _scope(), _shapes())
+        task_dir = folder / "task_annotations" / f"v{CACHE_SCHEMA_VERSION}" / "project_5" / "task_1"
+        assert list(task_dir.glob("*.json"))
 
-        upload_dependencies(config_path=config_path).invalidate(5, 1, "")
+        upload_dependencies(config_path=config_path).invalidate(5, 1, "proj")
 
-        assert not (cache_dir / "task_1").exists()
+        assert not list(task_dir.glob("*.json"))
 
     def test_api_upload_forwards_the_selected_config(
         self, normal_fake: LoadedFixtures, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        config_path, _root = self._custom_config(tmp_path)
+        config_path = tmp_path / "custom.yaml"
         seen: list[Path | None] = []
 
         def record(
@@ -1592,7 +1596,7 @@ class TestSharedCacheFolders:
 
     @staticmethod
     def _configure(
-        fake: LoadedFixtures, tmp_path: Path, config_path: Path, *, create: bool = True, **personal: object
+        fake: LoadedFixtures, tmp_path: Path, config_path: Path, *, create: bool = True
     ) -> tuple[Path, Path]:
         a, b = tmp_path / "a", tmp_path / "b"
         if create:
@@ -1602,7 +1606,6 @@ class TestSharedCacheFolders:
             config_path,
             project_ids={fake.project.name: fake.project.id},
             global_sections={"cache_folders": [str(a), str(b)]},
-            **personal,
         )
         return a, b
 
@@ -1626,18 +1629,6 @@ class TestSharedCacheFolders:
         assert self._entries(a, fake)
         assert self._entries(b, fake)
         assert not get_task_cache_dir(fake.project.id).exists()
-
-    def test_fetch_ignores_personal_tasks_root_with_folders(
-        self, normal_fake: LoadedFixtures, tmp_path: Path, isolated_config_path: Path
-    ) -> None:
-        fake = normal_fake
-        a, b = self._configure(fake, tmp_path, isolated_config_path, cache={"tasks_root": str(tmp_path / "personal")})
-
-        _fetch_task_cached(FakeCvatApi(fake), fake, tmp_path / "out", FetchOptions())
-
-        assert not (tmp_path / "personal").exists()
-        assert self._entries(a, fake)
-        assert self._entries(b, fake)
 
     def test_no_cache_writes_no_entry_in_any_folder(
         self, normal_fake: LoadedFixtures, tmp_path: Path, isolated_config_path: Path, monkeypatch: pytest.MonkeyPatch
