@@ -78,7 +78,7 @@ def promote_completed_annotations(
         promote,
         max_workers=deps.workers,
         catch=(),
-        desc="Accepting completed annotations",
+        desc="Promoting completed annotations",
         unit="task",
     )
 

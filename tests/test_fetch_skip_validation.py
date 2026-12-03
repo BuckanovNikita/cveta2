@@ -24,7 +24,7 @@ from cveta2.application.ports.dtos import RawAnnotations, RawJob
 from cveta2.application.use_cases.fetch import FetchOptions, FetchTarget
 from cveta2.composition.workflows import fetch_project
 from cveta2.domain.cache import CACHE_SCHEMA_VERSION
-from cveta2.domain.errors import CacheFoldersUnavailableError, Cveta2Error
+from cveta2.domain.errors import CacheFoldersUnavailableError, CvatApiError, Cveta2Error
 from cveta2.domain.models import ProjectInfo
 from tests.fixtures.fake_s3 import FakeS3Client
 from tests.fixtures.promotion_api import TASK_UPDATED_DATE, PromotionApi
@@ -320,14 +320,36 @@ def test_failed_job_update_names_the_opt_out(tmp_path: Path) -> None:
     assert "skip_validation=False" in str(caught.value)
 
 
-def test_rate_limited_job_update_keeps_the_rate_limit_advice(tmp_path: Path) -> None:
+def test_rate_limited_job_update_keeps_the_rate_limit_advice(tmp_path: Path, capture_info_logs: list[str]) -> None:
     api = PromotionApi({11: [_job(101), _job(102)]})
     api.fail_updates, api.update_failure_status = {102}, 429
     with pytest.raises(Cveta2Error) as caught:
         _run(api, tmp_path)
     assert "CVETA2_CVAT_WORKERS" in str(caught.value)
+    assert "остаются на stage acceptance" in str(caught.value)
     assert "--no-skip-validation" not in str(caught.value)
     assert api.writes.job_updates == [(101, "acceptance", "completed")]
+    # The job that moved is in the log although its task failed halfway; the one that did not is absent.
+    assert [m for m in capture_info_logs if "Задача 11: job 101" in m]
+    assert not [m for m in capture_info_logs if "Задача 11: job 102" in m]
+
+
+def test_failed_cache_open_names_the_opt_out_and_changes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CVETA2_DISABLE_CACHE", "false")
+    api = PromotionApi({11: [_job(101)]})
+
+    def refused(*_args: object, **_kwargs: object) -> None:
+        raise CvatApiError("storage denied", status_code=403)
+
+    monkeypatch.setattr("cveta2.composition.client.CvatClient.detect_project_cloud_storage", refused)
+    with pytest.raises(Cveta2Error) as caught:
+        _run(api, tmp_path / "output", use_cache=True)
+    assert "кэш аннотаций проекта 1" in str(caught.value)
+    assert "--no-skip-validation" in str(caught.value)
+    assert api.update_attempts == []
+    assert api.annotation_calls == []
 
 
 def test_each_promoted_job_is_logged(tmp_path: Path, capture_info_logs: list[str]) -> None:
@@ -607,6 +629,16 @@ def test_nothing_to_promote_never_checks_unreadable_folders(tmp_path: Path, isol
     _run(api, tmp_path / "out")  # use_cache=False, no images: the fetch itself needs no folder
     assert api.update_attempts == []
     assert (tmp_path / "out" / "dataset.csv").exists()
+
+
+def test_nothing_to_promote_prints_no_stale_entries_advice(
+    tmp_path: Path, isolated_config_path: Path, capture_logs: list[str]
+) -> None:
+    _shared_folders(tmp_path, isolated_config_path, create=False)
+    api = PromotionApi({11: [_job(101, "acceptance")]})
+    _run(api, tmp_path / "out")
+    assert [m for m in capture_logs if "Общий каталог кэша" in m]
+    assert not [m for m in capture_logs if "fetch --force" in m]
 
 
 @pytest.mark.parametrize("jobs", [{}, {11: [_job(101)]}])
