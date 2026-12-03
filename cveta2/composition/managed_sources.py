@@ -13,7 +13,7 @@ import pandas as pd
 from cveta2.adapters.class_api.http import HttpClassApi
 from cveta2.adapters.config.cache_locations import resolve_cache_locations
 from cveta2.adapters.config.settings import CacheConfig, is_cache_disabled, resolve_images_cache_dirs
-from cveta2.adapters.execution.concurrency import Workers, run_concurrent
+from cveta2.adapters.execution.concurrency import run_concurrent
 from cveta2.adapters.execution.progress import phase
 from cveta2.adapters.files.dataset import populate_record_paths
 from cveta2.adapters.files.managed_images import cache_projects_for_paths
@@ -138,7 +138,8 @@ class ManagedSources:
                     ignored,
                     deps=PromotionDependencies(
                         runner=run_concurrent,
-                        workers=Workers.cvat,
+                        # One task at a time, like the inventory, whatever an earlier call configured.
+                        workers=1,
                         open_cache=partial(self._promotion_cache, client, project_id, name),
                         lock_factory=threading.Lock,
                         # The inventory that follows stops on the same failed job read.

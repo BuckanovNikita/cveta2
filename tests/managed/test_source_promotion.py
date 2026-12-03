@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 import pytest
 
 from cveta2.adapters.config.settings import CvatConfig
+from cveta2.adapters.execution.concurrency import configure_workers, run_concurrent
 from cveta2.adapters.execution.progress import ProgressEvent, observe_progress
 from cveta2.adapters.files.cache_folders import SharedCacheFolders
 from cveta2.application.ports.dtos import RawJob
@@ -233,3 +234,15 @@ def test_each_project_is_promoted_in_declared_order_with_its_own_cache(tmp_path:
     assert seen == [(201, True, False), (101, False, False)]
     assert api.writes.job_updates == [(201, "acceptance", "completed"), (101, "acceptance", "completed")]
     assert opened.call_count == 1
+
+
+def test_promotion_runs_one_task_at_a_time_whatever_an_earlier_call_configured() -> None:
+    configure_workers(s3=1, cvat=4)  # what any connection opened earlier in the same Python process leaves behind
+    api = PromotionApi({11: [promotion_job(101)], 12: [promotion_job(201)]})
+    with (
+        patch("cveta2.composition.managed_sources.run_concurrent", wraps=run_concurrent) as runner,
+        _sources(api) as sources,
+    ):
+        sources.promote_completed([SOURCE])
+    assert runner.call_args.kwargs["max_workers"] == 1
+    assert api.update_attempts == [101, 201]
