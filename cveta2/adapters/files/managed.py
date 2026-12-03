@@ -16,7 +16,7 @@ from cveta2.adapters.files.managed_archives import (
     read_managed_csv,
     read_payload_bytes,
 )
-from cveta2.adapters.files.managed_yaml import parse_metadata, parse_snapshot
+from cveta2.adapters.files.managed_yaml import parse_classes, parse_metadata, parse_snapshot
 from cveta2.application.ports.managed_progress import silent_phase
 from cveta2.domain.managed.merge import source_archive
 from cveta2.domain.managed.metadata import ManagedDatasetError
@@ -30,15 +30,17 @@ if TYPE_CHECKING:
 
     from cveta2.application.ports.managed_progress import CountedPhase, Phase
     from cveta2.domain.managed.metadata import ManagedDefinition
+    from cveta2.domain.managed.registry import SavedClasses
     from cveta2.domain.managed.snapshot import FetchSnapshot
 
 
 @dataclass(frozen=True)
 class ManagedPayload:
-    """One read of the three root files of a managed dataset directory."""
+    """One read of the root files of a managed dataset directory."""
 
     definition: ManagedDefinition
     snapshot: FetchSnapshot
+    classes: SavedClasses
     annotations: pd.DataFrame
 
 
@@ -60,20 +62,40 @@ def read_metadata(directory: Path, *, phase: Phase = nullcontext) -> ManagedDefi
 
 
 def read_snapshot(directory: Path, *, phase: Phase = nullcontext) -> FetchSnapshot:
-    """Read and validate the fetch snapshot without accessing its sources."""
-    with phase("Чтение tasks.yaml"):
-        return parse_snapshot(read_payload_bytes(directory, "tasks.yaml"), name=str(directory / "tasks.yaml"))
+    """Read and validate the fetch metadata and task inventory without accessing their sources."""
+    with phase("Чтение snapshot.yaml и tasks.csv"):
+        return parse_snapshot(
+            read_payload_bytes(directory, "snapshot.yaml"),
+            read_payload_bytes(directory, "tasks.csv"),
+            name=str(directory / "snapshot.yaml"),
+            tasks_name=str(directory / "tasks.csv"),
+        )
+
+
+def read_classes(directory: Path, *, phase: Phase = nullcontext) -> SavedClasses:
+    """Read and validate the saved class registry and its presence expectations."""
+    with phase("Чтение classes.yaml"):
+        return parse_classes(read_payload_bytes(directory, "classes.yaml"), name=str(directory / "classes.yaml"))
 
 
 def read_managed(directory: Path, *, phase: Phase = nullcontext) -> ManagedPayload:
-    """Read the typed metadata, fetch snapshot and literal annotation cells."""
+    """Read the typed metadata, fetch snapshot, saved classes and literal annotation cells."""
     definition = read_metadata(directory, phase=phase)
     snapshot = read_snapshot(directory, phase=phase)
+    classes = read_classes(directory, phase=phase)
     with phase("Чтение dataset.csv"):
         annotations = read_managed_csv(
             read_payload_bytes(directory, "dataset.csv"), source=str(directory / "dataset.csv")
         )
-    return ManagedPayload(definition, snapshot, annotations)
+    return ManagedPayload(definition, snapshot, classes, annotations)
+
+
+def read_generation(directory: Path, *, phase: Phase = nullcontext) -> ManagedPayload:
+    """Read every root file and declared archive, refusing an incomplete generation."""
+    payload = read_managed(directory, phase=phase)
+    for relative in payload_paths(payload.snapshot)[len(ROOT_FILES) :]:
+        read_extended_csv(directory, relative, phase=phase)
+    return payload
 
 
 def payload_paths(snapshot: FetchSnapshot) -> tuple[str, ...]:
@@ -81,20 +103,22 @@ def payload_paths(snapshot: FetchSnapshot) -> tuple[str, ...]:
     archives = snapshot.extended.archives
     selected = set(archives)
     if len(archives) != len(selected):
-        raise ManagedDatasetError("tasks.yaml: duplicate path in extended.archives.")
+        raise ManagedDatasetError("snapshot.yaml: duplicate path in extended.archives.")
     for relative in archives:
         archive_member_name(relative)
     originals = {path for path in selected if path.startswith("extended/sources/")}
     if originals and originals != {source_archive(i) for i in range(len(snapshot.sources))}:
-        raise ManagedDatasetError("tasks.yaml: source archives must correspond to the entire source inventory.")
+        raise ManagedDatasetError("snapshot.yaml: source archives must correspond to the entire source inventory.")
     missing = [relative for relative in PARTITION_ARCHIVES if relative not in selected]
     if missing:
-        raise ManagedDatasetError(f"tasks.yaml: missing required partition archive {', '.join(missing)}.")
+        raise ManagedDatasetError(f"snapshot.yaml: missing required partition archive {', '.join(missing)}.")
     if (RAW_ARCHIVE in selected) != snapshot.extended.raw:
-        raise ManagedDatasetError("tasks.yaml: extended.raw and the declaration of extended/raw.csv.tar.gz disagree.")
+        raise ManagedDatasetError(
+            "snapshot.yaml: extended.raw and the declaration of extended/raw.csv.tar.gz disagree."
+        )
     tasks = {task_id for relative in archives if (task_id := archive_task_id(relative)) is not None}
     if tasks and not snapshot.extended.save_tasks:
-        raise ManagedDatasetError("tasks.yaml: per-task archives require extended.save_tasks.")
+        raise ManagedDatasetError("snapshot.yaml: per-task archives require extended.save_tasks.")
     readable = {
         str(task.task_id)
         for source in snapshot.sources
@@ -103,7 +127,7 @@ def payload_paths(snapshot: FetchSnapshot) -> tuple[str, ...]:
         if task.outcome == "read"
     }
     if tasks - readable:
-        raise ManagedDatasetError("tasks.yaml: a per-task archive refers to an unknown or unread CVAT task.")
+        raise ManagedDatasetError("snapshot.yaml: a per-task archive refers to an unknown or unread CVAT task.")
     return (*ROOT_FILES, *archives)
 
 
@@ -140,7 +164,7 @@ def verify_version(directory: Path, *, phase: CountedPhase = silent_phase) -> Ma
             if [source.identity for source in payload.definition.sources] != [
                 source.identity for source in payload.snapshot.sources
             ]:
-                blockers.append("The ordered sources disagree between dataset.yaml and tasks.yaml.")
+                blockers.append("The ordered sources disagree between dataset.yaml and snapshot.yaml.")
             if payload.definition.classes is None:
                 blockers.append("dataset.yaml: frozen classes are missing. Run dataset verify --for-publish.")
             findings = verify_annotations(payload.annotations, payload.definition, payload.snapshot)

@@ -1,17 +1,25 @@
 """Portable managed definitions and fetch-time evidence."""
 
+from __future__ import annotations
+
+import copy
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
-import yaml
 
 from cveta2.adapters.files.managed_yaml import parse_metadata, parse_snapshot
 from cveta2.domain.managed.metadata import ManagedDatasetError
+from tests.managed.layout import save_fetch
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from cveta2.domain.managed.snapshot import FetchSnapshot
 
 DEFINITION = """\
 format: cveta2-managed
-schema_version: 1
+schema_version: 2
 clearml: {project: Quality/Steel, dataset: defects, output_uri: s3://results/steel}
 api_url: https://registry.example/classes
 sources:
@@ -42,8 +50,8 @@ def test_managed_definition_preserves_source_order_and_registry_keys() -> None:
 @pytest.mark.parametrize(
     ("old", "new", "field"),
     [
-        ("schema_version: 1", "schema_version: true", "schema_version"),
-        ("schema_version: 1", "schema_version: 2", "schema_version"),
+        ("schema_version: 2", "schema_version: true", "schema_version"),
+        ("schema_version: 2", "schema_version: 3", "schema_version"),
         ("format: cveta2-managed", "format: standalone", "format"),
         ("cvat-project, project_id: 7", "cvat-project, project_id: false", "project_id"),
         ("s3-csv, uri: s3://annotations/steel.csv", "cvat-project, project_id: 7", "sources"),
@@ -93,47 +101,29 @@ def snapshot() -> dict[str, Any]:
     stamp = "2026-12-01T10:00:00Z"
     job = {
         "job_id": 321,
+        "type": "annotation",
         "start_frame": 0,
         "stop_frame": 9,
-        "type": "annotation",
         "stage": "acceptance",
         "state": "completed",
         "updated_at": stamp,
     }
-    task = {"task_id": 19, "status": "completed", "outcome": "read", "updated_at": stamp, "jobs": [job]}
+    task = {"task_id": 19, "status": "completed", "updated_at": stamp, "outcome": "read", "jobs": [job]}
     cvat = {
         "type": "cvat-project",
         "project_id": 7,
         "host": "https://cvat.example",
         "organization": None,
-        "labels_digest": "labels",
         "ignored_task_ids": [],
         "tasks": [task],
     }
     s3 = {"type": "s3-csv", "uri": "s3://annotations/steel.csv", "etag": "opaque"}
-    csv_candidate = {
-        "image_name": "steel.jpg",
-        "source_index": 0,
-        "task_id": None,
-        "outcome": "live",
-        "digest": "csv",
-        "winner": False,
-    }
-    cvat_candidate = {
-        "image_name": "steel.jpg",
-        "source_index": 1,
-        "task_id": 19,
-        "outcome": "deleted",
-        "digest": "deleted",
-        "winner": True,
-    }
     return {
         "format": "cveta2-managed-snapshot",
-        "schema_version": 1,
+        "schema_version": 4,
         "observed_at": stamp,
         "expected_parent": None,
         "sources": [s3, cvat],
-        "candidates": [csv_candidate, cvat_candidate],
         "extended": {
             "raw": False,
             "save_tasks": False,
@@ -146,38 +136,61 @@ def snapshot() -> dict[str, Any]:
     }
 
 
-def test_snapshot_round_trip_preserves_opaque_identity_and_deletion_winner() -> None:
+def parse(directory: Path, data: dict[str, Any]) -> FetchSnapshot:
+    save_fetch(directory, data)
+    return parse_snapshot((directory / "snapshot.yaml").read_bytes(), (directory / "tasks.csv").read_bytes())
+
+
+def test_snapshot_round_trip_preserves_opaque_object_identity(tmp_path: Path) -> None:
     data = snapshot()
-    result = parse_snapshot(yaml.safe_dump(data))
+    result = parse(tmp_path, data)
     assert result.model_dump(mode="json", exclude_unset=True) == data
     assert [source.identity for source in result.sources] == [
         ("s3-csv", "s3://annotations/steel.csv"),
         ("cvat-project", 7),
     ]
-    assert result.candidates[1].outcome == "deleted"
 
 
 @pytest.mark.parametrize(
     ("path", "replacement", "message"),
     [
-        (("sources", 1, "tasks", 0, "jobs", 0, "start_frame"), 12, "frame range"),
-        (("sources", 1, "tasks", 0, "outcome"), "no-data", "task"),
+        (("sources", 1, "tasks", 0, "jobs", 0, "start_frame"), 12, r"row 2: .*(frame range|start_frame|stop_frame)"),
         (("sources", 1, "ignored_task_ids"), [19], "ignored"),
-        (("candidates", 1, "source_index"), 2, "source"),
-        (("candidates", 1, "task_id"), 78, "task"),
-        (("candidates", 0, "winner"), True, "winner"),
-        (("candidates", 1, "winner"), False, "winner"),
-        (("candidates", 0, "task_id"), 22, "winner"),
+        (("observed_at",), "yesterday", "observed_at"),
+        (("schema_version",), "4", "schema_version"),
+        (("schema_version",), 3, "schema_version"),
+        (("candidates",), [], "candidates"),
+        (("sources", 1, "labels_digest"), "labels", "labels_digest"),
     ],
+    ids=(
+        "reversed-frame-range",
+        "ignored-task-read",
+        "observed-at-not-timestamp",
+        "schema-version-text",
+        "schema-version-retired",
+        "unknown-field",
+        "unknown-source-field",
+    ),
 )
-def test_snapshot_rejects_inconsistent_evidence(path: tuple[str | int, ...], replacement: object, message: str) -> None:
+def test_snapshot_rejects_inconsistent_evidence(
+    tmp_path: Path, path: tuple[str | int, ...], replacement: object, message: str
+) -> None:
     data = snapshot()
     target: Any = data
     for part in path[:-1]:
         target = target[part]
     target[path[-1]] = replacement
     with pytest.raises(ManagedDatasetError, match=re.compile(message, re.IGNORECASE)):
-        parse_snapshot(yaml.safe_dump(data))
+        parse(tmp_path, data)
+
+
+def second_project(task_id: int, job_id: int) -> dict[str, Any]:
+    """Return another project on the same CVAT server holding one task with one job."""
+    project: dict[str, Any] = copy.deepcopy(snapshot()["sources"][1])
+    project["project_id"] = 8
+    project["tasks"][0]["task_id"] = task_id
+    project["tasks"][0]["jobs"][0]["job_id"] = job_id
+    return project
 
 
 @pytest.mark.parametrize(
@@ -185,48 +198,20 @@ def test_snapshot_rejects_inconsistent_evidence(path: tuple[str | int, ...], rep
     [
         ("sources", "source identity"),
         ("tasks", "task ID"),
-        ("jobs", "job ID"),
+        ("jobs", "job_id on one CVAT server"),
         ("ignored_task_ids", "ignored task"),
-        ("candidates", "candidate"),
     ],
 )
-def test_repeated_inventory_identity_rejected(field: str, message: str) -> None:
+def test_repeated_inventory_identity_rejected(tmp_path: Path, field: str, message: str) -> None:
     data = snapshot()
-    project = data["sources"][1]
-    lists = {
-        "sources": data["sources"],
-        "tasks": project["tasks"],
-        "jobs": project["tasks"][0]["jobs"],
-        "ignored_task_ids": project["ignored_task_ids"],
-        "candidates": data["candidates"],
-    }
-    records = lists[field]
-    if field == "ignored_task_ids":
-        records.append(4)
-    records.append(records[0])
+    sources = data["sources"]
+    if field == "sources":
+        sources.append(sources[0])
+    elif field == "tasks":
+        sources.append(second_project(19, 322))
+    elif field == "jobs":
+        sources.append(second_project(20, 321))
+    else:
+        sources[1]["ignored_task_ids"] = [4, 4]
     with pytest.raises(ManagedDatasetError, match=message):
-        parse_snapshot(yaml.safe_dump(data))
-
-
-def test_tied_csv_task_candidates_resolve_by_source_order() -> None:
-    data = snapshot()
-    early, late = data["candidates"]
-    early.update(task_id=19, winner=True)
-    late["winner"] = False
-    result = parse_snapshot(yaml.safe_dump(data))
-    assert result.candidates[0].winner
-    early["winner"] = False
-    late["winner"] = True
-    with pytest.raises(ManagedDatasetError, match="winner"):
-        parse_snapshot(yaml.safe_dump(data))
-
-
-@pytest.mark.parametrize("legacy_field", ["frames", "candidates"])
-def test_inventory_format_rejects_per_image_fields(legacy_field: str) -> None:
-    data = snapshot()
-    data["schema_version"] = 2
-    if legacy_field == "frames":
-        del data["candidates"]
-        data["sources"][1]["tasks"][0]["frames"] = []
-    with pytest.raises(ManagedDatasetError, match=legacy_field):
-        parse_snapshot(yaml.safe_dump(data))
+        parse(tmp_path, data)

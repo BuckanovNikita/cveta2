@@ -6,6 +6,7 @@ import gzip
 import io
 import tarfile
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 import pytest
@@ -13,7 +14,11 @@ import yaml
 
 from cveta2 import CSV_COLUMNS, ManagedDataset
 from cveta2.adapters.files.managed_archives import write_extended_csv
+from tests.managed.layout import ROOT_FILES, load_fetch, save_classes, save_fetch
 from tests.managed.test_init import regular_job
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 _ARCHIVES = (
     "extended/obsolete.csv.tar.gz",
@@ -38,7 +43,7 @@ def payload(tmp_path: Path) -> Path:
     (directory / "dataset.yaml").write_text(
         """\
 format: cveta2-managed
-schema_version: 1
+schema_version: 2
 clearml: {project: Quality/Steel, dataset: defects}
 api_url: https://registry.example/classes
 sources: [{type: s3-csv, uri: 's3://example-bucket/annotations/extra.csv'}]
@@ -49,32 +54,23 @@ classes:
 """,
         encoding="utf-8",
     )
-    (directory / "tasks.yaml").write_text(
-        """\
-format: cveta2-managed-snapshot
-schema_version: 1
-observed_at: '2026-01-01T00:00:00Z'
-expected_parent: null
-sources: [{type: s3-csv, uri: 's3://example-bucket/annotations/extra.csv', etag: v1}]
-candidates:
-  - image_name: steel.jpg
-    source_index: 0
-    task_id: null
-    outcome: live
-    digest: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
-    winner: true
-  - image_name: curated.jpg
-    source_index: 0
-    task_id: null
-    outcome: live
-    digest: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
-    winner: true
-extended:
-  raw: false
-  save_tasks: false
-  archives: [extended/obsolete.csv.tar.gz, extended/in_progress.csv.tar.gz, extended/deleted.csv.tar.gz]
-""",
-        encoding="utf-8",
+    save_fetch(
+        directory,
+        {
+            "format": "cveta2-managed-snapshot",
+            "schema_version": 4,
+            "observed_at": "2026-01-01T00:00:00Z",
+            "expected_parent": None,
+            "sources": [{"type": "s3-csv", "uri": "s3://example-bucket/annotations/extra.csv", "etag": "v1"}],
+            "extended": {"raw": False, "save_tasks": False, "archives": list(_ARCHIVES)},
+        },
+    )
+    save_classes(
+        directory,
+        [
+            {"id": 1, "number": -1, "name": "Нет дефектов", "threshold": 0.5},
+            {"id": 2, "number": 0, "name": "Кромка", "threshold": 0.5},
+        ],
     )
     (directory / "dataset.csv").write_text(
         "image_name,image_width,image_height,instance_shape,instance_label,"
@@ -100,7 +96,7 @@ def test_verify_relocated_payload_with_unmounted_images(payload: Path) -> None:
     assert result.archive_count == 3
 
 
-@pytest.mark.parametrize("broken_file", ["dataset.csv", "tasks.yaml", "extended/obsolete.csv.tar.gz"])
+@pytest.mark.parametrize("broken_file", [*ROOT_FILES[1:], _ARCHIVES[0]])
 def test_verify_requires_each_declared_file(payload: Path, broken_file: str) -> None:
     (payload / broken_file).unlink()
 
@@ -108,6 +104,16 @@ def test_verify_requires_each_declared_file(payload: Path, broken_file: str) -> 
 
     assert not result.ready
     assert any(broken_file in blocker and "missing" in blocker for blocker in result.blockers)
+
+
+def test_verify_requires_the_definition_of_an_open_dataset(payload: Path) -> None:
+    dataset = ManagedDataset.open(payload)
+    (payload / "dataset.yaml").unlink()
+
+    result = dataset.verify()
+
+    assert not result.ready
+    assert any("dataset.yaml" in blocker and "missing" in blocker for blocker in result.blockers)
 
 
 @pytest.mark.parametrize(
@@ -141,20 +147,37 @@ def test_verify_checks_gzip_trailer_after_reading_csv(payload: Path) -> None:
     assert any(str(target) in blocker and "invalid tar.gz" in blocker for blocker in result.blockers)
 
 
+def _escape_archive_layout(snapshot: dict[str, Any]) -> None:
+    snapshot["extended"]["archives"][-1] = "../deleted.csv.tar.gz"
+
+
+def _drop_deleted_partition(snapshot: dict[str, Any]) -> None:
+    snapshot["extended"]["archives"].remove("extended/deleted.csv.tar.gz")
+
+
+def _claim_raw_table(snapshot: dict[str, Any]) -> None:
+    snapshot["extended"]["raw"] = True
+
+
+def _observe_other_source(snapshot: dict[str, Any]) -> None:
+    snapshot["sources"][0]["uri"] = "s3://example-bucket/annotations/other.csv"
+
+
 @pytest.mark.parametrize(
-    ("name", "original", "replacement", "blocker"),
+    ("change", "blocker"),
     [
-        ("tasks.yaml", "extended/deleted.csv.tar.gz]", "../deleted.csv.tar.gz]", "invalid path"),
-        ("tasks.yaml", ", extended/deleted.csv.tar.gz]", "]", "missing required partition"),
-        ("tasks.yaml", "raw: false", "raw: true", "extended.raw"),
-        ("tasks.yaml", "annotations/extra.csv", "annotations/other.csv", "ordered sources"),
+        (_escape_archive_layout, "invalid path"),
+        (_drop_deleted_partition, "missing required partition"),
+        (_claim_raw_table, "extended.raw"),
+        (_observe_other_source, "ordered sources"),
     ],
 )
 def test_verify_rejects_inconsistent_snapshot(
-    payload: Path, name: str, original: str, replacement: str, blocker: str
+    payload: Path, change: Callable[[dict[str, Any]], None], blocker: str
 ) -> None:
-    target = payload / name
-    target.write_text(target.read_text(encoding="utf-8").replace(original, replacement), encoding="utf-8")
+    snapshot = load_fetch(payload)
+    change(snapshot)
+    save_fetch(payload, snapshot)
 
     result = ManagedDataset.open(payload).verify()
 
@@ -168,9 +191,7 @@ def test_verify_rejects_inconsistent_snapshot(
         ("dataset.csv", "Кромка", "Царапина", "unknown_class"),
         ("dataset.csv", ",train,", ",,", "pending_split"),
         ("dataset.csv", ",train,", ",validation,", "invalid_split"),
-        ("dataset.csv", "steel.jpg,20", "unexpected.jpg,20", "missing_live_winner"),
         ("dataset.yaml", "is_empty: false", "is_empty: true", "class_presence_mismatch"),
-        ("tasks.yaml", "outcome: live", "outcome: deleted", "missing_live_winner"),
     ],
 )
 def test_verify_reports_findings_against_published_rows(
@@ -196,55 +217,6 @@ def test_verify_rejects_an_archive_directory_symlink(payload: Path) -> None:
     assert any("payload paths must use regular directories" in message for message in result.blockers)
 
 
-def test_verify_rejects_a_candidate_attributed_to_a_task_without_its_frame(payload: Path) -> None:
-    metadata = payload / "dataset.yaml"
-    definition = yaml.safe_load(metadata.read_bytes())
-    source = {"type": "cvat-project", "project_id": 7}
-    definition["sources"] = [source]
-    metadata.write_text(yaml.safe_dump(definition, allow_unicode=True), encoding="utf-8")
-    history = payload / "tasks.yaml"
-    snapshot = yaml.safe_load(history.read_bytes())
-    timestamp = snapshot["observed_at"]
-    snapshot["sources"] = [
-        {
-            **source,
-            "host": "https://cvat.example",
-            "organization": None,
-            "labels_digest": "labels",
-            "ignored_task_ids": [],
-            "tasks": [
-                {
-                    "task_id": 42,
-                    "status": "completed",
-                    "updated_at": timestamp,
-                    "outcome": "read",
-                    "jobs": [],
-                    "frames": [
-                        {
-                            "image_name": "curated.jpg",
-                            "deleted": False,
-                            "completed": True,
-                            "width": 20,
-                            "height": 20,
-                            "digest": "b" * 64,
-                        }
-                    ],
-                }
-            ],
-        }
-    ]
-    for candidate in snapshot["candidates"]:
-        candidate["task_id"] = 42
-    history.write_text(yaml.safe_dump(snapshot), encoding="utf-8")
-    csv = payload / "dataset.csv"
-    pd.read_csv(csv).assign(task_id=42).to_csv(csv, index=False)
-
-    result = ManagedDataset.open(payload).verify()
-
-    assert not result.ready
-    assert any("steel.jpg" in blocker and "recorded frame" in blocker for blocker in result.blockers)
-
-
 def test_extended_writes_deterministic_pandas_readable_csv(tmp_path: Path) -> None:
     relative = "extended/.tasks/task_123.csv.tar.gz"
     first, second = tmp_path / "first", tmp_path / "second"
@@ -267,36 +239,19 @@ def test_task_only_snapshot_checks_cvat_task_membership_offline(payload: Path) -
     source = {"type": "cvat-project", "project_id": 7}
     definition = yaml.safe_load((payload / "dataset.yaml").read_bytes())
     definition["sources"] = [source]
-    (payload / "dataset.yaml").write_text(yaml.safe_dump(definition, allow_unicode=True))
-    snapshot = yaml.safe_load((payload / "tasks.yaml").read_bytes())
-    del snapshot["candidates"]
-    snapshot.update(
-        schema_version=2,
-        sources=[
-            {
-                **source,
-                "host": "https://cvat.example",
-                "ignored_task_ids": [],
-                "labels_digest": "labels",
-                "tasks": [
-                    {
-                        "task_id": 42,
-                        "status": "completed",
-                        "outcome": "read",
-                        "jobs": [],
-                        "updated_at": snapshot["observed_at"],
-                    }
-                ],
-            }
-        ],
-    )
-    (payload / "tasks.yaml").write_text(yaml.safe_dump(snapshot))
+    (payload / "dataset.yaml").write_text(yaml.safe_dump(definition, allow_unicode=True), encoding="utf-8")
+    snapshot = load_fetch(payload)
+    task = {"task_id": 42, "status": "completed", "updated_at": snapshot["observed_at"], "outcome": "read", "jobs": []}
+    snapshot["sources"] = [
+        {**source, "host": "https://cvat.example", "organization": None, "ignored_task_ids": [], "tasks": [task]}
+    ]
+    save_fetch(payload, snapshot)
     rows = pd.read_csv(payload / "dataset.csv")
     rows.assign(task_id=42).to_csv(payload / "dataset.csv", index=False)
     result = ManagedDataset.open(payload).verify()
     assert any(issue.code == "unknown_source_task" for issue in result.findings)
-    snapshot["sources"][0]["tasks"][0]["jobs"] = [regular_job(42).model_dump()]
-    (payload / "tasks.yaml").write_text(yaml.safe_dump(snapshot))
+    task["jobs"] = [regular_job(42).model_dump()]
+    save_fetch(payload, snapshot)
     assert ManagedDataset.open(payload).verify().ready
     rows.assign(task_id=43).to_csv(payload / "dataset.csv", index=False)
     result = ManagedDataset.open(payload).verify()

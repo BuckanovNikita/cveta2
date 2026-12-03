@@ -6,7 +6,12 @@ from typing import TYPE_CHECKING
 from cveta2.adapters.clearml.bundle import ClearMLStore
 from cveta2.adapters.execution.progress import phase
 from cveta2.adapters.files.managed import payload_paths, read_metadata, read_snapshot, resolve_directory
-from cveta2.adapters.files.managed_archives import ROOT_FILES, read_managed_csv, read_payload_bytes
+from cveta2.adapters.files.managed_archives import (
+    PARTITION_ARCHIVES,
+    ROOT_FILES,
+    read_managed_csv,
+    read_payload_bytes,
+)
 from cveta2.adapters.files.managed_checkout import (
     copy_checkout_file,
     staged_directory,
@@ -28,7 +33,7 @@ def _check_manifest(advertised: list[str], expected: tuple[str, ...]) -> None:
     if missing:
         raise ManagedDatasetError(f"ClearML dataset is missing managed payload files: {', '.join(missing)}.")
     if len(advertised) != len(expected):
-        raise ManagedDatasetError("ClearML dataset manifest differs from the archives declared in tasks.yaml.")
+        raise ManagedDatasetError("ClearML dataset manifest differs from the archives declared in snapshot.yaml.")
 
 
 def _copy(pinned: "PinnedClearMLDataset", stage: Path, files: tuple[str, ...], advance: "Callable[[], None]") -> None:
@@ -39,14 +44,19 @@ def _copy(pinned: "PinnedClearMLDataset", stage: Path, files: tuple[str, ...], a
 
 
 def _restore(pinned: "PinnedClearMLDataset", output: Path) -> None:
-    with staged_directory(output, allow_empty=True) as stage:
+    with staged_directory(output, allow_empty=True, phase=phase) as stage:
         with phase(f"Состав версии ClearML {pinned.receipt.version_id}"):
             advertised = pinned.manifest()
             missing = [filename for filename in ROOT_FILES if filename not in advertised]
+            if missing and {"tasks.yaml", *PARTITION_ARCHIVES} <= set(advertised):
+                raise ManagedDatasetError(
+                    "This ClearML version uses the retired tasks.yaml layout, which is no longer read. "
+                    "Create the dataset again with cveta2 dataset init."
+                )
             if missing:
                 raise ManagedDatasetError(f"ClearML dataset is missing managed payload files: {', '.join(missing)}.")
         with phase(f"Копирование файлов ClearML {pinned.receipt.version_id}", len(advertised)) as advance:
-            roots = ("dataset.yaml", "tasks.yaml")
+            roots = ("dataset.yaml", "snapshot.yaml", "tasks.csv")
             _copy(pinned, stage, roots, advance)
             definition = read_metadata(stage, phase=phase)
             if (definition.clearml.project, definition.clearml.dataset) != (

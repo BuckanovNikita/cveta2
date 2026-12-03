@@ -38,12 +38,12 @@ def update_local(directory: Path, output: str | Path | None, options: FetchOptio
     with phase("Обновление управляемого набора"):
         payload = read_managed(directory, phase=phase)
         destination = _output(output, payload.definition)
-        with staged_directory(destination) as stage:
+        with staged_directory(destination, phase=phase) as stage:
             receipt = read_checkout_receipt(directory)
             parent = receipt.version_id if receipt is not None else payload.snapshot.expected_parent
             paths = payload_paths(payload.snapshot)
             tables = {path: read_extended_csv(directory, path, phase=phase) for path in paths[len(ROOT_FILES) :]}
-            previous = ManagedFetch(payload.annotations, payload.snapshot, tables)
+            previous = ManagedFetch(payload.annotations, payload.snapshot, payload.classes, tables)
             known = read_known_splits(directory) | published_splits(payload.annotations)
             inputs = UpdateInputs(payload.definition, previous, parent, datetime.now(UTC).isoformat(), options, known)
             with managed_sources.open_sources() as reader, phase(f"Обновление источников · родитель {parent or 'нет'}"):

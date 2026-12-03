@@ -282,7 +282,7 @@ _Russian_: источник
 _Avoid_: input, origin
 
 **Source order**:
-The order of the `--source` flags, kept in `sources`. It breaks ties between candidates with the same task ID, and `dataset verify` requires the same order in `dataset.yaml` and `tasks.yaml`.
+The order of the `--source` flags, kept in `sources`. It breaks ties between candidates with the same task ID, and `dataset verify` requires the same order in `dataset.yaml` and `snapshot.yaml`.
 _Russian_: порядок источников
 
 **Image winner**:
@@ -291,12 +291,27 @@ _Russian_: выбранная разметка изображения
 _Avoid_: merge conflict (reserved for `merge`), priority source
 
 **Fetch snapshot**:
-The `tasks.yaml` of a managed directory: the state of each source at fetch time (for a CVAT project its server, organization, ignored task IDs and every task with its status, jobs and read outcome `read`, `ignored` or `no-data`; for an S3 CSV its version ID and ETag, as far as S3 returns them), the class registry response, the expected parent and the list of extended tables. `dataset update` compares it with the current sources to decide what to read again and which images keep their reviewed rows.
+The `snapshot.yaml` and `tasks.csv` of a managed directory, read as one: the state of each source at fetch time. `snapshot.yaml` holds, for a CVAT project, its server, organization and ignored task IDs and, for an S3 CSV, its version ID and ETag, as far as S3 returns them, together with the expected parent and the list of extended tables. The task inventory holds the tasks. `dataset update` compares the fetch snapshot with the current sources to decide what to read again and which images keep their reviewed rows.
 _Russian_: снимок источников
 _Avoid_: task manifest (the `tasks.yaml` of a prepared bundle)
 
+**Task inventory**:
+The `tasks.csv` of a managed directory: one row per job of every task seen in a CVAT project source, with the task's status, update time and read outcome (`read`, `ignored` or `no-data`) and the job's type, frame range, stage, state and update time; a task without jobs keeps one row. `docs/dataset-format.md` describes the columns.
+_Russian_: `tasks.csv`
+_Avoid_: task manifest (the `tasks.yaml` of a prepared bundle), список задач
+
+**Saved classes**:
+The `classes.yaml` of a managed directory: one entry per class registry number, with the complete class API record (`api`), `retired`, `old_names` and the class expectation `is_empty`. `dataset init` writes an entry for every record of the class registry. `dataset update` and the publication check take the current records from the class API, keep `retired`, `old_names` and `is_empty` of every number still in the response, and drop a number that is no longer in it.
+_Russian_: `classes.yaml`
+_Avoid_: frozen classes (the `classes` block of a managed `dataset.yaml`), class map
+
+**Class expectation**:
+The `is_empty` field of one entry of the saved classes, which the reviewer edits: `true` declares that the dataset should hold no bbox of that class. `dataset init` writes `false` for every registry number.
+_Russian_: `is_empty` в `classes.yaml`
+_Avoid_: empty class (a class excluded by bundle preparation), `is_empty` of the frozen classes (computed by publication)
+
 **Managed draft**:
-The new directory that `dataset init` or `dataset update` writes: `dataset.yaml`, the fetch snapshot `tasks.yaml`, `dataset.csv`, the extended tables and, after `dataset update` with at least one known split, the known splits. `dataset update` writes a new draft (by default `./<dataset name>`) and leaves its input directory unchanged.
+The new directory that `dataset init` or `dataset update` writes: `dataset.yaml`, the fetch snapshot (`snapshot.yaml` and `tasks.csv`), the saved classes `classes.yaml`, `dataset.csv`, the extended tables and, after `dataset update` with at least one known split, the known splits. `dataset update` writes a new draft (by default `./<dataset name>`) and leaves its input directory unchanged.
 _Russian_: черновик управляемого датасета
 _Avoid_: dataset draft (the `dataset.yaml` of a full fetch)
 
@@ -316,22 +331,22 @@ _Russian_: `.cveta2/splits.yaml`
 _Avoid_: известные split
 
 **Extended tables**:
-The `extended/*.csv.tar.gz` archives of a managed directory, each holding one CSV: `obsolete`, `in_progress` and `deleted` always, `raw` with `--raw`, `.tasks/task_<ID>` with `--save-tasks` for each read CVAT task that has rows other than deletion records, and the source archives `extended/sources/source_<N>.csv.tar.gz`. Only CVAT project sources add rows to the archives outside `extended/sources/`, and those archives' header is exactly the standalone fetch columns. A source archive holds what cveta2 read from the source at zero-based position N of `sources`: for a CVAT project every row of each task with outcome `read`, deletion records included; for an S3 CSV every row of the object, with the object's own columns. `dataset init` writes one per source, and `dataset update` writes them again or carries them over when nothing changed; it takes unchanged tasks and S3 objects from them instead of reading them again. A directory without source archives, such as one written by an older cveta2 or a draft that `dataset update` carried over unchanged from it, stays valid.
+The `extended/*.csv.tar.gz` archives of a managed directory, each holding one CSV: `obsolete`, `in_progress` and `deleted` always, `raw` with `--raw`, `.tasks/task_<ID>` with `--save-tasks` for each read CVAT task that has rows other than deletion records, and the source archives `extended/sources/source_<N>.csv.tar.gz`. Only CVAT project sources add rows to the archives outside `extended/sources/`, and those archives' header is exactly the standalone fetch columns. A source archive holds what cveta2 read from the source at zero-based position N of `sources`: for a CVAT project every row of each task with outcome `read`, deletion records included; for an S3 CSV every row of the object, with the object's own columns. `dataset init` writes one per source, and `dataset update` writes them again or carries them over when nothing changed; it takes unchanged tasks and S3 objects from them instead of reading them again. A directory whose `snapshot.yaml` lists no source archives stays valid.
 _Russian_: архивы `extended/`; архивы источников for `extended/sources/`
 _Avoid_: partition outputs (the CSV files of a full fetch), расширенные таблицы
 
 **Frozen classes**:
 The `classes` block of a managed `dataset.yaml`: every class registry number with its name and `is_empty`, which is `true` when the cleaned `dataset.csv` has no bbox of that class. `dataset verify --for-publish` computes it and writes it into the publication preview, so published versions and working copies have it; `dataset init` writes no block, and `dataset update` drops the block it got unchanged from a ClearML version.
 _Russian_: блок `classes` (в `dataset.yaml`)
-_Avoid_: API-only class, empty class (a class excluded by bundle preparation), зафиксированные классы
+_Avoid_: API-only class, empty class (a class excluded by bundle preparation), saved classes (`classes.yaml`), зафиксированные классы
 
 **Expected parent**:
-The finalized ClearML version a managed directory builds on: the version ID in the checkout receipt of a working copy, otherwise `expected_parent` in `tasks.yaml` (`null` after `dataset init`). Publication requires it to be still the latest finalized version of the destination, and the new version becomes its child.
+The finalized ClearML version a managed directory builds on: the version ID in the checkout receipt of a working copy, otherwise `expected_parent` in `snapshot.yaml` (`null` after `dataset init`). Publication requires it to be still the latest finalized version of the destination, and the new version becomes its child.
 _Russian_: expected parent (`expected_parent`)
 _Avoid_: pinned parent, base version, ожидаемая родительская версия
 
 **Local check**:
-`dataset verify` without `--for-publish`, which suits a working copy or a publication preview. It reads only the files of the managed directory and fails on a missing or broken file or archive, different sources in `dataset.yaml` and `tasks.yaml`, missing frozen classes, or an error in `dataset.csv` such as an empty `split`.
+`dataset verify` without `--for-publish`, which suits a working copy or a publication preview. It reads only the files of the managed directory and fails on a missing or broken file or archive, different sources in `dataset.yaml` and `snapshot.yaml`, missing frozen classes, or an error in `dataset.csv` such as an empty `split`.
 _Russian_: локальная проверка
 
 **Publication check**:
@@ -345,7 +360,7 @@ _Russian_: каталог проверки
 _Avoid_: output directory, report folder
 
 **Publication preview**:
-The `preview/` subdirectory of a review directory: the exact files a publication would upload, with the cleaned `dataset.csv`, `dataset.yaml` with frozen classes and `tasks.yaml` with the current class registry response. `dataset publish` builds its own preview again and does not read this one.
+The `preview/` subdirectory of a review directory: the exact files a publication would upload, with the cleaned `dataset.csv`, `dataset.yaml` with frozen classes, `classes.yaml` with the current class registry records, and `snapshot.yaml` and `tasks.csv` as they are in the managed directory. `dataset publish` builds its own preview again and does not read this one.
 _Russian_: предпросмотр публикации
 _Avoid_: staging, dry run
 
@@ -374,7 +389,7 @@ _Avoid_: standalone preparation, ad hoc preparation
 **Task manifest**:
 The `tasks.yaml` of a prepared bundle: the task IDs included in the clean annotations and the completed tasks fully superseded by newer ones.
 _Russian_: список задач датасета (`tasks.yaml`)
-_Avoid_: task list file, fetch snapshot (the `tasks.yaml` of a managed directory)
+_Avoid_: task list file, fetch snapshot, task inventory (the `tasks.csv` of a managed directory)
 
 **Pending split**:
 An image assignment that still needs a split before publication. Bundle preparation can write a payload while the assignment is pending; in a managed dataset an empty `split` cell is pending and blocks the publication preview.

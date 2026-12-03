@@ -30,6 +30,7 @@ from tests.fixtures.fake_cvat_api import FakeCvatApi
 from tests.fixtures.fake_cvat_project import LoadedFixtures
 from tests.fixtures.fake_s3 import FakeS3Client
 from tests.helpers import write_split_config_yaml
+from tests.managed.layout import load_classes, load_fetch, save_classes, save_fetch
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -53,7 +54,6 @@ def make_publication_draft(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> t
         **project,
         "host": "https://cvat.example",
         "organization": "steel",
-        "labels_digest": "b" * 64,
         "ignored_task_ids": [],
         "tasks": [],
     }
@@ -69,27 +69,16 @@ def make_publication_draft(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> t
     monkeypatch.setattr("cveta2.composition.client.open_sdk_api", lambda *_: nullcontext(cvat))
     definition = {
         "format": "cveta2-managed",
-        "schema_version": 1,
+        "schema_version": 2,
         "clearml": {"project": "Quality/Steel", "dataset": "defects", "output_uri": "s3://bucket/versions"},
         "api_url": "https://registry.example/classes",
         "sources": [source, project],
         "images": {"local_root": []},
     }
-    candidates = []
     rows = []
     for split in ("train", "val"):
         image_path = cache / f"{split}.jpg"
         Image.new("RGB", (40, 40)).save(image_path)
-        candidates.append(
-            {
-                "image_name": image_path.name,
-                "source_index": 0,
-                "task_id": None,
-                "outcome": "live",
-                "digest": "a" * 64,
-                "winner": True,
-            }
-        )
         rows.append(
             {
                 "image_name": image_path.name,
@@ -107,23 +96,22 @@ def make_publication_draft(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> t
         )
     snapshot = {
         "format": "cveta2-managed-snapshot",
-        "schema_version": 1,
+        "schema_version": 4,
         "observed_at": "2026-01-01T00:00:00Z",
         "expected_parent": None,
         "sources": [{**source, "etag": "v1"}, observed_project],
-        "candidates": candidates,
         "extended": {"raw": False, "save_tasks": False, "archives": list(PARTITION_ARCHIVES)},
     }
     (directory / "dataset.yaml").write_text(yaml.safe_dump(definition, allow_unicode=True), encoding="utf-8")
-    (directory / "tasks.yaml").write_text(yaml.safe_dump(snapshot, allow_unicode=True), encoding="utf-8")
+    save_fetch(directory, snapshot)
+    registry = (Path(__file__).parents[1] / "fixtures" / "class-api-sample.json").read_bytes()
+    save_classes(directory, json.loads(registry))
     pd.DataFrame(rows).to_csv(directory / "dataset.csv", index=False)
     for archive in PARTITION_ARCHIVES:
         write_extended_csv(directory, archive, pd.DataFrame(columns=CSV_COLUMNS))
 
     calls = []
-    records = TypeAdapter(list[ApiClass]).validate_json(
-        (Path(__file__).parents[1] / "fixtures" / "class-api-sample.json").read_bytes()
-    )
+    records = TypeAdapter(list[ApiClass]).validate_json(registry)
 
     def fetch(_api: HttpClassApi, url: str) -> list[ApiClass]:
         calls.append(url)
@@ -155,11 +143,11 @@ def test_preview_checks_current_draft_and_freezes_every_registry_number(
     assert result.report_path.is_file()
     assert result.errors_csv.is_file()
     assert result.preview_directory is not None
-    inventory = yaml.safe_load((result.preview_directory / "tasks.yaml").read_bytes())
-    assert inventory["schema_version"] == 3
+    for name in ("snapshot.yaml", "tasks.csv"):
+        assert (result.preview_directory / name).read_bytes() == (directory / name).read_bytes()
     expected = json.loads((Path(__file__).parents[1] / "fixtures" / "class-api-sample.json").read_bytes())
-    assert inventory["classes"] == sorted(expected, key=lambda record: record["number"])
-    assert "candidates" not in inventory
+    saved = [entry["api"] for entry in load_classes(result.preview_directory)]
+    assert saved == sorted(expected, key=lambda record: record["number"])
     preview = ManagedDataset.open(result.preview_directory)
     classes = preview.metadata.classes
     assert classes is not None
@@ -188,13 +176,14 @@ def test_publication_accepts_readable_jpeg_header_without_pixels(draft: tuple[Pa
 
 
 def _add_cvat_source(directory: Path, project_id: int) -> None:
-    for path in (directory / "dataset.yaml", directory / "tasks.yaml"):
-        payload = yaml.safe_load(path.read_bytes())
-        project = {"type": "cvat-project", "project_id": project_id}
-        if path.name == "tasks.yaml":
-            project = {**payload["sources"][1], **project}
-        payload["sources"].append(project)
-        path.write_text(yaml.safe_dump(payload))
+    project = {"type": "cvat-project", "project_id": project_id}
+    metadata = directory / "dataset.yaml"
+    definition = yaml.safe_load(metadata.read_bytes())
+    definition["sources"].append(project)
+    metadata.write_text(yaml.safe_dump(definition))
+    snapshot = load_fetch(directory)
+    snapshot["sources"].append({**snapshot["sources"][1], **project})
+    save_fetch(directory, snapshot)
 
 
 def test_publication_syncs_full_cvat_root_before_inspection(
@@ -334,9 +323,9 @@ def test_preview_canonicalizes_parent_name_and_reports_deliberate_resplit(
     changed["instance_label"] = "Старая кромка"
     changed["split"] = ["val", "train"]
     changed.to_csv(csv_path, index=False)
-    snapshot = directory / "tasks.yaml"
-    original_snapshot = snapshot.read_text(encoding="utf-8")
-    snapshot.write_text(original_snapshot.replace("expected_parent: null", "expected_parent: prior"), encoding="utf-8")
+    snapshot = load_fetch(directory)
+    snapshot["expected_parent"] = "prior"
+    save_fetch(directory, snapshot)
 
     def latest(_store: ClearMLStore, project: str, name: str) -> DatasetParent:
         return DatasetParent("prior", project, name, "1.0.0", published_yaml)
@@ -418,10 +407,13 @@ def test_publication_requires_declared_projects_and_shared_cache(
 ) -> None:
     directory, _ = draft
     if missing == "CVAT project":
-        for path in (directory / "dataset.yaml", directory / "tasks.yaml"):
-            data = yaml.safe_load(path.read_bytes())
-            data["sources"].pop()
-            path.write_text(yaml.safe_dump(data))
+        metadata = directory / "dataset.yaml"
+        definition = yaml.safe_load(metadata.read_bytes())
+        definition["sources"].pop()
+        metadata.write_text(yaml.safe_dump(definition))
+        snapshot = load_fetch(directory)
+        snapshot["sources"].pop()
+        save_fetch(directory, snapshot)
     else:
         config = tmp_path / "config-projects.yaml"
         data = yaml.safe_load(config.read_bytes())
@@ -675,10 +667,9 @@ def test_publication_does_not_sync_project_id_from_a_different_cvat_server(
     draft: tuple[Path, list[str]], monkeypatch: pytest.MonkeyPatch, capture_logs: list[str]
 ) -> None:
     directory, _ = draft
-    tasks = directory / "tasks.yaml"
-    history = yaml.safe_load(tasks.read_bytes())
+    history = load_fetch(directory)
     history["sources"][1]["host"] = "https://snapshot.example"
-    tasks.write_text(yaml.safe_dump(history))
+    save_fetch(directory, history)
     cvat = FakeCvatApi(LoadedFixtures(ProjectInfo(id=123, name="Steel"), [], [], {}))
     monkeypatch.setattr("cveta2.composition.client.open_sdk_api", lambda *_: nullcontext(cvat))
 
@@ -696,10 +687,9 @@ def test_changed_source_order_requires_a_new_fetch_before_preview(draft: tuple[P
     definition = yaml.safe_load(metadata.read_bytes())
     definition["sources"].insert(0, extra)
     metadata.write_text(yaml.safe_dump(definition), encoding="utf-8")
-    history = directory / "tasks.yaml"
-    snapshot = yaml.safe_load(history.read_bytes())
+    snapshot = load_fetch(directory)
     snapshot["sources"].append(extra)
-    history.write_text(yaml.safe_dump(snapshot), encoding="utf-8")
+    save_fetch(directory, snapshot)
 
     result = ManagedDataset.open(directory).verify(for_publish=True)
     assert not result.ready
@@ -712,11 +702,16 @@ def test_publication_preview_reports_registry_rename_since_draft(draft: tuple[Pa
     dataset = ManagedDataset.open(directory)
     first = dataset.verify(for_publish=True)
     assert first.preview_directory is not None
-    snapshot = yaml.safe_load((first.preview_directory / "tasks.yaml").read_bytes())
-    record = next(entry for entry in snapshot["classes"] if entry["number"] == -1)
+    assert json.loads(first.report_path.read_bytes())["changes"]["registry_changes"] == []
+    records = [entry["api"] for entry in load_classes(directory)]
+    record = next(entry for entry in records if entry["number"] == -1)
     name = record["name"]
     record["name"] = "Earlier name"
-    (directory / "tasks.yaml").write_text(yaml.safe_dump(snapshot, allow_unicode=True))
+    save_classes(directory, records)
+    reviewed = load_classes(directory)
+    next(entry for entry in reviewed if entry["api"]["number"] == -1).update(is_empty=True, old_names=["Older"])
+    (directory / "classes.yaml").write_text(yaml.safe_dump({"classes": reviewed}, allow_unicode=True), encoding="utf-8")
+    draft_classes = (directory / "classes.yaml").read_bytes()
 
     refreshed = dataset.verify(for_publish=True)
 
@@ -724,8 +719,40 @@ def test_publication_preview_reports_registry_rename_since_draft(draft: tuple[Pa
     assert refreshed.preview_directory is not None
     report = json.loads(refreshed.report_path.read_bytes())
     assert report["changes"]["registry_changes"] == [f"#-1 name: 'Earlier name' → {name!r}"]
-    published = yaml.safe_load((refreshed.preview_directory / "tasks.yaml").read_bytes())
-    assert next(entry["name"] for entry in published["classes"] if entry["number"] == -1) == name
+    frozen = ManagedDataset.open(refreshed.preview_directory).metadata.classes
+    assert frozen is not None
+    assert frozen["-1"].name == name
+    published = next(e for e in load_classes(refreshed.preview_directory) if e["api"]["number"] == -1)
+    assert published["api"]["name"] == name
+    assert (published["is_empty"], published["old_names"], published["retired"]) == (True, ["Older"], False)
+    assert (directory / "classes.yaml").read_bytes() == draft_classes
+
+
+@pytest.mark.parametrize("edited", ["classes.yaml", "snapshot.yaml"])
+def test_preview_declines_generated_files_edited_after_the_draft_was_read(
+    draft: tuple[Path, list[str]], monkeypatch: pytest.MonkeyPatch, edited: str
+) -> None:
+    directory, _ = draft
+    fetch = HttpClassApi.fetch
+
+    def edit_during_registry_read(api: HttpClassApi, url: str) -> list[ApiClass]:
+        if edited == "classes.yaml":
+            entries = load_classes(directory)
+            entries[0]["is_empty"] = True
+            (directory / edited).write_text(yaml.safe_dump({"classes": entries}), encoding="utf-8")
+        else:
+            save_fetch(directory, {**load_fetch(directory), "observed_at": "2027-01-01T00:00:00Z"})
+        return fetch(api, url)
+
+    monkeypatch.setattr(HttpClassApi, "fetch", edit_during_registry_read)
+
+    result = ManagedDataset.open(directory).verify(for_publish=True)
+
+    assert not result.ready
+    assert result.preview_directory is None
+    assert result.blockers == (
+        "The fetch snapshot or classes.yaml changed during preview. Run the verification again.",
+    )
 
 
 def test_cli_preview_logs_blocker_before_validation(
@@ -748,9 +775,8 @@ def test_cli_preview_logs_blocker_before_validation(
 
 def _corrupt_preview_archives(directory: Path) -> list[str]:
     definition_path = directory / "dataset.yaml"
-    snapshot_path = directory / "tasks.yaml"
     definition = yaml.safe_load(definition_path.read_bytes())
-    snapshot = yaml.safe_load(snapshot_path.read_bytes())
+    snapshot = load_fetch(directory)
     for index in range(len(snapshot["sources"]), 4):
         source = {"type": "s3-csv", "uri": f"s3://bucket/{index}.csv"}
         definition["sources"].append(source)
@@ -759,7 +785,7 @@ def _corrupt_preview_archives(directory: Path) -> list[str]:
     archives.extend(f"extended/sources/source_{index}.csv.tar.gz" for index in range(4))
     snapshot["extended"].update(raw=True, archives=archives)
     definition_path.write_text(yaml.safe_dump(definition), encoding="utf-8")
-    snapshot_path.write_text(yaml.safe_dump(snapshot), encoding="utf-8")
+    save_fetch(directory, snapshot)
     samples = (None, None, b"wrong_schema\n", b"a\n", b"a\x00", b"a\xff", b'a\n"bad', b"a,a\n")
     for index, (archive, content) in enumerate(zip(archives, samples, strict=True)):
         path = directory / archive

@@ -21,7 +21,7 @@ from cveta2.domain.managed.merge import (
 )
 from cveta2.domain.managed.metadata import ManagedDatasetError, ManagedDefinition
 from cveta2.domain.managed.snapshot import (
-    REGISTRY_SNAPSHOT_VERSION,
+    SNAPSHOT_VERSION,
     ExtendedTables,
     FetchSnapshot,
     ObservedObject,
@@ -96,7 +96,7 @@ class IncrementalFetch:
     def __init__(self, inputs: UpdateInputs, reader: ManagedSourceReader, phase: CountedPhase) -> None:
         """Bind the source reader and task inventory for one update."""
         self.inputs, self.reader, self.phase = inputs, reader, phase
-        self.before = inputs.previous.snapshot.inventory()
+        self.before = inputs.previous.snapshot
         self.prior = {source.identity: source for source in self.before.sources}
 
         self.originals = {
@@ -187,19 +187,19 @@ class IncrementalFetch:
         options = self.inputs.options
         with self.phase("Чтение реестра классов"):
             records = self.reader.fetch_registry(self.inputs.definition.api_url)
-        changes = registry_differences(self.before.classes, records)
+        saved = self.inputs.previous.classes
+        changes = registry_differences(saved.records, records)
         stage = "Снимок источников" + (" · " + "\n".join(changes) if changes else "")
         with self.phase(stage):
             snapshot = FetchSnapshot(
                 format="cveta2-managed-snapshot",
-                schema_version=REGISTRY_SNAPSHOT_VERSION,
-                classes=records,
+                schema_version=SNAPSHOT_VERSION,
                 observed_at=self.inputs.observed_at,
                 expected_parent=self.inputs.expected_parent,
                 sources=sources,
                 extended=ExtendedTables(raw=options.raw, save_tasks=options.save_tasks, archives=list(tables)),
             )
-        return ManagedFetch(rows, snapshot, tables)
+        return ManagedFetch(rows, snapshot, saved.refreshed(records), tables)
 
     def run(self) -> ManagedFetch:
         """Keep reviewed rows of the winning task, including a reviewer's deliberate removal."""
@@ -257,15 +257,11 @@ class IncrementalFetch:
     def _baseline(self, sources: list[ObservedSource], groups: list[SourceTables]) -> ReviewBaseline:
         before = self.inputs.previous
         current = {source.identity: source for source in sources}
-        unavailable = (
-            {
-                i
-                for i, old in enumerate(self.before.sources)
-                if isinstance(old, ObservedObject) and not same_object(current.get(old.identity), old)
-            }
-            if not before.snapshot.has_image_history
-            else set()
-        )
+        unavailable = {
+            i
+            for i, old in enumerate(self.before.sources)
+            if isinstance(old, ObservedObject) and not same_object(current.get(old.identity), old)
+        }
         if self.originals:
             original_groups = []
             for index, old in enumerate(self.before.sources):

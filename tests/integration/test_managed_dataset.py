@@ -23,6 +23,7 @@ from cveta2.interfaces.cli import main
 from tests.integration.test_e2e import _two_job_task_with_boxes
 from tests.integration.test_live_shared_cache import _configure, _oracle, _OwnProjects
 from tests.integration.test_upload import IMAGE_NAMES, _coco8_search_dirs, _get_project_and_storage
+from tests.managed.layout import ROOT_FILES
 
 
 @dataclass(frozen=True)
@@ -131,7 +132,7 @@ def test_managed_dataset_lifecycle(tmp_path: Path, scenario: Scenario) -> None:
     assert set(rows.image_name) == set(IMAGE_NAMES[:5])
     assert rows.loc[rows.image_name.isin(IMAGE_NAMES[:4]), "task_id"].eq(scenario.tasks[1]).all()
     assert rows.loc[rows.image_name == IMAGE_NAMES[4], "task_id"].isna().all()
-    snapshot = yaml.safe_load((dataset.directory / "tasks.yaml").read_bytes())
+    snapshot = yaml.safe_load((dataset.directory / "snapshot.yaml").read_bytes())
     for task in scenario.tasks:
         table = pd.read_csv(dataset.directory / f"extended/.tasks/task_{task}.csv.tar.gz")
         assert set(table["image_name"]) == set(IMAGE_NAMES[:4])
@@ -175,11 +176,8 @@ def test_managed_dataset_lifecycle(tmp_path: Path, scenario: Scenario) -> None:
 
 
 def _payload_bytes(directory: Path) -> dict[str, bytes]:
-    snapshot = yaml.safe_load((directory / "tasks.yaml").read_bytes())
-    return {
-        name: (directory / name).read_bytes()
-        for name in ("dataset.csv", "dataset.yaml", "tasks.yaml", *snapshot["extended"]["archives"])
-    }
+    snapshot = yaml.safe_load((directory / "snapshot.yaml").read_bytes())
+    return {name: (directory / name).read_bytes() for name in (*ROOT_FILES, *snapshot["extended"]["archives"])}
 
 
 def _publish_and_get(draft: ManagedDataset, output: Path) -> ManagedDataset:
@@ -243,9 +241,11 @@ def _publish_child(parent: ManagedDataset, root: Path, reference: str) -> None:
     assert child.metadata.clearml.output_uri is None
     files = _payload_bytes(child.directory)
     assert set(files) == {
-        "dataset.csv",
         "dataset.yaml",
-        "tasks.yaml",
+        "snapshot.yaml",
+        "tasks.csv",
+        "classes.yaml",
+        "dataset.csv",
         "extended/obsolete.csv.tar.gz",
         "extended/in_progress.csv.tar.gz",
         "extended/deleted.csv.tar.gz",

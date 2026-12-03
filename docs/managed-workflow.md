@@ -53,7 +53,8 @@ cveta2 dataset init ./first --clearml-project Quality/Steel --dataset-name defec
 ### Посмотреть файлы
 
 - `first/dataset.csv` — разметка датасета с пустым столбцом `split`. Все строки одного изображения взяты из одной [выбранной разметки](../GLOSSARY.md#managed-datasets); правило выбора — в [commands/dataset.md](commands/dataset.md#init).
-- `first/tasks.yaml` — [снимок источников](../GLOSSARY.md#managed-datasets): задачи проектов, их `status`, stage и state каждого job; поле `outcome` показывает, прочитана ли задача.
+- `first/snapshot.yaml` и `first/tasks.csv` — [снимок источников](../GLOSSARY.md#managed-datasets): в `snapshot.yaml` лежат источники, expected parent и список архивов `extended/`, а в `tasks.csv` — строка на каждый job задач проектов с `task_status`, `job_stage` и `job_state`; столбец `outcome` показывает, прочитана ли задача.
+- `first/classes.yaml` — запись каждого класса из ответа реестра классов с полями `retired`, `old_names` и `is_empty`, которые после `dataset init` равны `false`, `[]` и `false`; в этой версии cveta2 ни одна команда не сверяет их с разметкой.
 - `first/extended/` — [архивы](../GLOSSARY.md#managed-datasets): строки [в работе](../GLOSSARY.md#fetch-and-partition) лежат в `in_progress.csv.tar.gz`, [устаревшие аннотации](../GLOSSARY.md#fetch-and-partition) — в `obsolete.csv.tar.gz`, а архивы источников `extended/sources/source_<N>.csv.tar.gz` хранят всё, что cveta2 прочитал из источника номер N в `sources` (счёт с нуля): из них `dataset update` берёт задачи и CSV, которые с тех пор не изменились.
 - `first/dataset.yaml` — источники и назначение в ClearML.
 
@@ -142,7 +143,8 @@ cveta2 dataset verify /home/user/offline/defects
 ```
 
 ```text
-Локальная проверка /home/user/offline/defects завершена. Строк — 4, архивов — 6.
+Локальная проверка пройдена · /home/user/offline/defects. Строк — 4, архивов — 6; замечаний — 0, блокирующих условий — 0.
+Журнал: /home/user/.local/state/cveta2/logs/verify-402d5usj.log
 ```
 
 Если какого-то файла или архива нет или он повреждён, команда называет его и завершается с ошибкой. Чтобы смотреть сами изображения, нужен доступ к их хранилищу.
@@ -187,7 +189,7 @@ cveta2 dataset verify ./next --for-publish
 cveta2 dataset publish ./next
 ```
 
-В выводе проверки смотрите на строки `Добавлены изображения`, `Удалены изображения` и `Изменены split`; если реестр классов изменился после выгрузки черновика, проверка печатает ещё и строки `Реестр классов · …`. Если вы меняете split опубликованного изображения, добавьте `--force-resplit` к обеим командам.
+В выводе проверки смотрите на строки `Добавлены изображения`, `Удалены изображения` и `Изменены split`; изменения реестра классов относительно `classes.yaml` черновика лежат в `report.json` в `changes.registry_changes`. Если вы меняете split опубликованного изображения, добавьте `--force-resplit` к обеим командам.
 
 ## Проверка через CVAT
 
@@ -240,7 +242,7 @@ cveta2 dataset update --from-dir ./first --output ./second
 cveta2 dataset update Quality/Steel/defects --output ./second
 ```
 
-Не используйте `--from-dir ./first` после публикации `./first`: `dataset publish` не меняет `tasks.yaml` черновика, поэтому [expected parent](../GLOSSARY.md#managed-datasets) нового черновика будет пустым, и проверка остановится с сообщением `The latest finalized ClearML version differs from the draft's expected parent.`
+Не используйте `--from-dir ./first` после публикации `./first`: `dataset publish` не меняет `snapshot.yaml` черновика, поэтому [expected parent](../GLOSSARY.md#managed-datasets) нового черновика будет пустым, и проверка остановится с сообщением `The latest finalized ClearML version differs from the draft's expected parent.`
 
 Изображения на проверку не попали в опубликованную версию, поэтому в черновике, собранном из неё, их `split` пустой — назначьте его заново.
 
@@ -257,7 +259,7 @@ cveta2 dataset publish ./second
 
 ### Незаполненный split
 
-`dataset verify --for-publish` печатает `Pending split for: a.jpg, b.jpg` и завершается с ошибкой. Локальная проверка сообщает о каждой строке: `pending_split (строка 2): Assign a train, val or test split before publication.` Номер строки считается с заголовком: первая строка данных — строка 2.
+`dataset verify --for-publish` печатает `Pending split for: a.jpg, b.jpg` и завершается с ошибкой. Локальная проверка показывает причину `pending_split` одной строкой таблицы, с числом затронутых изображений и примером: `pending_split | 2 изображений | Assign a train, val or test split before publication. (строки (2,))`. Номер строки считается с заголовком: первая строка данных — строка 2.
 
 Назначьте split этим изображениям в `dataset.csv` и повторите проверку.
 
@@ -287,7 +289,7 @@ cveta2 dataset update Quality/Steel/defects --output ./next-2
 
 Если вы изменили `sources` в `dataset.yaml`, проверка печатает `Sources changed since fetch. Refresh the draft with cveta2 dataset update --from-dir /home/user/work/first.` Запустите эту команду с `--output`, например `cveta2 dataset update --from-dir ./first --output ./second`: без `--output` черновик окажется в `./defects`.
 
-Локальная проверка в этом случае печатает `The ordered sources disagree between dataset.yaml and tasks.yaml.`
+Локальная проверка в этом случае печатает `The ordered sources disagree between dataset.yaml and snapshot.yaml.`
 
 ### Публикация прервалась
 

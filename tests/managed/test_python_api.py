@@ -11,13 +11,14 @@ import pytest
 
 from cveta2 import CSV_COLUMNS, Cveta2Error
 from cveta2.interfaces.cli import main
+from tests.managed.layout import save_classes, tasks_csv
 
 if TYPE_CHECKING:
     from cveta2.adapters.execution.progress import ProgressEvent
 
 _METADATA = """\
 format: cveta2-managed
-schema_version: 1
+schema_version: 2
 clearml: {project: Quality/Steel, dataset: defects}
 api_url: https://registry.example/classes
 sources:
@@ -31,7 +32,7 @@ classes:
 """
 _SNAPSHOT = """\
 format: cveta2-managed-snapshot
-schema_version: 1
+schema_version: 4
 observed_at: '2026-01-01T00:00:00Z'
 expected_parent: null
 sources:
@@ -40,12 +41,7 @@ sources:
     project_id: 123
     host: https://cvat.example
     organization: null
-    labels_digest: abc
     ignored_task_ids: []
-    tasks: []
-candidates:
-  - {image_name: positive.jpg, source_index: 0, task_id: null, outcome: live, digest: abc, winner: true}
-  - {image_name: negative.jpg, source_index: 0, task_id: null, outcome: live, digest: def, winner: true}
 extended:
   raw: false
   save_tasks: false
@@ -54,6 +50,10 @@ extended:
     - extended/in_progress.csv.tar.gz
     - extended/deleted.csv.tar.gz
 """
+_REGISTRY = (
+    {"id": 1, "number": -1, "name": "Нет дефектов", "threshold": 0.5},
+    {"id": 2, "number": 0, "name": "Кромка", "threshold": 0.5},
+)
 _DATASET_CSV = """\
 image_name,image_width,image_height,instance_shape,instance_label,bbox_x_tl,bbox_y_tl,bbox_x_br,bbox_y_br,split,image_path
 positive.jpg,100,100,box,Кромка,10,10,40,40,train,/publisher/cache/images/Steel.123/positive.jpg
@@ -72,7 +72,9 @@ def relocated_dataset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     extended = original / "extended"
     extended.mkdir(parents=True)
     (original / "dataset.yaml").write_text(_METADATA, encoding="utf-8")
-    (original / "tasks.yaml").write_text(_SNAPSHOT, encoding="utf-8")
+    (original / "snapshot.yaml").write_text(_SNAPSHOT, encoding="utf-8")
+    (original / "tasks.csv").write_text(tasks_csv([]), encoding="utf-8")
+    save_classes(original, _REGISTRY)
     (original / "dataset.csv").write_text(_DATASET_CSV, encoding="utf-8")
     header = (",".join(CSV_COLUMNS) + "\n").encode()
     for basename in ("obsolete.csv", "in_progress.csv", "deleted.csv"):

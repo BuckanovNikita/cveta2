@@ -9,6 +9,7 @@ import yaml
 
 from cveta2.domain.managed.metadata import ManagedDatasetError
 from cveta2.interfaces.cli import main
+from tests.managed.layout import ROOT_FILES, load_classes, load_fetch, save_fetch
 from tests.managed.test_init import FIRST, SECOND, Sources, box, initialize, regular_job
 
 
@@ -97,7 +98,7 @@ def test_changed_object_failure_preserves_generation(
     live: Sources, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     dataset = initialize(tmp_path / "original")
-    initial_snapshot = (dataset.directory / "tasks.yaml").read_bytes()
+    initial = {name: (dataset.directory / name).read_bytes() for name in ROOT_FILES}
     inspect = live.inspect
     monkeypatch.setattr(
         live,
@@ -111,7 +112,7 @@ def test_changed_object_failure_preserves_generation(
     with pytest.raises(ManagedDatasetError, match="task_id"):
         dataset.update(output=output)
     assert not output.exists()
-    assert (dataset.directory / "tasks.yaml").read_bytes() == initial_snapshot
+    assert {name: (dataset.directory / name).read_bytes() for name in ROOT_FILES} == initial
 
 
 def test_unchanged_reviewed_generation_preserves_every_extended_archive_byte(live: Sources, tmp_path: Path) -> None:
@@ -341,7 +342,7 @@ def test_changed_csv_keeps_review_edits_only_for_unchanged_source_rows(
     assert rows.loc["revised.jpg", "instance_label"] == "after"
 
 
-def test_snapshot_refreshes_full_class_api_response_on_unchanged_sources(
+def test_saved_classes_refresh_full_class_api_response_on_unchanged_sources(
     live: Sources, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     from cveta2.domain.class_registry import ApiClass
@@ -358,22 +359,23 @@ def test_snapshot_refreshes_full_class_api_response_on_unchanged_sources(
 
     monkeypatch.setattr(live, "fetch_registry", fetch)
     parent = initialize(tmp_path / "initial")
-    first = yaml.safe_load((parent.directory / "tasks.yaml").read_bytes())
-    assert first["classes"] == [removed, entry]
-    assert "labels_digest" not in first["sources"][1]
+    initial = {"retired": False, "old_names": [], "is_empty": False}
+    assert load_classes(parent.directory) == [{"api": removed, **initial}, {"api": entry, **initial}]
+    reviewed = {"retired": True, "old_names": ["Legacy"], "is_empty": True}
+    saved = [{"api": removed, **initial}, {"api": dict(entry), **reviewed}]
+    (parent.directory / "classes.yaml").write_text(yaml.safe_dump({"classes": saved}), encoding="utf-8")
     entry["name"] = "Renamed"
     response[:] = [added, entry]
     live.reads.clear()
     child = parent.update(output=tmp_path / "next")
-    updated = yaml.safe_load((child.directory / "tasks.yaml").read_bytes())
-    assert updated["classes"] == [added, entry]
+    assert load_classes(child.directory) == [{"api": added, **initial}, {"api": entry, **reviewed}]
     assert live.reads == []
     assert calls == ["https://registry.example/classes"] * 2
     output = capsys.readouterr().err
     assert "#42 name: 'Unused' → 'Renamed'" in output
     assert "#-1 − Removed" in output
     assert "#0 + Added" in output
-    assert first["classes"][1]["name"] == "Unused"
+    assert load_classes(parent.directory) == saved
 
 
 def test_unobserved_reopening_keeps_reviewed_images_after_timestamp_change(
@@ -416,20 +418,19 @@ def test_unobserved_reopening_keeps_reviewed_images_after_timestamp_change(
 
 
 def test_update_from_inventory_without_source_archives(live: Sources, tmp_path: Path) -> None:
-    parent = initialize(tmp_path / "legacy", raw=True)
-    path = parent.directory / "tasks.yaml"
-    snapshot = yaml.safe_load(path.read_bytes())
+    parent = initialize(tmp_path / "parent", raw=True)
+    snapshot = load_fetch(parent.directory)
     for archive in list(snapshot["extended"]["archives"]):
         if archive.startswith("extended/sources/"):
             (parent.directory / archive).unlink()
             snapshot["extended"]["archives"].remove(archive)
-    path.write_text(yaml.safe_dump(snapshot))
+    save_fetch(parent.directory, snapshot)
     path = parent.directory / "dataset.csv"
     reviewed = pd.read_csv(path)
     reviewed.loc[reviewed.image_name == "other.jpg"].assign(instance_label="reviewed").to_csv(path, index=False)
     live.tasks[30] = [box("new.jpg", "new", 30)]
     live.reads.clear()
-    child = parent.update(output=tmp_path / "upgraded")
+    child = parent.update(output=tmp_path / "child")
     assert live.reads == [FIRST, 30, SECOND]
     assert pd.read_csv(child.directory / "dataset.csv").set_index("image_name").instance_label.to_dict() == {
         "other.jpg": "reviewed",
@@ -544,7 +545,7 @@ def test_special_job_edits_keep_reviewed_deletion_and_overlapping_archive(
         archive = pd.read_csv(dataset.directory / "extended/.tasks/task_20.csv.tar.gz")
         assert archive.instance_label.tolist() == ["new", "new2"]
         assert archive.task_completed.all()
-        snapshot = yaml.safe_load((dataset.directory / "tasks.yaml").read_bytes())
+        snapshot = load_fetch(dataset.directory)
         observed = next(task for task in snapshot["sources"][1]["tasks"] if task["task_id"] == 20)
         assert observed["jobs"] == [job.model_dump() for job in jobs]
 

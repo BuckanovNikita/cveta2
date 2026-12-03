@@ -5,7 +5,6 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
-import yaml
 
 from cveta2 import ManagedDataset
 from cveta2.domain.class_registry import ApiClass
@@ -13,6 +12,7 @@ from cveta2.domain.managed.metadata import CvatProjectSource, ManagedDatasetErro
 from cveta2.domain.managed.snapshot import ObservedJob, ObservedObject, ObservedProject, ObservedSource
 from cveta2.domain.models import CSV_COLUMNS
 from cveta2.interfaces.cli import main
+from tests.managed.layout import load_fetch
 
 STAMP = "2026-12-01T10:00:00Z"
 FIRST = "s3://bucket/first.csv"
@@ -67,10 +67,12 @@ class Sources:
         }
         self.roots: list[tuple[Path, ...]] = []
         self.reads: list[int | str] = []
+        self.registry: list[ApiClass] = []
+        self.ignored: tuple[int, ...] = (11,)
 
     def fetch_registry(self, _url: str) -> list[ApiClass]:
         """Return the registry independently of annotation transfers."""
-        return []
+        return list(self.registry)
 
     def inspect(self, source: ManagedSource) -> ObservedSource:
         if isinstance(source, CvatProjectSource):
@@ -78,18 +80,18 @@ class Sources:
                 {
                     "task_id": task,
                     "status": "annotation" if task == 21 else "completed",
-                    "outcome": "ignored" if task == 11 else "read",
+                    "outcome": "ignored" if task in self.ignored else "read",
                     "updated_at": STAMP,
                     "jobs": self.jobs.get(task, [regular_job(task)]),
                 }
-                for task in (11, *self.tasks)
+                for task in (*self.ignored, *self.tasks)
             ]
             return ObservedProject.model_validate(
                 {
                     **source.model_dump(),
                     "host": "https://cvat.example",
                     "organization": None,
-                    "ignored_task_ids": [11],
+                    "ignored_task_ids": list(self.ignored),
                     "tasks": tasks,
                 }
             )
@@ -139,10 +141,8 @@ def test_init_records_competing_sources_and_standalone_partitions(
         ("other.jpg", "first"),
     }
     assert rows.split.isna().all()
-    snap = yaml.safe_load((output / "tasks.yaml").read_bytes())
-    assert snap["schema_version"] == 3
-    assert "candidates" not in snap
-    assert all("frames" not in task for task in snap["sources"][1]["tasks"])
+    snap = load_fetch(output)
+    assert snap["schema_version"] == 4
     assert {item["task_id"] for item in snap["sources"][1]["tasks"]} == {11, 12, 20, 21}
     assert pd.read_csv(output / "extended/obsolete.csv.tar.gz").instance_label.tolist() == ["old"]
     assert pd.read_csv(output / "extended/in_progress.csv.tar.gz").instance_label.tolist() == ["wait"]
