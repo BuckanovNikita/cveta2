@@ -95,7 +95,15 @@ class _Replay:
         calls = len(self.registry.requests)
         updated = self.root / "updated"
         run = self.cveta2(
-            "dataset", "update", "--from-dir", draft.directory, "--output", updated, "--raw", "--save-tasks"
+            "dataset",
+            "update",
+            "--from-dir",
+            draft.directory,
+            "--output",
+            updated,
+            "--raw",
+            "--save-tasks",
+            "--no-skip-validation",
         )
         assert run.error is None, run
         assert run.printed("Обновлённый черновик: ") == str(updated)

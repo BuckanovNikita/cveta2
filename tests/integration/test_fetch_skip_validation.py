@@ -64,10 +64,11 @@ def test_skip_validation_promotes_and_exports_completed_tasks(tmp_path: Path) ->
                 ),
                 patch.object(client.api, "update_job", wraps=client.api.update_job) as updates,
             ):
-                # Omit the new keyword: the ordinary fetch must never accept jobs.
+                # The opt-out: this fetch must never accept jobs.
                 cveta2.fetch(
                     project_name,
                     tmp_path / "default",
+                    skip_validation=False,
                     completed_only=True,
                     download_images=False,
                     cache="off",
@@ -77,10 +78,10 @@ def test_skip_validation_promotes_and_exports_completed_tasks(tmp_path: Path) ->
                 assert {task_id: _positions(client, task_id) for task_id in task_ids} == initial
                 _assert_csv_membership(tmp_path / "default", set(task_ids), set())
 
+                # Omit the keyword: promotion is the default.
                 cveta2.fetch(
                     project_name,
                     tmp_path / "promoted",
-                    skip_validation=True,
                     completed_only=True,
                     download_images=False,
                     cache="off",
@@ -107,7 +108,6 @@ def test_skip_validation_promotes_and_exports_completed_tasks(tmp_path: Path) ->
                 cveta2.fetch(
                     project_name,
                     tmp_path / "rerun",
-                    skip_validation=True,
                     completed_only=True,
                     download_images=False,
                     cache="off",

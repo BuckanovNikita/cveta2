@@ -134,7 +134,9 @@ class Cycle:
         before = _versions(self.fixture)
         task_ids = _tasks(self.fixture)
         self.reads.reset()
-        draft = ManagedDataset.update_from(version_id=self.version, output=self.root / label, raw=True, save_tasks=True)
+        draft = ManagedDataset.update_from(
+            version_id=self.version, output=self.root / label, raw=True, save_tasks=True, skip_validation=False
+        )
         self.reads.check(draft, tasks=fetched, objects=objects)
         assert _versions(self.fixture) == before
         assert _tasks(self.fixture) == task_ids

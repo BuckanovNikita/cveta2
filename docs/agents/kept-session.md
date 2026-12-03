@@ -12,12 +12,12 @@ Each invocation starts in `/workspace`. The session supplies the CVAT project `s
 
 ## Stage a script and retrieve its output
 
-Save the split-assignment script in `docs/workflows.md` as `assign_split.py` locally. Shell redirections below run on the host. The script, datasets and downloaded images are shared between all runner commands in this session.
+Save the split-assignment script in `docs/workflows.md` as `assign_split.py` locally. Shell redirections below run on the host. The script, datasets and downloaded images are shared between all runner commands in this session. The fetch passes `--no-skip-validation`: the seeded project is shared, and a replay must leave its jobs unchanged.
 
 ```bash
 session run -- tee assign_split.py < assign_split.py > /dev/null
 tag=$(session run -- printenv INTEGRATION_RUN_TAG)
-session run -- cveta2 fetch -p "$tag coco8-dev" -o out/fetch --images-dir /workspace/fetch-images
+session run -- cveta2 fetch -p "$tag coco8-dev" --no-skip-validation -o out/fetch --images-dir /workspace/fetch-images
 session run -- cveta2 verify out/fetch --non-interactive --s3-root "s3://$tag"
 session run -- python assign_split.py out/fetch-prepared/dataset.csv out/fetch-prepared/dataset.csv
 session run -- cat out/fetch-prepared/dataset.csv > reviewed.csv

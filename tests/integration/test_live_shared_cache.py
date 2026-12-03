@@ -411,7 +411,7 @@ def test_fetch_task_keeps_images_and_entries_in_both_folders(  # noqa: PLR0915 -
         assert not errors, f"tasks not removed from the seeded project: {errors}"
 
 
-def test_skip_validation_clears_entries_before_the_first_job_change(
+def test_promotion_clears_entries_before_the_first_job_change(
     tmp_path: Path,
     isolated_config_path: Path,
     seeded: tuple[int, str, CloudStorageInfo, CvatConfig],
@@ -429,7 +429,7 @@ def test_skip_validation_clears_entries_before_the_first_job_change(
         d1, d2 = _configure(tmp_path, isolated_config_path, {name: project_id})
         images = project_images_relpath(cfg.organization or "", name, project_id)
         directory = project_tasks_relpath(project_id) / f"task_{task}"
-        _run("fetch", "-p", str(project_id), "-o", str(tmp_path / "out1"))
+        _run("fetch", "-p", str(project_id), "--no-skip-validation", "-o", str(tmp_path / "out1"))
         draft = yaml.safe_load((tmp_path / "out1" / "dataset.yaml").read_text(encoding="utf-8"))
         assert draft["images"]["local_root"] == [str(d1 / images), str(d2 / images)]
         old = _entries(d1 / directory)
@@ -445,7 +445,8 @@ def test_skip_validation_clears_entries_before_the_first_job_change(
             ((d1 / directory).exists(), (d2 / directory).exists(), len(_mirror(s3, cs_info.bucket, task)))
         )
         recorder.clear()
-        _run("fetch", "-p", str(project_id), "--skip-validation", "-o", str(tmp_path / "out2"))
+        # No flag: promotion is the default of a full fetch.
+        _run("fetch", "-p", str(project_id), "-o", str(tmp_path / "out2"))
         # Counted outside the assert: a failure would print ``cfg`` and its password.
         expected_jobs = len(_job_ids(cfg, task))
         assert len(recorder.cvat_args("update_job")) == expected_jobs
@@ -555,14 +556,14 @@ def test_a_renamed_project_gets_a_new_directory(
         assert old.parts[2] == f"{before}.{project_id}"
         assert new.parts[2] == f"{after.replace('/', '%2F')}.{project_id}"
         frames = IMAGE_NAMES[:4]
-        _run("fetch", "-p", str(project_id), "-o", str(tmp_path / "out1"))
+        _run("fetch", "-p", str(project_id), "--no-skip-validation", "-o", str(tmp_path / "out1"))
         for root in (d1, d2):
             assert sorted(path.name for path in (root / old).iterdir()) == sorted(frames)
         assert all(path.startswith(f"{d1 / old}/") for path in _image_paths(tmp_path / "out1"))
 
         own_projects.rename(project_id, after)
         # A name with "/" would read as ORG/PROJECT, so the project is named by its ID.
-        _run("fetch", "-p", str(project_id), "-o", str(tmp_path / "out2"))
+        _run("fetch", "-p", str(project_id), "--no-skip-validation", "-o", str(tmp_path / "out2"))
         for root in (d1, d2):
             assert sorted(path.name for path in (root / new).iterdir()) == sorted(frames)
             assert sorted(path.name for path in (root / old).iterdir()) == sorted(frames), "the old directory stays"
