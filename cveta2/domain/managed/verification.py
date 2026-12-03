@@ -17,8 +17,9 @@ if TYPE_CHECKING:
     from cveta2.domain.managed.registry import SavedClasses
     from cveta2.domain.managed.snapshot import FetchSnapshot
 
-# A row finding that publication reports as a blocker instead of quarantining its image.
-_NOT_QUARANTINED = frozenset({"pending_split"})
+# Row findings that do not quarantine an image at publication: a pending split is
+# a blocker of its own and a box overflowing the image is clipped.
+_NOT_QUARANTINED = frozenset({"pending_split", "negative_coordinate", "out_of_bounds"})
 
 
 @dataclass(frozen=True)

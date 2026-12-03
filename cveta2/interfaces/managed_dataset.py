@@ -108,7 +108,7 @@ class ManagedDataset:
     def verify(
         self, *, for_publish: bool = False, output: str | Path | None = None, force_resplit: bool = False
     ) -> ManagedVerificationResult | ManagedPublicationPreview:
-        """Check local evidence or prepare a publication using the registry and images."""
+        """Check local evidence or prepare a publication using the saved classes and images."""
         if for_publish:
             # Keep the optional online adapters out of offline operation.
             from cveta2.composition.managed_publication import preview_publication  # noqa: PLC0415

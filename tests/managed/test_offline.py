@@ -370,3 +370,13 @@ def test_a_dataset_yaml_with_the_retired_frozen_classes_block_is_refused(payload
     assert not result.ready
     assert "classes.yaml" in result.blockers[0]
     assert "remove the classes block" in result.blockers[0]
+
+
+def test_a_box_that_publication_would_clip_still_counts_for_its_class(payload: Path) -> None:
+    _expect_car_and_forbid_bus(payload, "road.jpg,20,20,box,car,-2,2,12,24,train\n")
+
+    result = ManagedDataset.open(payload).verify()
+
+    codes = {issue.code for issue in result.findings}
+    assert "negative_coordinate" in codes
+    assert "missing_class" not in codes
