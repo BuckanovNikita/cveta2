@@ -89,6 +89,13 @@ def _media_issue(path: Path, error: Exception, *, hidden: bool) -> tuple[str, st
     return code, f"Image does not exist: {path}: {error}" if missing else f"Cannot read image {path}: {error}"
 
 
+def _url_shaped_source(value: object, options: ValidationOptions) -> bool:
+    """Whether the path of a row comes from a URL-shaped cell, or from a URL-shaped image root for an empty cell."""
+    if isinstance(value, (str, Path)) and str(value):
+        return looks_like_url(str(value))
+    return options.image_root is not None and looks_like_url(str(options.image_root))
+
+
 def inspect_images(
     frame: pd.DataFrame,
     *,
@@ -106,7 +113,7 @@ def inspect_images(
         value = row.get("image_path")
         issues: list[Issue] = []
         path = None
-        hidden = isinstance(value, str) and looks_like_url(value)
+        hidden = _url_shaped_source(value, options)
         try:
             path = resolve_image_path(str(name), value, options)
             if path is None and not is_missing(value):

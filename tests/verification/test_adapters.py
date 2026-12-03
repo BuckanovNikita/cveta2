@@ -557,3 +557,21 @@ def test_url_shaped_image_path_findings_omit_the_value(tmp_path: Path) -> None:
     assert "Cannot read image (image_path is not printed: it looks like a URL): UnidentifiedImageError" in report
     assert "Image does not exist (image_path is not printed: it looks like a URL): FileNotFoundError" in report
     assert f"Image does not exist: {plain}" in report
+
+
+def _without_path() -> pd.DataFrame:
+    return pd.DataFrame([row("") | {"instance_shape": "box"}])
+
+
+@pytest.mark.parametrize("root", ["tok_hunter2@host/imgs", "//u:hunter2@host/imgs"])
+def test_url_shaped_image_root_findings_omit_the_path(tmp_path: Path, root: str) -> None:
+    options = ValidationOptions(check_images=True, emit_warnings=False, base_dir=tmp_path, image_root=Path(root))
+    report = _issues(report_dict(verify_dataframe(_without_path(), options=options)))
+    assert "hunter2" not in report
+    assert "Image does not exist (image_path is not printed: it looks like a URL): FileNotFoundError" in report
+
+
+def test_plain_image_root_findings_still_print_the_path(tmp_path: Path) -> None:
+    options = ValidationOptions(check_images=True, emit_warnings=False, image_root=tmp_path / "imgs")
+    report = _issues(report_dict(verify_dataframe(_without_path(), options=options)))
+    assert f"Image does not exist: {tmp_path / 'imgs' / 'a.jpg'}" in report
