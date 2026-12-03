@@ -1,5 +1,6 @@
 """Effects remain external and lexical input and cleanup are explicit."""
 
+import json
 import os
 from io import BytesIO
 from pathlib import Path
@@ -537,3 +538,22 @@ def test_verify_cli_reports_log_creation_failure(
     assert str(state / "cveta2" / "logs") in capture_info_logs[-1]
     assert "NotADirectoryError" in capture_info_logs[-1]
     assert "частичный файл" not in capture_info_logs[-1]
+
+
+def _issues(result_report: dict[str, object]) -> str:
+    return json.dumps(result_report, default=str)
+
+
+def test_url_shaped_image_path_findings_omit_the_value(tmp_path: Path) -> None:
+    (tmp_path / "ghp_hunter2@github.com").mkdir()
+    (tmp_path / "ghp_hunter2@github.com" / "a.jpg").write_bytes(b"not an image")
+    plain = str(tmp_path / "plain" / "a.jpg")
+    cells = ["ghp_hunter2@github.com/a.jpg", "/mnt/https://u:hunter2@h/a.jpg", "gone@host/a.jpg", plain]
+    frame = pd.DataFrame([row(cell) for cell in cells])
+    options = ValidationOptions(check_images=True, emit_warnings=False, base_dir=tmp_path)
+    report = _issues(report_dict(verify_dataframe(frame, profile="clearml-yolo", options=options)))
+    assert "hunter2" not in report
+    assert "gone@host" not in report
+    assert "Cannot read image (image_path is not printed: it looks like a URL): UnidentifiedImageError" in report
+    assert "Image does not exist (image_path is not printed: it looks like a URL): FileNotFoundError" in report
+    assert f"Image does not exist: {plain}" in report
