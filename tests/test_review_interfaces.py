@@ -258,20 +258,16 @@ def test_invalid_environment_timeout_rejected(monkeypatch: pytest.MonkeyPatch, r
         CvatConfig.from_env()
 
 
-def test_doctor_optional_validation_failure_subprocess(tmp_path: Path) -> None:
+def test_doctor_failed_optional_checks_exit_zero_subprocess(tmp_path: Path) -> None:
+    """Without AWS or ClearML credentials the optional checks fail and doctor still passes."""
     config = tmp_path / "doctor.yaml"
     write_split_config_yaml(config, project_ids={}, cvat={"username": "user", "password": "pass"})
     script = """
-from cveta2.adapters.config.settings import ImageCacheConfig
 from cveta2.interfaces.cli import main
 
-def invalid_optional_loader(cls, config_path=None):
-    return cls.model_validate({'projects': []})
-
-ImageCacheConfig.load = classmethod(invalid_optional_loader)
 main(['doctor'])
 """
-    result = subprocess.run(  # noqa: S603 - fixed script injecting a typed optional failure
+    result = subprocess.run(  # noqa: S603 - fixed script running the real command
         [sys.executable, "-c", script],
         env={
             **os.environ,
@@ -287,8 +283,7 @@ main(['doctor'])
     )
     assert result.returncode == 0
     assert "Traceback" not in result.stderr
-    assert "image_cache" in result.stderr
-    assert "необязательная" in result.stderr
+    assert "необязательная проверка AWS не пройдена" in result.stderr
 
 
 @pytest.mark.parametrize("locked", ["file", "directory"])

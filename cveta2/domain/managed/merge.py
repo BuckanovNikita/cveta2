@@ -85,7 +85,7 @@ def _task_key(value: object, source: str, position: int) -> int:
         return 0
     key = nonnegative_id(value)
     if key is None:
-        raise ManagedDatasetError(f"{source}, row {position}: invalid task_id {value!r}")
+        raise ManagedDatasetError(f"{source}, row {position}: invalid task_id")
     return key
 
 

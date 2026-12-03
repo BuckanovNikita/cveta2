@@ -9,6 +9,7 @@ from botocore.config import Config
 from botocore.exceptions import (
     ClientError,
     ConnectTimeoutError,
+    EndpointConnectionError,
     HTTPClientError,
     IncompleteReadError,
     ReadTimeoutError,
@@ -34,7 +35,9 @@ if TYPE_CHECKING:
 # KeyError covers malformed S3 responses (missing "Body"/"Contents" keys),
 # which surface exactly like transport failures for a transfer.  ClientError
 # is here so one object's 403/404 fails that object rather than the whole
-# run; the retryable subset below never reaches this far.  The botocore
+# run; the retryable subset below reaches this far only once ``s3_retry``
+# has spent its budget.  S3UploadFailedError is how boto3's ``upload_file``
+# reports any ClientError, throttles included.  The botocore
 # classes are listed because they are not OSError subclasses: a connection
 # dropped mid-body (IncompleteReadError, ConnectionClosedError) or an
 # unreachable endpoint would otherwise abort the whole batch.
@@ -104,13 +107,33 @@ _S3_TRANSPORT_ERRORS: "Final" = (
 
 
 def _should_retry_s3(exc: "BaseException") -> "bool":
-    """Retry transport faults and the codes S3 uses to say "slow down"."""
+    """Retry transport faults and the codes S3 uses to say "slow down".
+
+    boto3's ``upload_file`` re-raises every ``ClientError`` as
+    ``S3UploadFailedError`` from inside its ``except`` block, so the code
+    S3 answered with is on the chained exception.
+    """
+    if isinstance(exc, S3UploadFailedError):
+        exc = exc.__cause__ or exc.__context__ or exc
     if isinstance(exc, ClientError):
         return exc.response.get("Error", {}).get("Code") in _RETRYABLE_S3_CODES
     return isinstance(exc, _S3_TRANSPORT_ERRORS)
 
 
 s3_retry = network_retry(_should_retry_s3, label="S3")
+
+
+def _should_retry_listing(exc: "BaseException") -> "bool":
+    """Retry a listing page like any S3 call, except when the endpoint cannot be reached.
+
+    Listing is the first S3 call of a fetch, a sync and an upload, so it is
+    where a wrong endpoint shows up.  botocore has already retried the
+    connection by then; repeating that would delay the report by minutes.
+    """
+    return _should_retry_s3(exc) and not isinstance(exc, (EndpointConnectionError, ConnectTimeoutError))
+
+
+_listing_retry = network_retry(_should_retry_listing, label="S3")
 
 _S3_CONNECT_TIMEOUT = 10.0
 
@@ -132,6 +155,7 @@ def set_default_data_timeout(timeout: "float | None") -> "None":
 
 # botocore retries sit *under* the tenacity ``s3_retry``, so the two
 # multiply.  Keep this small and let tenacity own the overall budget.
+# botocore counts retries after the first request: 3 means 4 HTTP attempts.
 _BOTO_MAX_ATTEMPTS: "Final" = 3
 
 
@@ -191,6 +215,13 @@ def s3_object_exists(s3_client: "S3Client", bucket: "str", key: "str") -> "bool"
     return True
 
 
+@_listing_retry
+def _list_page(s3_client: "S3Client", kwargs: "dict[str, str]") -> "dict[str, Any]":
+    """Ask for one ``list_objects_v2`` page, within the configured retry budget."""
+    page: dict[str, Any] = s3_client.list_objects_v2(**kwargs)
+    return page
+
+
 def _iter_list_pages(
     s3_client: "S3Client",
     bucket: "str",
@@ -203,7 +234,7 @@ def _iter_list_pages(
     """
     kwargs: dict[str, str] = {"Bucket": bucket, **query}
     while True:
-        resp = s3_client.list_objects_v2(**kwargs)
+        resp = _list_page(s3_client, kwargs)
         yield resp
         if not resp.get("IsTruncated"):
             return

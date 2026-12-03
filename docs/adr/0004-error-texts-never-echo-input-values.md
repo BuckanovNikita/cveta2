@@ -10,4 +10,6 @@ Configuration, command-line flags and dataset metadata can all carry URLs. A pas
 
 ## Observed exception at the snapshot
 
-None remains. Warnings for an invalid `CVETA2_DATA_TIMEOUT`, `CVETA2_S3_WORKERS`, `CVETA2_CVAT_WORKERS` or `CVETA2_RETRY_ATTEMPTS` name only the variable and omit the supplied value. [Timeout diagnostic discrepancy](https://linear.app/sip-ds-team/issue/SIP-342/reconcile-timeout-diagnostics-with-the-input-redaction-adr)
+Some remain; see below. Warnings for an invalid `CVETA2_DATA_TIMEOUT`, `CVETA2_S3_WORKERS`, `CVETA2_CVAT_WORKERS` or `CVETA2_RETRY_ATTEMPTS` name only the variable and omit the supplied value. [Timeout diagnostic discrepancy](https://linear.app/sip-ds-team/issue/SIP-342/reconcile-timeout-diagnostics-with-the-input-redaction-adr)
+
+Bundle S3 path errors (`s3_image_path` cells and `images.s3_root` entries) and the managed `task_id` error identify the row or entry and omit the value. These diagnostics still print the rejected value: a non-absolute or unresolvable `image_path`, an unusable local root (`cveta2/adapters/files/bundle_paths.py`, `cveta2/domain/bundle/validation.py`), and an invalid `task_id` in fetch evidence (`cveta2/domain/bundle/tasks.py`). A preparation test requires the relative `image_path` in the message, so removing these is a separate decision.

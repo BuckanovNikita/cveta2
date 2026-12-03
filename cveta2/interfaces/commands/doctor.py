@@ -21,9 +21,7 @@ from loguru import logger
 from pydantic import ValidationError
 
 from cveta2.composition.configuration import (
-    CacheConfig,
     CvatConfig,
-    ImageCacheConfig,
     get_config_path,
     is_cache_disabled,
     resolve_cache_locations,
@@ -127,12 +125,8 @@ def check_config() -> bool:
         problems.append("No credentials: provide CVAT_USERNAME + CVAT_PASSWORD")
 
     locations = _cache_locations(config_path)
-    if locations is not None and locations.configured:
-        # Shared cache folders replace the personal image cache directories.
-        if not _any_folder_readable(locations.folders):
-            problems.append("ни один общий каталог кэша из cache_folders не доступен для чтения")
-    else:
-        _report_image_cache()
+    if locations is not None and locations.configured and not _any_folder_readable(locations.folders):
+        problems.append("ни один общий каталог кэша из cache_folders не доступен для чтения")
 
     if problems:
         for p in problems:
@@ -165,33 +159,15 @@ def _any_folder_readable(folders: tuple[Path, ...]) -> bool:
     return readable
 
 
-def _report_image_cache() -> None:
-    """Log whether each personal image cache directory exists; a missing one only warns."""
-    try:
-        ic_cfg = ImageCacheConfig.load()
-    except (ValidationError, Cveta2Error, OSError) as error:
-        logger.warning(f"doctor: необязательная проверка image_cache недоступна: {error}")
-        ic_cfg = ImageCacheConfig()
-    if not ic_cfg.projects:
-        logger.info("image_cache: no projects configured (optional)")
-    else:
-        for proj_name, proj_dir in ic_cfg.projects.items():
-            if not proj_dir.is_dir():
-                logger.warning(f"image_cache.{proj_name}: необязательный каталог отсутствует: {proj_dir}")
-            else:
-                logger.info(f"image_cache.{proj_name}: {proj_dir} — OK")
-
-
 def collect_cache_roots(config_path: Path | None = None) -> dict[str, Path]:
     """Return every cache directory tree cveta2 may write, keyed by its label.
 
     With shared cache folders configured: every folder, labelled
-    ``cache_folders[<index in the list>]``, and cveta2's own cache base;
-    the personal cache roots are not used then.  Otherwise: the explicit
-    ``image_cache`` project dirs, the ``cache`` section's global and
-    per-project roots, and cveta2's own cache base (task annotations
-    plus unfinished upload manifests).  Config files are not caches and
-    are left out: they are per-user by design.
+    ``cache_folders[<index in the list>]``, and cveta2's own cache base.
+    Otherwise only cveta2's own cache base (task annotations plus
+    unfinished upload manifests): the personal file no longer names cache
+    directories.  Config files are not caches and are left out: they are
+    per-user by design.
 
     Roots that do not exist are dropped, and a root nested inside
     another one is dropped too — the outer walk already covers it.
@@ -200,10 +176,7 @@ def collect_cache_roots(config_path: Path | None = None) -> dict[str, Path]:
     links alone and scans the group; the outer walk skips it.
     """
     locations = resolve_cache_locations(config_path)
-    if locations.configured:
-        labelled = {f"{_FOLDER_LABEL}{index}]": root for index, root in enumerate(locations.folders)}
-    else:
-        labelled = _personal_cache_roots(config_path)
+    labelled = {f"{_FOLDER_LABEL}{index}]": root for index, root in enumerate(locations.folders)}
     labelled["cache_dir"] = default_cache_base()
 
     existing = [(label, path.resolve()) for label, path in labelled.items() if path.is_dir()]
@@ -218,24 +191,6 @@ def collect_cache_roots(config_path: Path | None = None) -> dict[str, Path]:
             continue
         roots[label] = path
     return roots
-
-
-def _personal_cache_roots(config_path: Path | None) -> dict[str, Path]:
-    """Return the cache roots the personal configuration names, keyed by their label."""
-    labelled: dict[str, Path] = {
-        f"image_cache.{name}": path for name, path in ImageCacheConfig.load(config_path).projects.items()
-    }
-    cache_cfg = CacheConfig.load(config_path)
-    if cache_cfg.images_root is not None:
-        labelled["cache.images_root"] = cache_cfg.images_root
-    if cache_cfg.tasks_root is not None:
-        labelled["cache.tasks_root"] = cache_cfg.tasks_root
-    for name, settings in cache_cfg.projects.items():
-        if settings.images_root is not None:
-            labelled[f"cache.projects.{name}.images_root"] = settings.images_root
-        if settings.tasks_root is not None:
-            labelled[f"cache.projects.{name}.tasks_root"] = settings.tasks_root
-    return labelled
 
 
 def check_cache_permissions(*, fix: bool = False) -> bool:

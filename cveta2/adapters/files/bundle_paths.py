@@ -22,11 +22,15 @@ def absolute_image_path(value: object) -> Path:
         raise UploadError(f"Cannot resolve image_path {value!r}: {error}") from error
 
 
-def _s3_parts(value: str, *, root: bool = False) -> tuple[str, tuple[str, ...]]:
+def _s3_parts(value: str, where: str, *, root: bool = False) -> tuple[str, tuple[str, ...]]:
+    """Split an S3 URL into bucket and key parts.
+
+    A rejected value may hold credentials, so errors name *where* it came from and never the value.
+    """
     try:
         parsed = urlsplit(value)
     except ValueError as error:
-        raise UploadError(f"Invalid S3 path: {value!r}") from error
+        raise UploadError(f"Invalid S3 path: {where}") from error
     # Exactly one leading slash is the URI delimiter. Any further separator is
     # part of the object key and must not be normalized across an approved prefix.
     key = parsed.path.removeprefix("/")
@@ -45,7 +49,7 @@ def _s3_parts(value: str, *, root: bool = False) -> tuple[str, tuple[str, ...]]:
         or parsed.path.startswith("//")
         or any(part in {"", ".", ".."} for part in parts)
     ):
-        raise UploadError(f"Expected an S3 bucket/prefix without traversal or credentials: {value!r}")
+        raise UploadError(f"Expected an S3 bucket/prefix without traversal or credentials: {where}")
     return parsed.netloc, parts
 
 
@@ -146,23 +150,26 @@ class LocalRoots:
 
     def check_s3_paths(self, frame: pd.DataFrame, roots: ImageRoots) -> None:
         """Require each remote key to identify one approved bucket and prefix."""
-        approved = [_s3_parts(root, root=True) for root in roots.s3_root]
+        approved = [
+            _s3_parts(root, f"images.s3_root entry {entry}", root=True) for entry, root in enumerate(roots.s3_root, 1)
+        ]
         if not frame.columns.is_unique:
             raise UploadError("Upload CSV columns must be unique")
         if "s3_image_path" not in frame:
             return
-        for value in frame["s3_image_path"]:
+        for row, value in enumerate(frame["s3_image_path"], 2):
             if is_missing(value):
                 continue
+            where = f"s3_image_path, row {row}"
             if not isinstance(value, str):
-                raise UploadError(f"S3 image path must be a string: {value!r}")
+                raise UploadError(f"S3 image path must be a string: {where}")
             if value.startswith("s3://"):
-                bucket, key = _s3_parts(value)
+                bucket, key = _s3_parts(value, where)
                 matches = {owner for owner, prefix in approved if bucket == owner and key[: len(prefix)] == prefix}
             else:
                 # Existing cveta2 exports use bucket-relative object keys. Resolve
                 # only through approved prefixes and reject ambiguous buckets.
-                _, key = _s3_parts(f"s3://placeholder/{value}")
+                _, key = _s3_parts(f"s3://placeholder/{value}", where)
                 matches = {owner for owner, prefix in approved if key[: len(prefix)] == prefix}
             if len(matches) != 1:
-                raise UploadError(f"S3 image path is outside approved S3 roots: {value!r}")
+                raise UploadError(f"S3 image path is outside approved S3 roots: {where}")
