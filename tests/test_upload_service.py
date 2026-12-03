@@ -530,14 +530,10 @@ class TestUploadDataset:
     ) -> None:
         """The upload must drop the cache entry for *this* project and task.
 
-        A per-project ``tasks_root`` makes all three arguments matter: the
-        project id names the directory, the task id names the file, and
-        the project name selects the root.  Without it the call resolved
-        to the same path however it was spelled.
+        The project id names the directory and the task id names the file.
         """
         make_s3(monkeypatch, _ListCountingS3())
-        tasks_root = get_task_cache_dir(PROJECT_ID).parent
-        cache_dir = get_task_cache_dir(PROJECT_ID, root=tasks_root)
+        cache_dir = get_task_cache_dir(PROJECT_ID)
         cache_dir.mkdir(parents=True)
         entry = cache_dir / f"task_{NEW_TASK_ID}.json"
         entry.write_text("{}", encoding="utf-8")

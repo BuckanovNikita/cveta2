@@ -6,6 +6,8 @@ Pinned source references use `BuckanovNikita/cveta2@8bf1e29ad4176e47419c87797b55
 
 CLI callers can select inputs interactively and receive an exit status. Python callers supply choices explicitly and receive typed results or exceptions. Public exports preserve object identity and historical pickle names. Importing an inner module can proceed without initializing a storage or CVAT SDK. Package exports (`cveta2/__init__.py`) · Compatibility tests (`tests/test_api_compatibility.py`) · Import isolation (`tests/test_architecture.py`)
 
+On 2026-12-03 the owner removed the personal cache settings without a deprecation period. They were `ImageCacheConfig` (with `get_cache_dir` and `set_cache_dir`) and `images_cache_dir_from` in `cveta2.config`, and the `images_root` and `tasks_root` fields of `CacheConfig` and `CacheProjectSettings`. No configuration file, environment variable or CLI flag could give them a value; only a model built by hand in Python could. Both models now refuse unknown keywords. Cache locations come from the global `cache_folders` (`resolve_images_cache_dirs`, `get_task_cache_dir(root=)`).
+
 ## Reusing a CVAT connection
 
 `Connection` supplies settings or an existing client. A context-managed `CvatClient` can query projects, tasks and labels, write tasks, retrieve images or read task annotations without writing CSVs. Job and frame metadata identify the positions attached to each record. Connection cases (`tests/test_api_connection.py`) · Client contract (`docs/python-api.md`) · Client operations (`tests/test_client_ops_fetch.py`)

@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import ClassVar, NamedTuple, Self, override
 
 from loguru import logger
-from pydantic import BaseModel, Field, PrivateAttr, field_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator
 
 from cveta2.adapters.config.cache_locations import resolve_cache_locations
 from cveta2.adapters.config.project import (
@@ -22,7 +22,6 @@ from cveta2.adapters.files.cache_folders import folder_state
 from cveta2.application.settings import (
     CacheProjectSettings,
     IgnoredTask,
-    _none_if_falsy,
 )
 from cveta2.domain.cache_folders import encode_cache_component
 from cveta2.domain.configuration.models import (
@@ -172,7 +171,7 @@ def _shared_section(section: str, personal: object, shared: ProjectConfig) -> ob
 def _split_cache_policy(
     values: dict[str, object], shared: ProjectConfig, loaded: object = None
 ) -> dict[str, dict[str, object]]:
-    """Remove shared fields from serialized local cache values.
+    """Return the policy edits in serialized cache values, by project.
 
     With *loaded* (the section as serialized when it was loaded), only policy
     the caller edited since then counts as a change; otherwise every value
@@ -185,7 +184,7 @@ def _split_cache_policy(
         for name, fields in projects.items():
             if not isinstance(fields, dict):
                 continue
-            policy = {key: fields.pop(key) for key in ("ignored_prefix", "task_cache_s3") if key in fields}
+            policy = {key: fields[key] for key in ("ignored_prefix", "task_cache_s3") if key in fields}
             if policy:
                 selected_project = shared.projects.get(name)
                 if selected_project is None:
@@ -197,11 +196,6 @@ def _split_cache_policy(
                     changed = {key: value for key, value in policy.items() if value != before.get(key)}
                 if changed:
                     changes[name] = changed
-    values["projects"] = (
-        {name: fields for name, fields in projects.items() if fields} if isinstance(projects, dict) else {}
-    )
-    if any(values.values()):
-        raise ConfigurationError("Cache directories belong in the global cache_folders list.")
     return changes
 
 
@@ -294,11 +288,9 @@ class SectionConfig(BaseModel):
     def _dump(self) -> dict[str, object]:
         """Model → YAML-safe mapping with defaulted fields dropped.
 
-        ``mode="json"`` is load-bearing: ``Path`` values (``image_cache``,
-        ``cache.images_root``) have no ``yaml.safe_dump`` representer, so the
-        python-mode dump cannot be written at all.  Every optional field in
-        this hierarchy defaults to ``None``, so ``exclude_defaults`` already
-        subsumes ``exclude_none``.
+        ``mode="json"`` keeps every value a plain YAML type.  Every optional
+        field in this hierarchy defaults to ``None``, so ``exclude_defaults``
+        already subsumes ``exclude_none``.
         """
         return self.model_dump(mode="json", exclude_defaults=True)
 
@@ -504,46 +496,18 @@ def _coerce_mapping_scalars(value: object) -> object:
     return value
 
 
-class ImageCacheConfig(_ProjectsSection):
-    """Per-project mapping: project_name -> local directory for images.
-
-    The explicit entry here wins; projects without one fall back to the
-    ``cache.images_root`` setting (see :class:`CacheConfig` and
-    :func:`resolve_images_cache_dir`).
-    """
-
-    section_key: ClassVar[str] = "image_cache"
-
-    projects: dict[str, Path] = Field(default_factory=dict)
-
-    coerce_scalars = field_validator("projects", mode="before")(_coerce_mapping_scalars)
-
-    def get_cache_dir(self, project_name: str, project_id: int | None = None) -> Path | None:
-        """Return the cache directory for *project_name*, or None if not configured."""
-        return next(
-            (self.projects[key] for key in self.project_keys(project_name, project_id) if key in self.projects), None
-        )
-
-    def set_cache_dir(self, project_name: str, path: Path) -> None:
-        """Add or update the cache directory for *project_name*."""
-        self.projects[project_name] = path
-
-
 class CacheConfig(SectionConfig):
-    """Global cache settings plus per-project overrides.
+    """Team-owned cache policy of each project.
 
-    ``images_root`` is only the fallback image-cache root: an explicit
-    per-project path in the ``image_cache`` section
-    (:class:`ImageCacheConfig`) always wins.
+    Cache directories come only from the global ``cache_folders`` list, so
+    an unknown keyword (such as a former ``images_root``) is refused.
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     section_key: ClassVar[str] = "cache"
 
-    images_root: Path | None = None
-    tasks_root: Path | None = None
     projects: dict[str, CacheProjectSettings] = Field(default_factory=dict)
-
-    none_if_falsy = field_validator("images_root", "tasks_root", mode="before")(_none_if_falsy)
 
     @field_validator("projects", mode="before")
     @classmethod
@@ -569,8 +533,6 @@ class CacheConfig(SectionConfig):
         entries = [self.projects[key] for key in self.project_keys(project_name, project_id) if key in self.projects]
         project = entries[0] if entries else CacheProjectSettings()
         return CacheProjectSettings(
-            images_root=next((entry.images_root for entry in entries if entry.images_root), self.images_root),
-            tasks_root=next((entry.tasks_root for entry in entries if entry.tasks_root), self.tasks_root),
             ignored_prefix=project.ignored_prefix,
             task_cache_s3=project.task_cache_s3,
         )
@@ -582,26 +544,6 @@ def cache_dir_for_project(root: Path, project_name: str) -> Path:
     if not destination.resolve().is_relative_to(root.resolve()):
         raise Cveta2Error(f"Путь кэша проекта {project_name!r} выходит за корень {root}")
     return destination
-
-
-def images_cache_dir_from(
-    image_cache: "ImageCacheConfig",
-    project_settings: CacheProjectSettings,
-    project_name: str,
-    project_id: int | None = None,
-) -> Path | None:
-    """Return the image-cache dir for a project from already-loaded config.
-
-    The explicit ``image_cache`` entry wins; otherwise the project's
-    effective ``images_root`` yields ``images_root/<sanitized_name>``;
-    with neither configured the result is None.
-    """
-    cached_dir = image_cache.get_cache_dir(project_name, project_id)
-    if cached_dir is not None:
-        return cached_dir
-    if project_settings.images_root is not None:
-        return cache_dir_for_project(project_settings.images_root, project_name)
-    return None
 
 
 def resolve_images_cache_dir(

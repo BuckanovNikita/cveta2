@@ -148,7 +148,7 @@ def test_resolve_reads_folders_and_organization(tmp_path: Path) -> None:
 
 
 def test_resolve_without_key_is_not_configured(tmp_path: Path) -> None:
-    locations = resolve_cache_locations(_attached(tmp_path, None, cache={"images_root": "/x"}))
+    locations = resolve_cache_locations(_attached(tmp_path, None))
     assert locations.folders == ()
     assert locations.configured is False
 
