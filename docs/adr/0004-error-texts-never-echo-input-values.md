@@ -35,7 +35,7 @@ Accepted limits:
 Known diagnostics that still print a URL, against this rule:
 
 - A refused `api_url` or `output_uri` preparation option is shown with its userinfo replaced by `***`. Its host, path and query are still printed (`cveta2/application/use_cases/dataset_bundle.py`).
-- The publication class-registry mismatch names the registry `api_url`. That URL has been checked for userinfo but may carry a query.
+- The standalone bundle publication class-registry mismatch (`upload-dataset`) names the registry `api_url`. Managed publication makes no registry call and prints no such text. That URL has been checked for userinfo but may carry a query.
 - S3 root checks at publication name the root: `S3 root prefix does not exist or is empty`, `S3 listing unavailable for …` and `Cannot access S3 root …` (`cveta2/adapters/clearml/bundle.py`). By then the bundle S3 path checks have refused a root with userinfo. The output bucket is checked as `s3://<bucket>`.
 - ClearML and S3 adapter errors append the SDK exception's text as the SDK gives it, not its class, and that text can name an endpoint or bucket URL. The ClearML wrapper `_sdk_errors` (`cveta2/adapters/clearml/bundle.py`) wraps the ClearML dataset calls, for example `Cannot retrieve the latest finalized ClearML dataset; … (…)`. The S3 wrapper `s3_failures_as_errors` (`cveta2/adapters/s3/errors.py`) gives `Ошибка S3 (…): …`. CVAT API errors during fetch append the transport text, which names the CVAT endpoint without userinfo and keeps only numeric query values (`cveta2/adapters/cvat/diagnostics.py`, `cveta2/application/client/shared.py`, `cveta2/application/client/fetch.py`).
 

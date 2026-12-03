@@ -295,20 +295,35 @@ The `snapshot.yaml` and `tasks.csv` of a managed directory, read as one: the sta
 _Russian_: снимок источников
 _Avoid_: task manifest (the `tasks.yaml` of a prepared bundle)
 
+**Snapshot metadata**:
+The `snapshot.yaml` of a managed directory, which `dataset init` and `dataset update` generate: the observation time, the expected parent, the observed state of each source and the list of extended tables. It is not edited by hand.
+_Russian_: `snapshot.yaml`
+_Avoid_: task manifest (the `tasks.yaml` of a prepared bundle)
+
 **Task inventory**:
-The `tasks.csv` of a managed directory: one row per job of every task seen in a CVAT project source, with the task's status, update time and read outcome (`read`, `ignored` or `no-data`) and the job's type, frame range, stage, state and update time; a task without jobs keeps one row. `docs/dataset-format.md` describes the columns.
+The generated `tasks.csv` of a managed directory, the task and job records: one row per job of every task seen in a CVAT project source, with the task's status, update time and read outcome (`read`, `ignored` or `no-data`) and the job's type, frame range, stage, state and update time; a task without jobs keeps one row. `docs/dataset-format.md` describes the columns.
 _Russian_: `tasks.csv`
 _Avoid_: task manifest (the `tasks.yaml` of a prepared bundle), список задач
 
 **Saved classes**:
-The `classes.yaml` of a managed directory: one entry per class registry number, with the complete class API record (`api`), `retired`, `old_names` and the class expectation `is_empty`. `dataset init` writes an entry for every record of the class registry. `dataset update` and the publication check take the current records from the class API, keep `retired`, `old_names` and `is_empty` of every number still in the response, and drop a number that is no longer in it.
+The `classes.yaml` of a managed directory: one entry per class registry number, with the complete class API record (`api`), the saved registry history (`retired`, `old_names`) and the class expectation `is_empty`. `dataset init` writes an entry for every record of the class registry. `dataset update` is the only other command that reads the class API: it replaces the `api` record of each number and keeps the reviewer's `is_empty`. Verification and publication read only this file, and a published version carries it as reviewed.
 _Russian_: `classes.yaml`
-_Avoid_: frozen classes (the `classes` block of a managed `dataset.yaml`), class map
+_Avoid_: frozen classes (the retired `classes` block of a managed `dataset.yaml`), class map
 
 **Class expectation**:
-The `is_empty` field of one entry of the saved classes, which the reviewer edits: `true` declares that the dataset should hold no bbox of that class. `dataset init` writes `false` for every registry number.
+The `is_empty` field of one entry of the saved classes, owned by the reviewer: `false` requires at least one box of that class in the published dataset, `true` allows none. `dataset init` writes `false` for every registry number, so the reviewer sets `true` for each class that is meant to be absent before the first publication. Nothing computes it from the rows and autofix never changes it.
 _Russian_: `is_empty` в `classes.yaml`
-_Avoid_: empty class (a class excluded by bundle preparation), `is_empty` of the frozen classes (computed by publication)
+_Avoid_: empty class (a class excluded by bundle preparation), class confirmation
+
+**Saved registry history**:
+The `retired` flag and `old_names` list of one entry of the saved classes, which `dataset update` writes. A renamed number gets its previous name in `old_names`. A number that leaves the class API is kept with `retired: true` and `is_empty: true`; if the API returns it again, update stops until the reviewer sets `retired: false` or removes the entry. Box labels resolve to a class by the exact current name of an active entry first, then by `old_names` and the last name of retired entries; several matches leave the label ambiguous.
+_Russian_: `retired` и `old_names` в `classes.yaml`
+_Avoid_: alias list, deleted class
+
+**Class finding**:
+A result of checking box labels against the saved classes in verification and publication: `forbidden_class` (a box of an `is_empty: true` class), `ambiguous_class` and `unknown_class` (a label that matches several classes or none) are row findings that send the whole image to `errors.csv`; `missing_class` is a dataset-level finding for an `is_empty: false` class with no valid box left. A forbidden box or a missing class blocks the ClearML version.
+_Russian_: `forbidden_class`, `ambiguous_class`, `unknown_class`, `missing_class`
+_Avoid_: `class_presence_mismatch` (retired code)
 
 **Managed draft**:
 The new directory that `dataset init` or `dataset update` writes: `dataset.yaml`, the fetch snapshot (`snapshot.yaml` and `tasks.csv`), the saved classes `classes.yaml`, `dataset.csv`, the extended tables and, after `dataset update` with at least one known split, the known splits. `dataset update` writes a new draft (by default `./<dataset name>`) and leaves its input directory unchanged.
@@ -321,7 +336,7 @@ _Russian_: рабочая копия
 _Avoid_: checkout (in prose), clone, download
 
 **Checkout receipt**:
-The file `.cveta2/checkout.yaml` that `dataset get` writes into a working copy: the ClearML version ID, project, dataset name and the version's frozen classes.
+The file `.cveta2/checkout.yaml` that `dataset get` writes into a working copy: the ClearML version ID, project and dataset name.
 _Russian_: `.cveta2/checkout.yaml`
 _Avoid_: квитанция версии
 
@@ -335,22 +350,17 @@ The `extended/*.csv.tar.gz` archives of a managed directory, each holding one CS
 _Russian_: архивы `extended/`; архивы источников for `extended/sources/`
 _Avoid_: partition outputs (the CSV files of a full fetch), расширенные таблицы
 
-**Frozen classes**:
-The `classes` block of a managed `dataset.yaml`: every class registry number with its name and `is_empty`, which is `true` when the cleaned `dataset.csv` has no bbox of that class. `dataset verify --for-publish` computes it and writes it into the publication preview, so published versions and working copies have it; `dataset init` writes no block, and `dataset update` drops the block it got unchanged from a ClearML version.
-_Russian_: блок `classes` (в `dataset.yaml`)
-_Avoid_: API-only class, empty class (a class excluded by bundle preparation), saved classes (`classes.yaml`), зафиксированные классы
-
 **Expected parent**:
 The finalized ClearML version a managed directory builds on: the version ID in the checkout receipt of a working copy, otherwise `expected_parent` in `snapshot.yaml` (`null` after `dataset init`). Publication requires it to be still the latest finalized version of the destination, and the new version becomes its child.
 _Russian_: expected parent (`expected_parent`)
 _Avoid_: pinned parent, base version, ожидаемая родительская версия
 
 **Local check**:
-`dataset verify` without `--for-publish`, which suits a working copy or a publication preview. It reads only the files of the managed directory and fails on a missing or broken file or archive, different sources in `dataset.yaml` and `snapshot.yaml`, missing frozen classes, or an error in `dataset.csv` such as an empty `split`.
+`dataset verify` without `--for-publish`, which suits a working copy or a publication preview. It reads only the files of the managed directory and fails on a missing or broken file or archive, different sources in `dataset.yaml` and `snapshot.yaml`, a class finding against the saved classes, or an error in `dataset.csv` such as an empty `split`.
 _Russian_: локальная проверка
 
 **Publication check**:
-`dataset verify --for-publish`, which checks the current files of a managed directory against the expected parent, class registry and image headers, and writes the review directory. The check syncs the image caches of its declared CVAT projects into shared cache folders. `dataset publish` runs the same check before it creates a version.
+`dataset verify --for-publish`, which checks the current files of a managed directory against the expected parent, saved classes and image headers, and writes the review directory. The check syncs the image caches of its declared CVAT projects into shared cache folders. `dataset publish` runs the same check before it creates a version.
 _Russian_: проверка перед публикацией
 _Avoid_: dry run, pre-flight
 
@@ -360,7 +370,7 @@ _Russian_: каталог проверки
 _Avoid_: output directory, report folder
 
 **Publication preview**:
-The `preview/` subdirectory of a review directory: the exact files a publication would upload, with the cleaned `dataset.csv`, `dataset.yaml` with frozen classes, `classes.yaml` with the current class registry records, and `snapshot.yaml` and `tasks.csv` as they are in the managed directory. `dataset publish` builds its own preview again and does not read this one.
+The `preview/` subdirectory of a review directory: the exact files a publication would upload, with the cleaned `dataset.csv` and `dataset.yaml`, `classes.yaml`, `snapshot.yaml` and `tasks.csv` as they are in the managed directory, with image roots filled in `dataset.yaml`. `dataset publish` builds its own preview again and does not read this one.
 _Russian_: предпросмотр публикации
 _Avoid_: staging, dry run
 
