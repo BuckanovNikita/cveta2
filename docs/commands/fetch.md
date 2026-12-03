@@ -50,7 +50,7 @@ cveta2 fetch -p "example-org/Retail shelves" -o output/ --images-dir ~/data/reta
 ## Как это работает
 
 1. Если каталог `--output-dir` уже существует, команда в терминале спрашивает, что делать (см. ниже), а с `CVETA2_NO_INTERACTIVE=true` или без терминала пишет в него поверх.
-2. Команда [принимает готовую разметку](#принятие-готовой-разметки): если все job задачи в state `completed`, она переводит job со stage `annotation` на stage `acceptance`, и задача попадает в выгрузку уже [завершённой](../../GLOSSARY.md#fetch-and-partition). С `--no-skip-validation` этого шага нет.
+2. Команда [принимает готовую разметку](#принятие-готовой-разметки): если каждый job задачи в state `completed` и стоит на stage `annotation` или `acceptance`, она переводит job со stage `annotation` на stage `acceptance`, и задача попадает в выгрузку уже [завершённой](../../GLOSSARY.md#fetch-and-partition). С `--no-skip-validation` этого шага нет.
 3. Команда читает список задач и [метки проекта](../../GLOSSARY.md#cvat-annotations). Задачи из списка игнорируемых задач пропускаются с предупреждением для каждой (кроме задач с `--silent`, см. [cveta2 ignore](ignore.md)), а с `--completed-only` остаются только задачи со статусом `completed`.
 4. Для каждой задачи команда читает job с CVAT, а метаданные кадров, issue и аннотации берёт из кэша аннотаций, если там есть подходящая запись; остальное скачивается с CVAT. В кэш попадают только job на stage `acceptance` со state `completed`, и запись действует, пока задача и её job не изменились (см. [images-and-cache.md](../images-and-cache.md)). Несколько задач обрабатываются одновременно.
 5. Из аннотаций берутся только [shape](../../GLOSSARY.md#cvat-annotations) двух типов:
