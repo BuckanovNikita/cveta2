@@ -3,6 +3,7 @@
 import os
 import socket
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from unittest.mock import patch
@@ -105,7 +106,8 @@ def scenario(tmp_path: Path, isolated_config_path: Path, monkeypatch: pytest.Mon
         projects.remove_all()
 
 
-def _first_fetch(directory: Path, fixture: Scenario) -> ManagedDataset:
+def _first_fetch(directory: Path, fixture: Scenario, *, review: bool = True) -> ManagedDataset:
+    """Run ``dataset init`` on the scenario sources and, with ``review``, expect only the classes it labels."""
     project, name = fixture.reference.rsplit("/", 1)
     args = [
         "dataset",
@@ -123,7 +125,8 @@ def _first_fetch(directory: Path, fixture: Scenario) -> ManagedDataset:
     for source in fixture.sources:
         args.extend(("--source", source))
     main(args)
-    expect_only_used_classes(directory)
+    if review:
+        expect_only_used_classes(directory)
     return ManagedDataset.open(directory)
 
 
@@ -208,16 +211,23 @@ def _publish_and_get(draft: ManagedDataset, output: Path) -> ManagedDataset:
     checkout = ManagedDataset.open(output)
     assert set(parent.list_files()) == set(_payload_bytes(output))
 
+    with offline(output.parent):
+        assert checkout.verify().ready
+    return checkout
+
+
+@contextmanager
+def offline(root: Path) -> Iterator[None]:
+    """Refuse every socket and hide the caller's environment, home and caches below *root*."""
     with (
         patch.object(socket.socket, "connect", side_effect=AssertionError("offline verification opened a socket")),
         patch.dict(
             os.environ,
-            {"HOME": str(output.parent / "empty-home"), "XDG_CACHE_HOME": str(output.parent / "empty-cache")},
+            {"HOME": str(root / "empty-home"), "XDG_CACHE_HOME": str(root / "empty-cache")},
             clear=True,
         ),
     ):
-        assert checkout.verify().ready
-    return checkout
+        yield
 
 
 def _publish_child(parent: ManagedDataset, root: Path, reference: str) -> None:

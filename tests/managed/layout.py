@@ -120,6 +120,11 @@ def expect_only_used_classes(directory: Path) -> None:
     entries = load_classes(directory)
     for entry in entries:
         entry["is_empty"] = entry["api"]["name"] not in labels
+    save_entries(directory, entries)
+
+
+def save_entries(directory: Path, entries: Iterable[Mapping[str, Any]]) -> None:
+    """Write edited ``classes.yaml`` entries back as a reviewer saves the file."""
     (directory / "classes.yaml").write_text(
-        yaml.safe_dump({"classes": entries}, sort_keys=False, allow_unicode=True), encoding="utf-8"
+        yaml.safe_dump({"classes": list(entries)}, sort_keys=False, allow_unicode=True), encoding="utf-8"
     )

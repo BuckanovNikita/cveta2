@@ -8,10 +8,10 @@ import os
 import sys
 import threading
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal, override
 from urllib.parse import urlsplit
 
 import pandas as pd
@@ -38,8 +38,11 @@ if TYPE_CHECKING:
 
 @dataclass
 class _Registry:
+    """A run-owned class registry whose request log shows every call the product sends to it."""
+
     url: str
     document: Path
+    requests: list[str] = field(default_factory=list)
 
     def rename(self, old: str, new: str | None = None) -> str:
         records = json.loads(self.document.read_bytes())
@@ -49,6 +52,19 @@ class _Registry:
         return str(match["name"])
 
 
+class _LoggedHandler(SimpleHTTPRequestHandler):
+    """Serve the registry document and log each answered request line with its status."""
+
+    def __init__(self, *args: Any, log: list[str], **options: Any) -> None:
+        self.log = log
+        super().__init__(*args, **options)
+
+    @override
+    def log_request(self, code: int | str = "-", size: int | str = "-") -> None:
+        del size
+        self.log.append(f"{self.requestline} {code}")
+
+
 @contextmanager
 def _mutable_registry(directory: Path) -> Iterator[_Registry]:
     """Serve a run-owned copy of the stand registry so its health fixture stays valid."""
@@ -56,11 +72,13 @@ def _mutable_registry(directory: Path) -> Iterator[_Registry]:
     document = directory / "classes.json"
     initial = HttpClassApi().fetch(os.environ["CLASS_API_URL"])
     document.write_text(json.dumps([record.model_dump(mode="json") for record in initial]))
-    with ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=str(directory))) as server:
+    log: list[str] = []
+    handler = partial(_LoggedHandler, log=log, directory=str(directory))
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
         worker = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
         worker.start()
         try:
-            yield _Registry(f"http://127.0.0.1:{server.server_port}/classes.json", document)
+            yield _Registry(f"http://127.0.0.1:{server.server_port}/classes.json", document, log)
         finally:
             server.shutdown()
             worker.join(timeout=5)
