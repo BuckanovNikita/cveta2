@@ -106,6 +106,9 @@ class _Replay:
         assert load_classes(updated) == expected
         rows = _csv(updated)
         assert set(rows.instance_label) - {""} == {_RENAMED}
+        number, boxes = _entry(expected, _RENAMED)["api"]["number"], int(rows.instance_label.eq(_RENAMED).sum())
+        assert f"#{number} name: '{_USED}' → '{_RENAMED}'" in run.stdout
+        assert f"#{number} label '{_USED}' → '{_RENAMED}' in {boxes} box" in run.stdout
         pd.testing.assert_frame_equal(rows.replace({"instance_label": {_RENAMED: _USED}}), initial)
         snapshot = yaml.safe_load((updated / "snapshot.yaml").read_bytes())
         sources = [name for name in snapshot["extended"]["archives"] if name.startswith("extended/sources/")]
