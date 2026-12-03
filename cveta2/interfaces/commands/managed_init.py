@@ -18,6 +18,11 @@ def configure_managed_init(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--source", action="append", required=True, help="Источник cvat:ID или s3://bucket/key.csv.")
     parser.add_argument("--raw", action="store_true")
     parser.add_argument("--save-tasks", action="store_true")
+    parser.add_argument(
+        "--no-skip-validation",
+        action="store_true",
+        help="Не принимать готовую разметку в CVAT перед чтением источников.",
+    )
 
 
 def run_managed_init(args: argparse.Namespace) -> None:
@@ -31,5 +36,6 @@ def run_managed_init(args: argparse.Namespace) -> None:
         sources=args.source,
         raw=args.raw,
         save_tasks=args.save_tasks,
+        skip_validation=not args.no_skip_validation,
     )
     sys.stdout.write(f"Черновик готов: {dataset.directory}\n")

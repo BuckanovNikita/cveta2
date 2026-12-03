@@ -335,6 +335,15 @@ def test_a_retired_number_returned_by_the_api_stops_update_and_leaves_the_saved_
     }
 
 
+def test_a_registry_conflict_stops_update_before_promotion_and_inventory(live: Sources, tmp_path: Path) -> None:
+    retired = retire_coach(live, tmp_path)
+    serve(live, _api(7, "car"), _api(8, "coach"))
+    live.calls.clear()
+    with pytest.raises(ManagedDatasetError, match=r"registry number 8 again"):
+        retired.update(output=tmp_path / "conflict")
+    assert live.calls == ["registry"]
+
+
 def test_fresh_rows_of_a_renamed_class_take_the_new_name_without_undoing_review(live: Sources, tmp_path: Path) -> None:
     live.tasks[21] = [box("yard.jpg", "car", 21)]
     dataset = initialize(tmp_path / "initial")

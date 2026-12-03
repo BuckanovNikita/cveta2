@@ -42,22 +42,38 @@ class ManagedDataset:
         sources: Sequence[str],
         raw: bool = False,
         save_tasks: bool = False,
+        skip_validation: bool = True,
     ) -> ManagedDataset:
-        """Fetch ordered CVAT and S3 sources into a fresh, writable local draft."""
+        """Fetch ordered CVAT and S3 sources into a fresh, writable local draft.
+
+        By default the call promotes completed annotation jobs in the declared CVAT
+        projects before reading them; ``skip_validation=False`` turns that off.
+        """
         from cveta2.composition.managed_init import initialize  # noqa: PLC0415 - load online adapters on first fetch.
 
-        return cls(initialize(Path(directory), reference, api_url, sources, FetchOptions(raw, save_tasks)))
+        options = FetchOptions(raw=raw, save_tasks=save_tasks, skip_validation=skip_validation)
+        return cls(initialize(Path(directory), reference, api_url, sources, options))
 
     def update(
-        self, *, output: str | Path | None = None, raw: bool = False, save_tasks: bool = False
+        self,
+        *,
+        output: str | Path | None = None,
+        raw: bool = False,
+        save_tasks: bool = False,
+        skip_validation: bool = True,
     ) -> ManagedDataset:
-        """Refresh this local draft while retaining edits to unchanged annotations."""
+        """Refresh this local draft while retaining edits to unchanged annotations.
+
+        By default the call promotes completed annotation jobs in the declared CVAT
+        projects before reading them; ``skip_validation=False`` turns that off.
+        """
         from cveta2.composition.managed_update import update_local  # noqa: PLC0415 - load online adapters on update.
 
-        return type(self)(update_local(self.directory, output, FetchOptions(raw, save_tasks)))
+        options = FetchOptions(raw=raw, save_tasks=save_tasks, skip_validation=skip_validation)
+        return type(self)(update_local(self.directory, output, options))
 
     @classmethod
-    def update_from(
+    def update_from(  # noqa: PLR0913 - explicit parent and output options in the public API.
         cls,
         reference: str | None = None,
         *,
@@ -65,11 +81,17 @@ class ManagedDataset:
         output: str | Path | None = None,
         raw: bool = False,
         save_tasks: bool = False,
+        skip_validation: bool = True,
     ) -> ManagedDataset:
-        """Pin a finalized remote version and install its updated child draft."""
+        """Pin a finalized remote version and install its updated child draft.
+
+        By default the call promotes completed annotation jobs in the declared CVAT
+        projects before reading them; ``skip_validation=False`` turns that off.
+        """
         from cveta2.composition.managed_update import update_remote  # noqa: PLC0415 - load online adapters on update.
 
-        return cls(update_remote(reference, version_id, output, FetchOptions(raw, save_tasks)))
+        options = FetchOptions(raw=raw, save_tasks=save_tasks, skip_validation=skip_validation)
+        return cls(update_remote(reference, version_id, output, options))
 
     @classmethod
     def open(cls, directory: str | Path) -> ManagedDataset:
