@@ -2,6 +2,7 @@
 
 import re
 import warnings
+from pathlib import PurePath
 from typing import Literal, Self
 from urllib.parse import SplitResult, urlsplit
 
@@ -73,6 +74,15 @@ def has_url_userinfo(value: str) -> bool:
         return True
     parts = _url_parts(value)
     return parts is None or bool(parts.username or parts.password)
+
+
+def looks_like_url(value: str) -> bool:
+    """Say whether a value meant to be a local path is shaped like a URL and so may hold a secret.
+
+    That is any ``://``, and :func:`has_url_userinfo` in a value that is not an
+    absolute path: ``/data/team:a@b`` is a directory, ``user:pass@host/x`` is not.
+    """
+    return "://" in value or (not PurePath(value).is_absolute() and has_url_userinfo(value))
 
 
 def hide_url_userinfo(value: str) -> str:

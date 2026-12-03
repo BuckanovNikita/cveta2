@@ -8,14 +8,15 @@ from urllib.parse import urlsplit
 import pandas as pd
 from loguru import logger
 
-from cveta2.domain.bundle.models import ImageRoots, UploadError
+from cveta2.domain.bundle.models import ImageRoots, UploadError, image_path_error
+from cveta2.domain.configuration.models import looks_like_url
 from cveta2.domain.verification.cells import is_missing
 
 
-def absolute_image_path(value: object) -> Path:
-    """Require an explicit absolute local path before resolving symlinks."""
+def absolute_image_path(value: object, row: int) -> Path:
+    """Require an explicit absolute local path before resolving symlinks; *row* names a refused cell."""
     if not isinstance(value, str) or not value or "\x00" in value or not Path(value).is_absolute():
-        raise UploadError(f"Upload image_path must be an absolute local path: {value!r}")
+        raise image_path_error(value, row)
     try:
         return Path(value).resolve()
     except (OSError, RuntimeError, ValueError) as error:
@@ -84,7 +85,14 @@ class LocalRoots:
     """Filesystem checks own canonicalization; S3 checks perform no remote effects."""
 
     def check_local_root(self, root: str) -> str:
-        """Resolve and verify one accessible local root."""
+        """Resolve and verify one accessible local root.
+
+        A root shaped like a URL may hold a secret: it is refused unnamed
+        before any file access, whose error would print it. Callers that know
+        where it came from refuse it first with ``refuse_url_roots``.
+        """
+        if looks_like_url(root):
+            raise UploadError("Local root must be a directory path, not a URL")
         try:
             if not root or "\x00" in root:
                 raise UploadError("Local roots must be nonempty directory paths")
@@ -105,14 +113,15 @@ class LocalRoots:
 
         An unavailable root is skipped with one warning when no row's
         ``image_path`` lies under it. An unavailable root that holds a row, an
-        empty root and one with a NUL byte raise as ``check_local_root`` does.
+        empty root, one with a NUL byte and one shaped like a URL raise as
+        ``check_local_root`` does.
         """
         usable: list[str] = []
         for root in roots:
             try:
                 usable.append(self.check_local_root(root))
             except UploadError:
-                if not root or "\x00" in root or _holds_row(frame, root):
+                if not root or "\x00" in root or looks_like_url(root) or _holds_row(frame, root):
                     raise
                 logger.warning(
                     f"Локальный корень {root} недоступен на этой машине, "
@@ -126,8 +135,8 @@ class LocalRoots:
         if "image_path" not in frame or not frame.columns.is_unique:
             raise UploadError("Upload CSV must have a unique image_path column")
         uncovered: dict[str, None] = {}
-        for value in frame["image_path"]:
-            path = absolute_image_path(value)
+        for row, value in enumerate(frame["image_path"], 2):
+            path = absolute_image_path(value, row)
             if not any(path.is_relative_to(root) for root in approved):
                 uncovered[str(path)] = None
         return list(uncovered)

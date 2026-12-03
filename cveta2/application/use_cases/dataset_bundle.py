@@ -21,6 +21,7 @@ from cveta2.domain.bundle.models import (
     Publication,
     TaskManifest,
     UploadError,
+    refuse_url_roots,
 )
 from cveta2.domain.bundle.preparation import (
     SOURCES_ARCHIVE,
@@ -40,7 +41,7 @@ from cveta2.domain.bundle.validation import (
     trainability_gaps,
     validate_bundle,
 )
-from cveta2.domain.configuration.models import ClearMLDestination, hide_url_userinfo
+from cveta2.domain.configuration.models import ClearMLDestination, hide_url_userinfo, looks_like_url
 from cveta2.domain.models import Split
 from cveta2.domain.verification.models import ValidationOptions
 
@@ -167,10 +168,17 @@ def _api_url(value: str | None) -> str:
 
 
 def _parent_local_roots(roots: Sequence[str], services: BundleServices) -> tuple[list[str], tuple[str, ...]]:
-    """Split the parent's local roots into those usable here and those missing on this machine."""
+    """Split the parent's local roots into those usable here and those missing on this machine.
+
+    A root shaped like a URL is neither: the published parent cannot be fixed,
+    so it is left out with a warning that names its entry, never its value.
+    """
     kept: list[str] = []
     dropped: list[str] = []
-    for root in roots:
+    for entry, root in enumerate(roots, 1):
+        if looks_like_url(root):
+            logger.warning(f"Корень родителя images.local_root entry {entry} — не каталог, а URL: он не перенесён.")
+            continue
         try:
             services.roots.check_local_root(root)
         except UploadError:
@@ -370,6 +378,7 @@ def _check_classes(metadata: DatasetMetadata, previous: DatasetMetadata | None, 
 def _check_roots(bundle: CurrentBundle, destination: ClearMLDestination, services: BundleServices) -> None:
     """Check 4: every image file exists inside a local root; S3 roots and the output bucket can be listed."""
     roots, frame = bundle.metadata.images, bundle.dataset
+    refuse_url_roots(roots.local_root, "images.local_root")
     roots = ImageRoots(local_root=services.roots.usable_local_roots(frame, roots.local_root), s3_root=roots.s3_root)
     if missing := services.roots.missing_files(frame):
         raise UploadError(

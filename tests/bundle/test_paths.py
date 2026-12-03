@@ -231,3 +231,58 @@ def test_unparseable_s3_image_path_is_named_by_row_without_its_value() -> None:
     message = _message(frame, ImageRoots(s3_root=["s3://bucket/images"]))
     assert "s3_image_path, row 2" in message
     assert "private-host" not in message
+
+
+CREDENTIAL_PATHS = [
+    "https://reader:hunter2@host/images/a.png",
+    "s3://reader:hunter2@bucket/images/a.png",
+    "reader:hunter2@host/images/a.png",
+]
+
+
+def _uncovered_message(values: list[object]) -> str:
+    with pytest.raises(UploadError) as caught:
+        LocalRoots().uncovered_paths(pd.DataFrame({"image_path": values}), ImageRoots())
+    return str(caught.value)
+
+
+@pytest.mark.parametrize("value", CREDENTIAL_PATHS)
+def test_url_shaped_image_path_is_named_by_row_without_its_value(tmp_path: Path, value: str) -> None:
+    message = _uncovered_message([str(tmp_path / "ok.png"), value])
+    assert "image_path, row 3" in message
+    assert "hunter2" not in message
+    assert "reader" not in message
+
+
+def test_non_string_image_path_is_named_by_row_without_its_value() -> None:
+    message = _uncovered_message([81726354])
+    assert "image_path, row 2" in message
+    assert "81726354" not in message
+
+
+@pytest.mark.parametrize("value", ["images/val.png", "images/a@b.png", ""])
+def test_local_image_path_is_still_printed(value: str) -> None:
+    assert repr(value) in _uncovered_message([value])
+
+
+@pytest.mark.parametrize("root", ["https://reader:hunter2@host/images", "reader:hunter2@host/images"])
+def test_url_shaped_local_root_is_refused_before_any_file_access(root: str, capture_logs: list[str]) -> None:
+    with pytest.raises(UploadError) as checked:
+        LocalRoots().check_local_root(root)
+    frame = pd.DataFrame({"image_path": ["/data/a.png"]})
+    with pytest.raises(UploadError) as listed:
+        LocalRoots().usable_local_roots(frame, [root])
+    for message in (str(checked.value), str(listed.value)):
+        assert "not a URL" in message
+        assert "hunter2" not in message
+        assert "reader" not in message
+    assert capture_logs == []
+
+
+def test_absolute_root_with_at_sign_and_colon_is_still_a_local_path(tmp_path: Path, capture_logs: list[str]) -> None:
+    root = tmp_path / "team:a@b"
+    root.mkdir()
+    assert LocalRoots().check_local_root(str(root)) == str(root.resolve())
+    missing = str(tmp_path / "gone:a@b")
+    assert LocalRoots().usable_local_roots(pd.DataFrame({"image_path": ["/data/a.png"]}), [missing]) == []
+    assert len([m for m in capture_logs if missing in m]) == 1

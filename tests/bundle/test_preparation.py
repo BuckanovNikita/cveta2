@@ -732,3 +732,57 @@ def test_cli_preparation_logs_missing_files_beyond_the_console_sample(
     assert str(paths[-1]) not in output
     log = Path(output.splitlines()[-1].removeprefix("Журнал: ")).read_text(encoding="utf-8")
     assert all(str(path) in log for path in paths)
+
+
+SECRET_ROOT = "https://reader:hunter2@host/images"
+
+
+@pytest.mark.parametrize(
+    ("origin", "named"),
+    [
+        ("flag", "--local-root entry 2"),
+        ("draft", "draft images.local_root entry 1"),
+    ],
+)
+def test_url_shaped_local_root_is_refused_naming_its_origin(
+    scenario: Scenario, tmp_path: Path, capture_logs: list[str], origin: str, named: str
+) -> None:
+    source, options, services, _store, _classes = scenario
+    if origin == "flag":
+        options = options.model_copy(update={"local_roots": (*options.local_roots, SECRET_ROOT)})
+    else:
+        destination = {"project": PROJECT, "dataset": DATASET}
+        write_draft(source, {"clearml": destination, "api_url": API_URL, "images": {"local_root": [SECRET_ROOT]}})
+    prepared = tmp_path / "prepared"
+    with pytest.raises(UploadError) as caught:
+        prepare_dataset(source, prepared, options, services)
+    assert str(caught.value) == f"Local root must be a directory path, not a URL: {named}"
+    assert not prepared.exists()
+    assert not any("hunter2" in message for message in capture_logs)
+
+
+def test_url_shaped_parent_local_root_is_left_out_naming_its_entry(
+    scenario: Scenario, tmp_path: Path, capture_logs: list[str]
+) -> None:
+    source, options, services, store, _classes = scenario
+    _set_parent(store, tmp_path, images=ImageRoots(local_root=["/nonexistent/root", SECRET_ROOT]))
+    prepared = tmp_path / "prepared"
+    result = prepare_dataset(source, prepared, options, services)
+    assert result.ready
+    assert result.dropped_local_roots == ("/nonexistent/root",)
+    assert [m for m in capture_logs if "entry 2" in m] == [
+        "Корень родителя images.local_root entry 2 — не каталог, а URL: он не перенесён."
+    ]
+    assert not any("hunter2" in message for message in capture_logs)
+    for name in ("report.json", "dataset.yaml"):
+        assert "hunter2" not in (prepared / name).read_text(encoding="utf-8")
+
+
+def test_invalid_fetch_task_id_blocks_without_its_value(scenario: Scenario, tmp_path: Path) -> None:
+    source, options, services, _store, _classes = scenario
+    _edit_source(source, lambda frame: frame.assign(task_id=frame["task_id"].where(frame.index != 1, SECRET_ROOT)))
+    prepared = tmp_path / "prepared"
+    result = prepare_dataset(source, prepared, options, services)
+    assert not result.ready
+    assert "Invalid task_id in fetch evidence: dataset.csv, row 3" in result.blockers
+    assert "hunter2" not in (prepared / "report.json").read_text(encoding="utf-8")
