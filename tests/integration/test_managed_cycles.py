@@ -217,6 +217,26 @@ def _check_quarantines(cycle: Cycle) -> None:
     assert cycle.assess(draft)[0] == "published"
 
 
+def _labels(dataset: ManagedDataset) -> set[str]:
+    return set(pd.read_csv(dataset.directory / "dataset.csv", dtype=str, keep_default_na=False).instance_label)
+
+
+def _rename_used_class(cycle: Cycle, registry: _Registry) -> None:
+    """Rename a class that has boxes and publish its boxes under the new name."""
+    used = next(entry.api for entry in read_classes(cycle.parent.directory).classes if not entry.is_empty)
+    assert used.name in _labels(cycle.parent)
+    renamed = registry.rename(used.name)
+    draft = cycle.update("used-class", fetched=set(), objects=[])
+    entry = next(entry for entry in read_classes(draft.directory).classes if entry.api.number == used.number)
+    assert (entry.api.name, entry.old_names, entry.is_empty) == (renamed, [used.name], False)
+    assert renamed in _labels(draft)
+    assert used.name not in _labels(draft)
+    assert draft.verify().ready
+    assert cycle.assess(draft)[0] == "published"
+    assert renamed in _labels(cycle.parent)
+    assert used.name not in _labels(cycle.parent)
+
+
 def run_repeat_cycles(root: Path, fixture: Scenario, patch: pytest.MonkeyPatch) -> None:
     """Drive repeated public operations while checking remote version count and task inventory."""
     with _mutable_registry(root / "registry") as registry:
@@ -245,6 +265,7 @@ def run_repeat_cycles(root: Path, fixture: Scenario, patch: pytest.MonkeyPatch) 
         registry.rename(live_only, empty[1].name)
         assert (cycle.parent.directory / "dataset.csv").read_bytes() == initial_rows
         assert cycle.assess(cycle.update("no-second-change", fetched=set(), objects=[]))[0] == "unchanged"
+        _rename_used_class(cycle, registry)
         _check_quarantines(cycle)
 
 
