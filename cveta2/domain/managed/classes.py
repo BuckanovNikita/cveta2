@@ -5,6 +5,9 @@ never consult the class API. A box of a class marked ``is_empty: true`` and a bo
 whose label is ambiguous or unknown are row findings that send the whole image to
 review. Each class marked ``is_empty: false`` needs at least one box among the
 rows that remain publishable after every quarantine decision.
+
+Managed update uses the same resolution to rewrite merged labels to the current
+class names of the registry it has just refreshed.
 """
 
 from __future__ import annotations

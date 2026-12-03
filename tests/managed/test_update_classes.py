@@ -296,6 +296,17 @@ def test_a_retired_number_returned_by_the_api_stops_update_and_leaves_the_saved_
     assert generation_files(retired.directory) == files
     assert class_findings(ManagedDataset.open(retired.directory)) == verified
 
+    resumed = load_classes(retired.directory)
+    next(item for item in resumed if item["api"]["number"] == 8)["retired"] = False
+    (retired.directory / "classes.yaml").write_text(yaml.safe_dump({"classes": resumed}), encoding="utf-8")
+    serve(live, _api(7, "car"), _api(8, "bus"))
+    assert entry(retired.update(output=output).directory, 8) == {
+        "api": _api(8, "bus"),
+        "retired": False,
+        "old_names": ["coach"],
+        "is_empty": True,
+    }
+
 
 def test_fresh_rows_of_a_renamed_class_take_the_new_name_without_undoing_review(live: Sources, tmp_path: Path) -> None:
     live.tasks[21] = [box("yard.jpg", "car", 21)]
