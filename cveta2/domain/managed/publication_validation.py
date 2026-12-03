@@ -14,6 +14,7 @@ from cveta2.domain.managed.classes import (
     canonical_labels,
     label_findings,
     missing_classes,
+    relabelled,
 )
 from cveta2.domain.managed.publication import PublicationChanges
 from cveta2.domain.managed.review import remember_review_repairs
@@ -90,13 +91,8 @@ def _merge_validation(
 
 def _canonicalize(original: pd.DataFrame, draft: PublicationDraft) -> tuple[pd.DataFrame, dict[int, str], list[Issue]]:
     """Write each resolved label as its class's current name and record the repair."""
-    working = original.copy()
     renamed = canonical_labels(original, draft.classes)
-    if renamed:
-        working["instance_label"] = working["instance_label"].astype(object)
-        column = list(working.columns).index("instance_label")
-        for position, name in renamed.items():
-            working.iloc[position, column] = name
+    working = relabelled(original, renamed)
     repairs = [
         Issue(
             code="class_canonicalized",

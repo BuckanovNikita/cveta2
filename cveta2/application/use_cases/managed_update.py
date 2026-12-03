@@ -7,7 +7,7 @@ import pandas as pd
 from cveta2.application.ports.managed_progress import CountedPhase
 from cveta2.application.ports.managed_sources import ManagedSourceReader
 from cveta2.application.use_cases.managed_fetch import extended_tables, fetch_source
-from cveta2.domain.class_registry import registry_differences
+from cveta2.domain.managed.classes import rewrite_labels
 from cveta2.domain.managed.merge import (
     DEFERRED_JOB_IDS,
     FetchOptions,
@@ -20,6 +20,7 @@ from cveta2.domain.managed.merge import (
     with_task_completion,
 )
 from cveta2.domain.managed.metadata import ManagedDatasetError, ManagedDefinition
+from cveta2.domain.managed.registry import registry_changes
 from cveta2.domain.managed.snapshot import (
     SNAPSHOT_VERSION,
     ExtendedTables,
@@ -218,10 +219,13 @@ class IncrementalFetch:
         self, sources: list[ObservedSource], rows: pd.DataFrame, tables: dict[str, pd.DataFrame]
     ) -> ManagedFetch:
         options = self.inputs.options
-        with self.phase("Чтение реестра классов"):
-            records = self.reader.fetch_registry(self.inputs.definition.api_url)
         saved = self.inputs.previous.classes
-        changes = registry_differences(saved.records, records)
+        with self.phase("Чтение реестра классов"):
+            # A retired number that the API returns again stops the update before any file is written.
+            classes = saved.refreshed(self.reader.fetch_registry(self.inputs.definition.api_url))
+        # Archives keep their source labels; only the merged rows take the current class names.
+        rows, relabelled = rewrite_labels(rows, classes)
+        changes = (*registry_changes(saved, classes), *relabelled)
         stage = "Снимок источников" + (" · " + "\n".join(changes) if changes else "")
         with self.phase(stage):
             snapshot = FetchSnapshot(
@@ -232,7 +236,7 @@ class IncrementalFetch:
                 sources=sources,
                 extended=ExtendedTables(raw=options.raw, save_tasks=options.save_tasks, archives=list(tables)),
             )
-        return ManagedFetch(rows, snapshot, saved.refreshed(records), tables)
+        return ManagedFetch(rows, snapshot, classes, tables)
 
     def run(self) -> ManagedFetch:
         """Keep reviewed rows of the winning task, including a reviewer's deliberate removal."""

@@ -508,19 +508,23 @@ def test_saved_classes_refresh_full_class_api_response_on_unchanged_sources(
     parent = initialize(tmp_path / "initial")
     initial = {"retired": False, "old_names": [], "is_empty": False}
     assert load_classes(parent.directory) == [{"api": removed, **initial}, {"api": entry, **initial}]
-    reviewed = {"retired": True, "old_names": ["Legacy"], "is_empty": True}
+    reviewed = {"retired": False, "old_names": ["Legacy"], "is_empty": True}
     saved = [{"api": removed, **initial}, {"api": dict(entry), **reviewed}]
     (parent.directory / "classes.yaml").write_text(yaml.safe_dump({"classes": saved}), encoding="utf-8")
     entry["name"] = "Renamed"
     response[:] = [added, entry]
     live.reads.clear()
     child = parent.update(output=tmp_path / "next")
-    assert load_classes(child.directory) == [{"api": added, **initial}, {"api": entry, **reviewed}]
+    assert load_classes(child.directory) == [
+        {"api": removed, "retired": True, "old_names": [], "is_empty": True},
+        {"api": added, **initial},
+        {"api": entry, **reviewed, "old_names": ["Legacy", "Unused"]},
+    ]
     assert live.reads == []
     assert calls == ["https://registry.example/classes"] * 2
     output = capsys.readouterr().err
     assert "#42 name: 'Unused' → 'Renamed'" in output
-    assert "#-1 − Removed" in output
+    assert "#-1 − Removed (retired)" in output
     assert "#0 + Added" in output
     assert load_classes(parent.directory) == saved
 

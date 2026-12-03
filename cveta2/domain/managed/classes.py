@@ -9,6 +9,7 @@ rows that remain publishable after every quarantine decision.
 
 from __future__ import annotations
 
+from collections import Counter
 from typing import TYPE_CHECKING
 
 from cveta2.domain.managed.registry import AmbiguousLabel, LabelResolver
@@ -83,14 +84,50 @@ def label_findings(frame: pd.DataFrame, classes: SavedClasses) -> tuple[Issue, .
     return tuple(issues)
 
 
+def _renames(frame: pd.DataFrame, classes: SavedClasses) -> Iterator[tuple[int, str, ClassExpectation, str]]:
+    """Yield the position, label, class and current name of each box whose label is not that name yet."""
+    resolver = LabelResolver(classes)
+    for position, label in _boxes(frame):
+        entry = resolver.identify(label)
+        if entry is None or isinstance(entry, AmbiguousLabel):
+            continue
+        canonical = resolver.canonical(label)
+        if canonical is not None and canonical != label:
+            yield position, label, entry, canonical
+
+
 def canonical_labels(frame: pd.DataFrame, classes: SavedClasses) -> dict[int, str]:
     """Return the positions of boxes whose label is to be written as the class's current name."""
-    resolver = LabelResolver(classes)
-    return {
-        position: canonical
-        for position, label in _boxes(frame)
-        if (canonical := resolver.canonical(label)) is not None and canonical != label
-    }
+    return {position: canonical for position, _, _, canonical in _renames(frame, classes)}
+
+
+def relabelled(frame: pd.DataFrame, labels: dict[int, str]) -> pd.DataFrame:
+    """Return a copy of the rows with the label at each position replaced."""
+    working = frame.copy()
+    if labels:
+        working["instance_label"] = working["instance_label"].astype(object)
+        column = list(working.columns).index("instance_label")
+        for position, name in labels.items():
+            working.iloc[position, column] = name
+    return working
+
+
+def rewrite_labels(frame: pd.DataFrame, classes: SavedClasses) -> tuple[pd.DataFrame, tuple[str, ...]]:
+    """Write each box label that identifies one class as the class's current name, as managed update does.
+
+    Ambiguous and unknown labels stay for image review. The input frame is returned
+    itself when no label changes. The report has one line per registry number and
+    former label, in registry and label order.
+    """
+    renames = list(_renames(frame, classes))
+    if not renames:
+        return frame, ()
+    counts = Counter((entry.api.number, label, canonical) for _, label, entry, canonical in renames)
+    report = tuple(
+        f"#{number} label {label!r} → {canonical!r} in {count} {'box' if count == 1 else 'boxes'}"
+        for (number, label, canonical), count in sorted(counts.items())
+    )
+    return relabelled(frame, {position: canonical for position, _, _, canonical in renames}), report
 
 
 def missing_classes(rows: pd.DataFrame, classes: SavedClasses) -> tuple[Issue, ...]:

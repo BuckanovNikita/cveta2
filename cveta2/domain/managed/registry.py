@@ -52,14 +52,56 @@ class SavedClasses(ManagedRecord):
         return [entry.api for entry in self.classes]
 
     def refreshed(self, records: Sequence[ApiClass]) -> Self:
-        """Take the current API records, carrying the saved choices of each surviving number."""
+        """Take the current API records by registry number for a managed update.
+
+        A surviving number gets the returned record and keeps the reviewer's
+        ``is_empty``; a rename adds the former name to ``old_names``. A new number
+        starts active with ``is_empty: false``. A number the API no longer returns
+        keeps its last record and history, and is retired with ``is_empty: true`` the
+        first time; a number already retired stays exactly as saved.
+        """
+        returned = {record.number: record for record in _distinct(records)}
         saved = {entry.api.number: entry for entry in self.classes}
-        return type(self)(
-            classes=[
-                saved[record.number].model_copy(update={"api": record}) if record.number in saved else _initial(record)
-                for record in _distinct(records)
-            ]
-        )
+        if returning := [number for number, entry in saved.items() if entry.retired and number in returned]:
+            raise _returned_retired(returning)
+        current = [
+            _survivor(saved[number], record) if number in saved else _initial(record)
+            for number, record in returned.items()
+        ]
+        absent = [_retire(entry) for number, entry in saved.items() if number not in returned]
+        return type(self)(classes=[*current, *absent])
+
+
+def registry_changes(before: SavedClasses, after: SavedClasses) -> tuple[str, ...]:
+    """Describe what a refresh changed, by registry number: additions, API field changes and retirements.
+
+    A number retired before the refresh stays silent while the API keeps omitting it.
+    """
+    old = {entry.api.number: entry for entry in before.classes}
+    changes: list[str] = []
+    for entry in after.classes:
+        number, previous = entry.api.number, old.get(entry.api.number)
+        if previous is None:
+            changes.append(f"#{number} + {entry.api.name}")
+        elif entry.retired and not previous.retired:
+            changes.append(f"#{number} − {entry.api.name} (retired)")
+        elif not entry.retired:
+            changes.extend(_field_changes(number, previous.api, entry.api))
+    return tuple(changes)
+
+
+def _field_changes(number: int, before: ApiClass, after: ApiClass) -> list[str]:
+    left = before.model_dump(mode="json", exclude_unset=True)
+    right = after.model_dump(mode="json", exclude_unset=True)
+    changes = []
+    for key in sorted(left.keys() | right.keys()):
+        if key not in left:
+            changes.append(f"#{number} + {key}={right[key]!r}")
+        elif key not in right:
+            changes.append(f"#{number} − {key}={left[key]!r}")
+        elif left[key] != right[key]:
+            changes.append(f"#{number} {key}: {left[key]!r} → {right[key]!r}")
+    return changes
 
 
 @dataclass(frozen=True)
@@ -120,5 +162,28 @@ def _distinct(records: Sequence[ApiClass]) -> Sequence[ApiClass]:
     return records
 
 
+def _returned_retired(numbers: Sequence[int]) -> ManagedDatasetError:
+    """Name the numbers whose conflict the reviewer resolves by editing ``classes.yaml``."""
+    noun = "registry number" if len(numbers) == 1 else "registry numbers"
+    return ManagedDatasetError(
+        f"The class API returned {noun} {', '.join(map(str, numbers))} again, "
+        "which classes.yaml of the input records as retired. Resolve each conflict by hand: "
+        "set retired: false to resume the class with its history and review its is_empty, "
+        "or remove its entry to start it as a new class. Then run the update again."
+    )
+
+
 def _initial(record: ApiClass) -> ClassExpectation:
     return ClassExpectation(api=record, retired=False, old_names=[], is_empty=False)
+
+
+def _survivor(entry: ClassExpectation, record: ApiClass) -> ClassExpectation:
+    """Replace the API record and add the name it replaces to the history, which never holds the current name."""
+    history = [*entry.old_names, entry.api.name]
+    old_names = [name for name in dict.fromkeys(history) if name != record.name]
+    return entry.model_copy(update={"api": record, "old_names": old_names})
+
+
+def _retire(entry: ClassExpectation) -> ClassExpectation:
+    """Expect no box of a class the API stopped returning, unless an earlier update already retired it."""
+    return entry if entry.retired else entry.model_copy(update={"retired": True, "is_empty": True})
