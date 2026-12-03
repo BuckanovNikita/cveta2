@@ -23,7 +23,7 @@ from cveta2.interfaces.cli import main
 from tests.integration.test_e2e import _two_job_task_with_boxes
 from tests.integration.test_live_shared_cache import _configure, _oracle, _OwnProjects
 from tests.integration.test_upload import IMAGE_NAMES, _coco8_search_dirs, _get_project_and_storage
-from tests.managed.layout import ROOT_FILES
+from tests.managed.layout import ROOT_FILES, expect_only_used_classes
 
 
 @dataclass(frozen=True)
@@ -123,6 +123,7 @@ def _first_fetch(directory: Path, fixture: Scenario) -> ManagedDataset:
     for source in fixture.sources:
         args.extend(("--source", source))
     main(args)
+    expect_only_used_classes(directory)
     return ManagedDataset.open(directory)
 
 
@@ -169,7 +170,7 @@ def test_managed_dataset_lifecycle(tmp_path: Path, scenario: Scenario) -> None:
     pd.testing.assert_frame_equal(rows, refreshed_rows)
 
     checked_out = _publish_and_get(dataset, tmp_path / "checkout")
-    assert checked_out.metadata.classes
+    assert (checked_out.directory / "classes.yaml").read_bytes() == (dataset.directory / "classes.yaml").read_bytes()
     assert checked_out.metadata.clearml.output_uri == f"s3://{os.environ['MINIO_BUCKET']}/.managed-versions"
 
     _publish_child(checked_out, tmp_path, scenario.reference)

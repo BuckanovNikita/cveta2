@@ -41,10 +41,10 @@ class _Registry:
     url: str
     document: Path
 
-    def rename(self, old: str) -> str:
+    def rename(self, old: str, new: str | None = None) -> str:
         records = json.loads(self.document.read_bytes())
         match = next(record for record in records if record["name"] == old)
-        match["name"] = f"{old}-renamed"
+        match["name"] = new or f"{old}-renamed"
         self.document.write_text(json.dumps(records))
         return str(match["name"])
 
@@ -90,7 +90,10 @@ def _same_payload(parent: ManagedDataset, staged: ManagedDataset) -> bool:
     current = read_snapshot(staged.directory)
     return (
         parent.metadata == staged.metadata
-        and (parent.directory / "dataset.csv").read_bytes() == (staged.directory / "dataset.csv").read_bytes()
+        and all(
+            (parent.directory / name).read_bytes() == (staged.directory / name).read_bytes()
+            for name in ("dataset.csv", "classes.yaml")
+        )
         and prior.same_source_history(current)
         and all(
             (parent.directory / path).read_bytes() == (staged.directory / path).read_bytes()
@@ -229,19 +232,17 @@ def run_repeat_cycles(root: Path, fixture: Scenario, patch: pytest.MonkeyPatch) 
         moved = cycle.update("job-only", fetched={fixture.tasks[0]}, objects=[])
         assert cycle.assess(moved)[0] == "published"
         assert (cycle.parent.directory / "dataset.csv").read_bytes() == initial_rows
-        classes = cycle.parent.metadata.classes
-        assert classes is not None
-        number, empty = next((key, entry) for key, entry in classes.items() if entry.is_empty)
-        renamed = registry.rename(empty.name)
+        empty = [entry.api for entry in read_classes(cycle.parent.directory).classes if entry.is_empty]
+        renamed = registry.rename(empty[0].name)
         changed = cycle.update("class-only", fetched=set(), objects=[])
-        previous = read_classes(cycle.parent.directory).records
         refreshed = read_classes(changed.directory).records
-        assert next(row.name for row in previous if row.number == int(number)) == empty.name
-        assert next(row.name for row in refreshed if row.number == int(number)) == renamed
+        assert next(row.name for row in refreshed if row.number == empty[0].number) == renamed
+        reviewed = (changed.directory / "classes.yaml").read_bytes()
+        # Publication uses the saved registry: a later live rename reaches no version until the next update.
+        live_only = registry.rename(empty[1].name)
         assert cycle.assess(changed)[0] == "published"
-        current = cycle.parent.metadata.classes
-        assert current is not None
-        assert current[number].name == renamed
+        assert (cycle.parent.directory / "classes.yaml").read_bytes() == reviewed
+        registry.rename(live_only, empty[1].name)
         assert (cycle.parent.directory / "dataset.csv").read_bytes() == initial_rows
         assert cycle.assess(cycle.update("no-second-change", fetched=set(), objects=[]))[0] == "unchanged"
         _check_quarantines(cycle)
