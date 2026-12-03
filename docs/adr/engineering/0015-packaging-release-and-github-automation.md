@@ -8,7 +8,7 @@ The package supplies the version and CLI entry point. The wheel ships the packag
 
 ## Release trigger
 
-Semantic-release is the repository’s only GitHub Actions job. Closing a merged PR into main triggers a serialized job on main with full history. Semantic-release uses Conventional Commits to determine the package version, changelog and Git tag. The workflow runs with `--no-vcs-release` and ends without publishing a wheel to a registry. Release workflow (`.github/workflows/release.yml`) · Versioning rules (`pyproject.toml`)
+Semantic-release is the repository’s only GitHub Actions job. A push to main, which is how a merged PR arrives, triggers a serialized job on main with full history. The deploy-key push of the release commit starts the job again; it ends before semantic-release when the subject of the tip of main starts with `chore(release): `. The trigger is not `pull_request_target`, which GitHub blocks on public repositories unless an Actions policy allows it. Semantic-release uses Conventional Commits to determine the package version, changelog and Git tag. The workflow runs with `--no-vcs-release` and ends without publishing a wheel to a registry. Release workflow (`.github/workflows/release.yml`) · Versioning rules (`pyproject.toml`)
 
 ## Main protection
 
