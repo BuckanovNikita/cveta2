@@ -370,6 +370,21 @@ def test_a_cache_directory_or_unknown_cache_setting_is_refused(tmp_path: Path, b
         build(tmp_path / "images")
 
 
+@pytest.mark.filterwarnings("ignore:Pydantic serializer warnings:UserWarning")
+def test_save_refuses_an_unvalidated_cache_directory_entry(tmp_path: Path) -> None:
+    """A raw mapping assigned into ``projects`` skips validation, so ``save`` refuses its extra key."""
+    team = shared(tmp_path / "team.yaml")
+    cfg = personal(tmp_path / "personal.yaml", team)
+    before = cfg.read_bytes(), team.read_bytes()
+    cache = CacheConfig.load(cfg)
+    cache.projects["main"] = {"ignored_prefix": "raw/", "tasks_root": str(tmp_path / "tasks")}  # type: ignore[assignment]
+
+    with pytest.raises(ConfigurationError, match="global cache_folders"):
+        cache.save(cfg)
+
+    assert (cfg.read_bytes(), team.read_bytes()) == before
+
+
 def test_cache_policy_round_trip_through_the_team_file(tmp_path: Path) -> None:
     """Strict cache models still load, edit and save the team-owned cache policy."""
     team = shared(tmp_path / "team.yaml")

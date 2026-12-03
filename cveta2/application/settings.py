@@ -11,7 +11,7 @@ def _none_if_falsy(value: object) -> object:
 
 
 class CacheProjectSettings(BaseModel):
-    """Team-owned cache policy of one project; an unknown keyword is refused.
+    """Team-owned cache policy of one project; validation refuses an unknown keyword.
 
     ``ignored_prefix`` is the leading part of S3 keys stripped on local
     save (the remainder keeps its subfolders).  ``task_cache_s3`` points the
