@@ -6,7 +6,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from cveta2.domain.bundle.models import DatasetMetadata, ImageRoots
+from cveta2.domain.bundle.models import DatasetMetadata, ImageRoots, refuse_url_roots
 from cveta2.domain.bundle.preparation import PrepareOptions
 from cveta2.domain.configuration.models import PublicationSettings
 from cveta2.domain.storage import CloudStorageInfo
@@ -92,10 +92,16 @@ def resolve_preparation(
     draft: DatasetDraft | None,
     parent: DatasetMetadata | None,
 ) -> ResolvedPreparation:
-    """Pick each value from the flag, else the draft, else (``api_url`` and roots only) the parent."""
+    """Pick each value from the flag, else the draft, else (``api_url`` and roots only) the parent.
+
+    A local root of the flags or the draft shaped like a URL is refused here,
+    where its origin is still known.
+    """
     destination = draft.clearml if draft is not None else None
     draft_roots = draft.images if draft is not None and draft.images is not None else ImageRoots()
     parent_roots = parent.images if parent is not None else ImageRoots()
+    refuse_url_roots(options.local_roots, "--local-root")
+    refuse_url_roots(draft_roots.local_root, "draft images.local_root")
     marks = dict.fromkeys(draft.empty_classes or [], True) if draft is not None else {}
     marks.update(options.class_empty)
     return ResolvedPreparation(

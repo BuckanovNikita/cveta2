@@ -208,3 +208,32 @@ def test_trace_tasks_never_raises_on_the_clean_frame(clean: pd.DataFrame) -> Non
     traced = trace_tasks(tables(frame((3, "a", True))), clean)
     assert traced.untraced_rows == len(clean)
     assert traced.manifest.included == []
+
+
+SECRET = "https://reader:hunter2@host/a.png"
+
+
+def _task_error(source: FetchTables) -> str:
+    with pytest.raises(UploadError) as caught:
+        derive_tasks(source, pd.DataFrame())
+    return str(caught.value)
+
+
+def test_invalid_task_id_is_named_by_source_and_row_without_its_value() -> None:
+    message = _task_error(tables(frame((1, "a", True), (SECRET, "b", True))))
+    assert message == "Invalid task_id in fetch evidence: dataset.csv, row 3"
+
+
+def test_invalid_task_id_row_counts_the_dropped_deletion_markers() -> None:
+    in_progress = pd.DataFrame(
+        [(1, "a", True, "deleted"), ("password: hunter2", "b", False, "box")],
+        columns=["task_id", "image_name", "task_completed", "instance_shape"],
+    )
+    message = _task_error(tables(frame((1, "a", True)), in_progress=in_progress))
+    assert message == "Invalid task_id in fetch evidence: in_progress.csv, row 3"
+
+
+def test_untraceable_rows_with_invalid_task_id_are_still_counted() -> None:
+    traced = trace_tasks(tables(frame((1, "a", True))), frame((SECRET, "a", True), (1, "a", True)))
+    assert traced.manifest.included == [1]
+    assert traced.untraced_rows == 1

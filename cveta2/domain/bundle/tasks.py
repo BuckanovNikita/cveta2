@@ -19,10 +19,11 @@ class _Evidence:
     explicitly_completed: bool
 
 
-def _task_id(value: object) -> int:
+def _task_id(value: object) -> int | None:
+    """Parse a task ID; ``None`` when *value* is not one."""
     parsed = number(value)
     if parsed is None or not integer(value) or parsed < 0:
-        raise UploadError(f"Invalid task_id in fetch evidence: {value!r}")
+        return None
     # Decimal preserves lexical integers beyond binary floating-point precision.
     return int(Decimal(str(value)))
 
@@ -37,7 +38,11 @@ def _finished(explicit: object, stage: object, state: object) -> bool:
     return False
 
 
-def _evidence(frame: pd.DataFrame, *, deleted: bool = False) -> list[_Evidence]:
+def _evidence(frame: pd.DataFrame, source: str, *, deleted: bool = False) -> list[_Evidence]:
+    """Read the rows of *source*; a refused ``task_id`` is named by source and row, never printed.
+
+    The row counts the header and the rows already dropped from *frame*: its index is kept.
+    """
     if frame.empty:
         return []
     required = {"task_id", "image_name"}
@@ -45,13 +50,16 @@ def _evidence(frame: pd.DataFrame, *, deleted: bool = False) -> list[_Evidence]:
     if missing:
         raise UploadError(f"Fetch evidence lacks required columns: {sorted(missing)}")
     evidence: list[_Evidence] = []
-    for row in frame.to_dict(orient="records"):
+    for index, row in zip(frame.index, frame.to_dict(orient="records"), strict=True):
         image = row["image_name"]
         if not isinstance(image, str) or not image:
             raise UploadError("Fetch evidence image_name must be a nonempty string")
+        task_id = _task_id(row["task_id"])
+        if task_id is None:
+            raise UploadError(f"Invalid task_id in fetch evidence: {source}, row {index + 2}")
         evidence.append(
             _Evidence(
-                _task_id(row["task_id"]),
+                task_id,
                 image,
                 _finished(
                     row.get("task_completed"),
@@ -93,12 +101,8 @@ def _traced_pairs(frame: pd.DataFrame) -> list[tuple[int, str] | None]:
         return [None] * len(frame)
     pairs: list[tuple[int, str] | None] = []
     for task, image in zip(frame["task_id"].tolist(), frame["image_name"].tolist(), strict=True):
-        try:
-            task_id = _task_id(task)
-        except UploadError:
-            pairs.append(None)
-            continue
-        pairs.append((task_id, image) if isinstance(image, str) and image else None)
+        task_id = _task_id(task)
+        pairs.append((task_id, image) if task_id is not None and isinstance(image, str) and image else None)
     return pairs
 
 
@@ -123,13 +127,13 @@ def trace_tasks(tables: FetchTables, frame: pd.DataFrame) -> TracedTasks:
     the entire task. Higher completed annotations and higher deletions supersede
     images independently of subsequent validation rejection.
     """
-    dataset = _evidence(tables.dataset)
-    in_progress = _evidence(_without_deletion_markers(tables.in_progress))
+    dataset = _evidence(tables.dataset, "dataset.csv")
+    in_progress = _evidence(_without_deletion_markers(tables.in_progress), "in_progress.csv")
     evidence = [
         *dataset,
-        *_evidence(tables.obsolete),
+        *_evidence(tables.obsolete, "obsolete.csv"),
         *in_progress,
-        *_evidence(tables.deleted, deleted=True),
+        *_evidence(tables.deleted, "deleted.csv", deleted=True),
     ]
     completed = {row.task_id for row in evidence if row.completed}
     completed.difference_update(row.task_id for row in evidence if not row.completed)

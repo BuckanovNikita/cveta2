@@ -1,5 +1,6 @@
 """Bundle policy regression contracts."""
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -370,3 +371,22 @@ def test_validate_bundle_does_not_check_class_coverage(tmp_path: Path, *, allow_
     assert missing_active_classes(frame, coverage_metadata()) == ("cup",)
     bundle = validate_bundle(frame, coverage_metadata(), tmp_path, allow_empty_split=allow_empty_split)
     assert bundle.blockers == ()
+
+
+@pytest.mark.parametrize(
+    "value", ["https://reader:hunter2@host/a.png", "s3://reader:hunter2@bucket/a.png", "reader:hunter2@host/a.png", 5]
+)
+def test_url_shaped_or_non_string_image_path_is_named_by_row(tmp_path: Path, value: object) -> None:
+    rows = [row(tmp_path, "train.png"), {**row(tmp_path, "val.png", "val"), "image_path": value}]
+    with pytest.raises(UploadError) as caught:
+        validate_bundle(pd.DataFrame(rows, index=[7, 7]), metadata(), tmp_path)
+    message = str(caught.value)
+    assert "image_path, row 3" in message
+    assert "hunter2" not in message
+    assert repr(value) not in message
+
+
+def test_relative_image_path_is_printed(tmp_path: Path) -> None:
+    value = {**row(tmp_path, "train.png"), "image_path": "images/train.png"}
+    with pytest.raises(UploadError, match=re.escape("'images/train.png'")):
+        validate_bundle(pd.DataFrame([value]), metadata(), tmp_path)

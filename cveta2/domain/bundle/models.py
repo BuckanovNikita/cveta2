@@ -1,8 +1,9 @@
 """Typed dataset bundle, policy and orchestration records."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
-from pathlib import Path
-from typing import Literal
+from pathlib import Path, PurePath
+from typing import Literal, TypeGuard
 from urllib.parse import urlsplit
 
 import pandas as pd
@@ -10,13 +11,46 @@ from detection_dataset_contract import SCHEMA_VERSION
 from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
 
 from cveta2.domain.class_registry import ApiClass as ApiClass  # noqa: PLC0414 - preserve the existing model import.
-from cveta2.domain.configuration.models import ClearMLDestination, has_url_userinfo
+from cveta2.domain.configuration.models import ClearMLDestination, has_url_userinfo, is_url_root, looks_like_url
 from cveta2.domain.errors import Cveta2Error
 from cveta2.domain.verification.models import ValidationResult
 
 
 class UploadError(Cveta2Error):
     """An actionable input, configuration or publication failure."""
+
+
+URL_ROOT_REFUSAL = "Local root must be a directory path, not a URL"
+"""The refusal of a local root that is a URL: any ``://``, or a network path with userinfo."""
+
+
+def is_local_image_path(value: object) -> TypeGuard[str]:
+    """Say whether an ``image_path`` cell is an absolute local path that may be printed and looked at."""
+    return (
+        isinstance(value, str)
+        and bool(value)
+        and "\x00" not in value
+        and PurePath(value).is_absolute()
+        and not looks_like_url(value)
+    )
+
+
+def image_path_error(value: object, row: int) -> UploadError:
+    """Refuse an ``image_path`` cell that is not an absolute local path.
+
+    A local path is printed: it finds the row faster than its number. A cell
+    that is not a string or looks like a URL may hold a secret, so it is named
+    by *row* (counted with the header) instead.
+    """
+    shown = repr(value) if isinstance(value, str) and not looks_like_url(value) else f"image_path, row {row}"
+    return UploadError(f"Upload image_path must be an absolute local path: {shown}")
+
+
+def refuse_url_roots(roots: Sequence[str], where: str) -> None:
+    """Refuse a local root that is a URL, naming its entry in *where*; the value may hold a secret."""
+    for entry, root in enumerate(roots, 1):
+        if is_url_root(root):
+            raise UploadError(f"{URL_ROOT_REFUSAL}: {where} entry {entry}")
 
 
 class MissingImageFilesError(UploadError):

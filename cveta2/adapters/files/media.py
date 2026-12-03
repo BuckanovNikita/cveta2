@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from PIL import Image, UnidentifiedImageError
 
+from cveta2.domain.configuration.models import looks_like_url
 from cveta2.domain.verification.cells import is_missing
 from cveta2.domain.verification.models import (
     Issue,
@@ -55,14 +56,13 @@ def read_image_details(source: Path | BinaryIO) -> tuple[tuple[int, int], str | 
         return (width, height), image.format
 
 
-def _read_details(
-    path: Path,
-    read_image: ImageReader,
-) -> tuple[tuple[int, int] | None, str | None, str | None, str | None]:
+type _Details = tuple[tuple[int, int] | None, str | None, Exception | None]
+_HIDDEN_PATH = "image_path is not printed: it looks like a URL"
+
+
+def _read_details(path: Path, read_image: ImageReader) -> _Details:
     try:
         size, image_format = read_image(path)
-    except FileNotFoundError as error:
-        return None, None, "media_missing", f"Image does not exist: {path}: {error}"
     except (
         OSError,
         UnidentifiedImageError,
@@ -70,10 +70,30 @@ def _read_details(
         ValueError,
         SyntaxError,
     ) as error:
-        return None, None, "media_unreadable", f"Cannot read image {path}: {error}"
-
+        return None, None, error
     else:
-        return size, image_format, None, None
+        return size, image_format, None
+
+
+def _media_issue(path: Path, error: Exception, *, hidden: bool) -> tuple[str, str]:
+    """Code and message of an image that cannot be read.
+
+    A path resolved from a URL-shaped cell may hold a secret; the OS error
+    repeats the path, so only the error's class is named then.
+    """
+    missing = isinstance(error, FileNotFoundError)
+    code = "media_missing" if missing else "media_unreadable"
+    if hidden:
+        lead = "Image does not exist" if missing else "Cannot read image"
+        return code, f"{lead} ({_HIDDEN_PATH}): {type(error).__name__}"
+    return code, f"Image does not exist: {path}: {error}" if missing else f"Cannot read image {path}: {error}"
+
+
+def _url_shaped_source(value: object, options: ValidationOptions) -> bool:
+    """Whether the path of a row comes from a URL-shaped cell, or from a URL-shaped image root for an empty cell."""
+    if isinstance(value, (str, Path)) and str(value):
+        return looks_like_url(str(value))
+    return options.image_root is not None and looks_like_url(str(options.image_root))
 
 
 def inspect_images(
@@ -85,7 +105,7 @@ def inspect_images(
 ) -> MediaInspection:
     """Resolve every row and inspect each canonical file once when requested."""
     facts: list[MediaRowFact] = []
-    cache: dict[Path, tuple[tuple[int, int] | None, str | None, str | None, str | None]] = {}
+    cache: dict[Path, _Details] = {}
     if not frame.columns.is_unique or "image_name" not in frame:
         return MediaInspection()
     for position, row in enumerate(frame.to_dict(orient="records")):
@@ -93,6 +113,7 @@ def inspect_images(
         value = row.get("image_path")
         issues: list[Issue] = []
         path = None
+        hidden = _url_shaped_source(value, options)
         try:
             path = resolve_image_path(str(name), value, options)
             if path is None and not is_missing(value):
@@ -117,7 +138,11 @@ def inspect_images(
             issues.append(
                 Issue(
                     code="invalid_local_path",
-                    message=f"Cannot resolve local image path: {error}",
+                    message=(
+                        f"Cannot resolve local image path ({_HIDDEN_PATH}): {type(error).__name__}"
+                        if hidden
+                        else f"Cannot resolve local image path: {error}"
+                    ),
                     row_position=position,
                     columns=("image_path",),
                 )
@@ -138,8 +163,9 @@ def inspect_images(
             else:
                 if path not in cache:
                     cache[path] = _read_details(path, read_image)
-                size, image_format, code, message = cache[path]
-                if code is not None and message is not None:
+                size, image_format, failure = cache[path]
+                if failure is not None:
+                    code, message = _media_issue(path, failure, hidden=hidden)
                     issues.append(
                         Issue(
                             code=code,
