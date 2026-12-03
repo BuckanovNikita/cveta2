@@ -14,7 +14,8 @@ from cveta2.domain.class_registry import ApiClass
 from cveta2.domain.managed.metadata import ManagedDatasetError
 from cveta2.interfaces.cli import main
 from tests.managed.layout import ROOT_FILES, load_classes
-from tests.managed.test_init import FIRST, SECOND, Sources, box, initialize
+from tests.managed.test_init import FIRST, SECOND, Sources, initialize
+from tests.managed.test_init import box as tiny_box
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -33,6 +34,11 @@ def live(monkeypatch: pytest.MonkeyPatch) -> Sources:
     serve(reader, _api(7, "car"), _api(8, "bus"))
     monkeypatch.setattr("cveta2.composition.managed_sources.open_sources", lambda: nullcontext(reader))
     return reader
+
+
+def box(image: str, label: str, task: int | None = None) -> dict[str, object]:
+    """Build a fixture box large enough to train on, so it counts for its class as publication would."""
+    return {**tiny_box(image, label, task), "bbox_x_br": 13, "bbox_y_br": 14}
 
 
 def apart(row: dict[str, object]) -> dict[str, object]:

@@ -18,7 +18,7 @@ from cveta2.domain.managed.classes import (
 )
 from cveta2.domain.managed.publication import PublicationChanges
 from cveta2.domain.managed.review import remember_review_repairs
-from cveta2.domain.verification.models import Issue
+from cveta2.domain.verification.models import Issue, ValidationOptions
 from cveta2.domain.verification.schema import schema_issues
 from cveta2.domain.verification.validation import validate_dataframe
 
@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     import pandas as pd
 
     from cveta2.domain.managed.publication import PublicationDraft, PublicationMedia, PublicationParent
+    from cveta2.domain.managed.registry import SavedClasses
     from cveta2.domain.verification.models import ValidationResult
 
 _SPLITS = frozenset({"train", "val", "test"})
@@ -57,18 +58,29 @@ def _source_issues(frame: pd.DataFrame) -> list[Issue]:
     return issues
 
 
+def _quarantine_findings(original: pd.DataFrame, classes: SavedClasses) -> list[Issue]:
+    """Collect the managed findings whose error sends the row's whole image to review."""
+    return [*_source_issues(original), *label_findings(original, classes)]
+
+
+def _surviving(original: pd.DataFrame, positions: tuple[int, ...], findings: list[Issue]) -> list[tuple[int, int]]:
+    """Keep each training-clean row, as (offset, position), whose image no managed finding sends to review.
+
+    Training validation has already decided which errors reject only their own row
+    (a duplicate) and which reject the row's whole image; a managed finding always
+    rejects the whole image.
+    """
+    names = original["image_name"].tolist()
+    rejected = {
+        names[issue.row_position] for issue in findings if issue.severity == "error" and issue.row_position is not None
+    }
+    return [(offset, position) for offset, position in enumerate(positions) if names[position] not in rejected]
+
+
 def _merge_validation(
     original: pd.DataFrame, training: ValidationResult, source: list[Issue], media: PublicationMedia
 ) -> ValidationResult:
-    names = original["image_name"].tolist()
-    rejected = {
-        names[issue.row_position] for issue in source if issue.severity == "error" and issue.row_position is not None
-    }
-    remaining = [
-        (offset, position)
-        for offset, position in enumerate(training.clean_row_positions)
-        if names[position] not in rejected
-    ]
+    remaining = _surviving(original, training.clean_row_positions, source)
     positions = tuple(position for _, position in remaining)
     clean = training.clean.iloc[[offset for offset, _ in remaining]].copy()
     clean["image_path"] = [media.paths[position] for position in positions]
@@ -120,8 +132,7 @@ def validate_annotations(draft: PublicationDraft, media: PublicationMedia) -> Va
     class needs a box among the cleaned rows; a missing one is a dataset-level error.
     """
     original = draft.annotations
-    source = _source_issues(original)
-    if any(issue.row_position is None for issue in source):
+    if any(issue.row_position is None for issue in _source_issues(original)):
         return validate_dataframe(original)
     working, renamed, canonicalized = _canonicalize(original, draft)
     working["image_path"] = [
@@ -129,7 +140,7 @@ def validate_annotations(draft: PublicationDraft, media: PublicationMedia) -> Va
     ]
     metadata = DatasetMetadata(api_url=draft.definition.api_url, classes=_accepted_labels(working))
     training = validate_bundle(working, metadata, inspection=media.inspection, allow_empty_split=True)
-    findings = [*source, *label_findings(original, draft.classes), *canonicalized]
+    findings = [*_quarantine_findings(original, draft.classes), *canonicalized]
     validation = _merge_validation(original, training.result, findings, media)
     repaired = {position: cells.copy() for position, cells in validation.repaired_cells.items()}
     for position, name in renamed.items():
@@ -140,6 +151,33 @@ def validate_annotations(draft: PublicationDraft, media: PublicationMedia) -> Va
         validation = replace(validation, issues=(*missing, *validation.issues))
     validation = replace(validation, repaired_cells=repaired)
     return remember_review_repairs(original, validation, media.inspection)
+
+
+def publishable_rows(original: pd.DataFrame, classes: SavedClasses) -> pd.DataFrame | None:
+    """Return the rows publication would keep, decided without image files, or ``None`` after a structural error.
+
+    This is ``validate_annotations`` without the image inspection: the same managed
+    findings quarantine whole images and the same training profile decides which
+    other errors reject a row or its image, with the declared image dimensions in
+    place of measured ones. Offline verification counts required classes on these
+    rows. A finding that needs the image itself (an unreadable file, a format or
+    size the training consumer refuses, dimensions that disagree with the file)
+    cannot be decided here, so such rows still count.
+    """
+    findings = _quarantine_findings(original, classes)
+    if any(issue.row_position is None for issue in findings):
+        return None
+    working = relabelled(original, canonical_labels(original, classes))
+    working["image_path"] = [f"/.cveta2-external/{position}" for position in range(len(original))]
+    training = validate_dataframe(
+        working,
+        profile="clearml-yolo",
+        options=ValidationOptions(check_images=False, emit_warnings=False),
+        allow_empty_split=True,
+    )
+    if training.structural_errors:
+        return None
+    return working.iloc[[position for _, position in _surviving(original, training.clean_row_positions, findings)]]
 
 
 def publication_changes(

@@ -14,6 +14,7 @@ import pytest
 import yaml
 
 from cveta2 import CSV_COLUMNS
+from cveta2.adapters.files.managed import verify_version
 from cveta2.adapters.files.managed_archives import PARTITION_ARCHIVES, write_extended_csv
 from cveta2.adapters.files.managed_publication import read_publication_draft, write_publication_preview
 from cveta2.adapters.files.managed_publish_state import LocalPublishState
@@ -36,7 +37,9 @@ _CAR = {"id": 41, "number": 7, "name": "car", "threshold": 0.5}
 _BUS = {"id": 42, "number": 8, "name": "bus", "threshold": 0.5}
 
 
-def _row(image: str, split: str, label: str = "", box: tuple[int, int, int, int] | None = None) -> dict[str, Any]:
+def _row(
+    image: str, split: str, label: str = "", box: tuple[float, float, float, float] | None = None
+) -> dict[str, Any]:
     left, top, right, bottom = box or (None, None, None, None)
     return {
         "image_name": image,
@@ -257,3 +260,33 @@ def test_a_historical_label_is_published_as_the_current_name_and_ambiguity_goes_
     published = pd.read_csv(preview.preview_directory / "dataset.csv", keep_default_na=False)
     assert list(published["instance_label"]) == ["car", ""]
     assert (preview.preview_directory / "classes.yaml").read_bytes() == reviewed
+
+
+_ONLY_CAR = (2, 2, 30, 30)
+
+
+@pytest.mark.parametrize(
+    ("siblings", "missing"),
+    [
+        pytest.param([_ONLY_CAR], [], id="exact-duplicate-row"),
+        pytest.param([(2.1, 2, 30, 30)], [], id="high-iou-duplicate"),
+        pytest.param([(-2, 2, 12, 12)], [], id="clipped-overflow"),
+        pytest.param([(14, 2, 6, 12)], ["class 7 'car'"], id="malformed-sibling"),
+    ],
+)
+def test_offline_verify_and_publication_count_the_same_surviving_boxes(
+    tmp_path: Path, siblings: list[tuple[float, float, float, float]], missing: list[str]
+) -> None:
+    rows = [_row("train.jpg", "train", "car", _ONLY_CAR)]
+    rows += [_row("train.jpg", "train", "car", box) for box in siblings]
+    directory = _draft(tmp_path / "draft", [*rows, _row("val.jpg", "val")])
+
+    offline = verify_version(directory)
+    preview = _preview(directory)
+
+    assert preview.validation is not None
+    published = [issue.message for issue in preview.validation.issues if issue.code == "missing_class"]
+    local = [issue.message for issue in offline.findings if issue.code == "missing_class"]
+    assert local == published
+    assert [name for name in missing if any(name in message for message in local)] == missing
+    assert len(local) == len(missing)

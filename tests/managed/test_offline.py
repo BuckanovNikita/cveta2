@@ -380,3 +380,33 @@ def test_a_box_that_publication_would_clip_still_counts_for_its_class(payload: P
     codes = {issue.code for issue in result.findings}
     assert "negative_coordinate" in codes
     assert "missing_class" not in codes
+
+
+def test_a_structural_csv_error_is_not_buried_under_missing_classes(payload: Path) -> None:
+    rows = pd.read_csv(payload / "dataset.csv")
+    rows.drop(columns="instance_label").to_csv(payload / "dataset.csv", index=False)
+
+    result = ManagedDataset.open(payload).verify()
+
+    assert not result.ready
+    codes = {issue.code for issue in result.findings}
+    assert "missing_class" not in codes
+    assert codes & {"missing_column", "missing_columns"}, codes
+
+
+def test_an_unknown_source_task_does_not_hide_its_box_from_the_class_count(payload: Path) -> None:
+    source = {"type": "cvat-project", "project_id": 7}
+    definition = yaml.safe_load((payload / "dataset.yaml").read_bytes())
+    definition["sources"] = [source]
+    (payload / "dataset.yaml").write_text(yaml.safe_dump(definition, allow_unicode=True), encoding="utf-8")
+    snapshot = load_fetch(payload)
+    snapshot["sources"] = [
+        {**source, "host": "https://cvat.example", "organization": None, "ignored_task_ids": [], "tasks": []}
+    ]
+    save_fetch(payload, snapshot)
+
+    result = ManagedDataset.open(payload).verify()
+
+    codes = {issue.code for issue in result.findings}
+    assert "unknown_source_task" in codes
+    assert "missing_class" not in codes
