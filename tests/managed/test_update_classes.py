@@ -12,6 +12,7 @@ import yaml
 from cveta2 import ManagedDataset
 from cveta2.domain.class_registry import ApiClass
 from cveta2.domain.managed.metadata import ManagedDatasetError
+from cveta2.interfaces.cli import main
 from tests.managed.layout import ROOT_FILES, load_classes
 from tests.managed.test_init import FIRST, SECOND, Sources, box, initialize
 
@@ -89,6 +90,26 @@ def test_renaming_car_twice_rewrites_merged_labels_and_keeps_both_former_names(
     assert source_labels(sedan.directory) == {"car", "bus"}
     for name in ("classes.yaml", "dataset.csv"):
         assert (repeated.directory / name).read_bytes() == (sedan.directory / name).read_bytes()
+
+
+def test_the_update_command_prints_registry_changes_and_rewritten_labels(
+    live: Sources, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    dataset = initialize(tmp_path / "car")
+    serve(live, _api(7, "automobile"), _api(9, "van"))
+    capsys.readouterr()
+    main(["dataset", "update", "--from-dir", str(dataset.directory), "--output", str(tmp_path / "next")])
+    shown = capsys.readouterr().out
+    report = (
+        "Снимок источников · #7 name: 'car' → 'automobile'\n"
+        "#8 − bus (retired)\n"
+        "#9 + van\n"
+        "#7 label 'car' → 'automobile' in 3 boxes · 4/4 · finished"
+    )
+    assert report in shown
+    capsys.readouterr()
+    main(["dataset", "update", "--from-dir", str(tmp_path / "next"), "--output", str(tmp_path / "same")])
+    assert "Снимок источников" not in capsys.readouterr().out
 
 
 def review(directory: Path, is_empty: dict[int, bool]) -> None:

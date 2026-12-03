@@ -227,7 +227,10 @@ class IncrementalFetch:
         rows, relabelled = rewrite_labels(rows, classes)
         changes = (*registry_changes(saved, classes), *relabelled)
         stage = "Снимок источников" + (" · " + "\n".join(changes) if changes else "")
-        with self.phase(stage):
+        # Only a counted stage leaves a line in the command's output, so the changes are its count.
+        with self.phase(stage, len(changes) or None) as advance:
+            for _ in changes:
+                advance()
             snapshot = FetchSnapshot(
                 format="cveta2-managed-snapshot",
                 schema_version=SNAPSHOT_VERSION,
