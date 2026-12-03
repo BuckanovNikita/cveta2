@@ -1,7 +1,7 @@
 """The class registry saved with a generation and the presence expected of each number."""
 
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Annotated, Self
 
@@ -39,6 +39,9 @@ class SavedClasses(ManagedRecord):
         """Keep diffs stable across response reordering and require distinct numbers."""
         if len({entry.api.number for entry in value}) != len(value):
             raise ValueError("Duplicate registry number in classes")
+        if shared := _sharing_a_name(entry.api for entry in value if not entry.retired):
+            # No box label could identify either class, so every expectation of them would stay unmet.
+            raise ValueError(f"One name belongs to active classes {shared}; a name identifies one active class")
         return sorted(value, key=lambda entry: entry.api.number)
 
     @classmethod
@@ -156,9 +159,19 @@ class LabelResolver:
         return entry.api.name if self.identify(entry.api.name) is entry else label
 
 
+def _sharing_a_name(records: Iterable[ApiClass]) -> str:
+    """List the registry numbers whose records carry a name that another of them also carries."""
+    numbers: dict[str, list[int]] = defaultdict(list)
+    for record in records:
+        numbers[record.name].append(record.number)
+    return ", ".join(str(number) for group in numbers.values() if len(group) > 1 for number in sorted(group))
+
+
 def _distinct(records: Sequence[ApiClass]) -> Sequence[ApiClass]:
     if len({record.number for record in records}) != len(records):
         raise ManagedDatasetError("The class API returned one registry number more than once.")
+    if shared := _sharing_a_name(records):
+        raise ManagedDatasetError(f"The class API returned one class name for registry numbers {shared}.")
     return records
 
 

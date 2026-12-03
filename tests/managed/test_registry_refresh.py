@@ -174,3 +174,25 @@ def test_an_active_name_keeps_its_boxes_when_another_number_lists_it_as_history(
 
     assert rewritten is rows
     assert report == ()
+
+
+def test_one_name_returned_for_two_numbers_is_refused_before_anything_is_saved() -> None:
+    records = _records(_api(7, "car"), _api(8, "bus"), _api(12, "car"))
+
+    with pytest.raises(ManagedDatasetError) as initial:
+        SavedClasses.initial(records)
+    with pytest.raises(ManagedDatasetError) as refreshed:
+        _saved(_entry(_api(7, "car")), _entry(_api(8, "bus"))).refreshed(records)
+
+    for raised in (initial, refreshed):
+        assert "registry numbers 7, 12" in str(raised.value)
+        assert "car" not in str(raised.value)
+
+
+def test_saved_classes_refuse_two_active_entries_with_one_name_and_allow_a_retired_namesake() -> None:
+    with pytest.raises(ValueError, match="active classes 7, 12"):
+        _saved(_entry(_api(7, "car")), _entry(_api(12, "car")))
+
+    kept = _saved(_entry(_api(7, "car"), retired=True, empty=True), _entry(_api(12, "car")))
+
+    assert [entry.api.number for entry in kept.classes] == [7, 12]
