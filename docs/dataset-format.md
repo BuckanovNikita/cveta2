@@ -429,7 +429,7 @@ first-review/
 
 ### dataset.yaml
 
-Файл описывает [источники](../GLOSSARY.md#managed-datasets), назначение в ClearML и реестр классов. Ключ `format` отличает его от черновика `dataset.yaml` полной выгрузки и от `dataset.yaml` подготовленного датасета.
+Файл описывает [источники](../GLOSSARY.md#managed-datasets), назначение в ClearML и адрес API классов. Ключ `format` отличает его от черновика `dataset.yaml` полной выгрузки и от `dataset.yaml` подготовленного датасета.
 
 | Ключ | Тип | Обязательный | Значение |
 |---|---|---|---|
@@ -445,13 +445,10 @@ first-review/
 | `sources[].uri` | строка | для `s3-csv` | Один объект S3: `s3://bucket/key.csv`. Не префикс (без `/` в конце), без `?`, `#` и учётных данных. |
 | `images.local_root` | список строк | да | Абсолютные пути к каталогам кэша изображений, где лежат изображения строк `dataset.csv`; повторы запрещены. Команды заполняют список сами. |
 | `images.s3_root` | список строк | нет | В черновик этот ключ не пишется. [Предпросмотр публикации](../GLOSSARY.md#managed-datasets) переносит его из черновика или пишет пустой список. Команды `dataset` его не используют. |
-| `classes` | словарь | нет | Номер класса в реестре → `name` и `is_empty`. |
-| `classes.<номер>.name` | строка | да | Имя класса в реестре. У двух номеров не может быть одного имени. |
-| `classes.<номер>.is_empty` | логический | да | `true`, если в очищенном `dataset.csv` нет ни одного bbox этого класса. |
 
-Ключ внутри блока `classes` — номер класса реестра, записанный строкой (`'1'`, `'0'`, `'-1'`); число без кавычек — ошибка. `dataset verify --for-publish` пишет блок `classes` в предпросмотр публикации, поэтому блок есть в опубликованных версиях и в рабочих копиях. `dataset init` блок не пишет, а `dataset update` убирает блок, который пришёл из ClearML без изменений. Строка `classes: null` — ошибка: уберите блок целиком.
+Блока `classes` в файле нет: ожидания по классам лежат в [`classes.yaml`](#classesyaml). Файл с блоком `classes`, который писала прежняя публикация, ни одна команда не читает (`dataset.yaml no longer holds frozen classes; class expectations live in classes.yaml, so remove the classes block`): удалите блок.
 
-`dataset.yaml` из предпросмотра публикации:
+`dataset.yaml` публикуемой версии:
 
 ```yaml
 format: cveta2-managed
@@ -472,16 +469,6 @@ images:
   local_root:
   - /data/cache-a/images/example-org/Retail shelves.123
   s3_root: []
-classes:
-  '1':
-    name: scratch
-    is_empty: false
-  '2':
-    name: dent
-    is_empty: false
-  '3':
-    name: rust
-    is_empty: true
 ```
 
 ### snapshot.yaml
@@ -590,18 +577,18 @@ source_index,task_id,task_status,task_updated_at,outcome,job_id,job_type,start_f
 
 ### classes.yaml
 
-В `classes.yaml` под ключом `classes` лежит по записи на каждый номер класса из реестра; команды пишут их по возрастанию номера.
+В `classes.yaml` под ключом `classes` лежит по записи на каждый номер класса из реестра; команды пишут их по возрастанию номера. Файл создаёт `dataset init`, обновляет `dataset update`, а `is_empty` правите вы.
 
 | Ключ | Тип | Значение |
 |---|---|---|
 | `api` | словарь | Запись реестра целиком: `id`, `number`, `name`, `threshold` и флаги `techClass`, `isPeriodical`, `isCritical`, если реестр их вернул; другие ключи ответа сохраняются как есть. `number` не повторяется, `name` не пустое, отсутствующий флаг читается как `false`. |
-| `retired` | логический | `dataset init` пишет `false`. |
-| `old_names` | список строк | Непустые строки без повторов. `dataset init` пишет `[]`. |
-| `is_empty` | логический | `true` — отметка, что в датасете нет bbox этого класса. `dataset init` пишет `false`. |
+| `retired` | логический | `true`, если реестр больше не возвращает номер. `dataset init` пишет `false`. |
+| `old_names` | список строк | Прежние имена класса, без повторов и пустых строк. `dataset init` пишет `[]`. |
+| `is_empty` | логический | Ожидание наличия: `false` — в публикуемом датасете должен быть хотя бы один bbox класса, `true` — ни одного. `dataset init` пишет `false`. |
 
-`dataset update` и предпросмотр публикации берут записи `api` из текущего ответа реестра и переносят `retired`, `old_names` и `is_empty` тех номеров, которые в ответе остались; новый номер получает значения как после `dataset init`, а номер, которого в ответе больше нет, из файла пропадает. Если реестр вернул один номер дважды, `dataset init` и `dataset update` останавливаются: `The class API returned one registry number more than once.`
+`dataset update` берёт записи `api` из ответа реестра и переносит `is_empty` по номеру. Новый номер получает значения как после `dataset init`. Прежнее имя переименованного класса добавляется в `old_names`. Номер, которого в ответе больше нет, остаётся с `retired: true` и `is_empty: true`. Если реестр возвращает номер с `retired: true`, `update` останавливается до записи. Подробнее — в [commands/dataset.md](commands/dataset.md#что-update-делает-с-classesyaml). Если реестр вернул один номер дважды, `dataset init` и `dataset update` останавливаются: `The class API returned one registry number more than once.`
 
-Ни одна команда не сверяет `is_empty`, `retired` и `old_names` из `classes.yaml` с разметкой: эти поля только хранятся и переносятся. `is_empty` в блоке `classes` файла `dataset.yaml` — другое поле, его вычисляет проверка перед публикацией по текущему реестру и очищенному `dataset.csv`.
+`dataset verify` (с `--for-publish` и без него) и `dataset publish` реестр не читают: они сверяют метки `dataset.csv` с этим файлом. Bbox класса с `is_empty: true` даёт `forbidden_class`, метка нескольких классов или ни одного — `ambiguous_class` или `unknown_class`, а класс с `is_empty: false` без годного bbox — `missing_class`. Ни одна команда не меняет `is_empty` сама.
 
 Пример (сокращён):
 
@@ -679,16 +666,11 @@ print(obsolete[["image_name", "instance_label", "task_id"]])
 | `schema_version` | целое | Всегда `1`. |
 | `version_id` | строка | ID скачанной версии ClearML; для `dataset update` и `dataset publish` это expected parent. |
 | `project`, `dataset` | строка | Проект и имя датасета ClearML. |
-| `published_classes` | словарь или `null` | Блок `classes` скачанной версии; `dataset update` сравнивает с ним `classes` в `dataset.yaml`. |
 
 ```yaml
 dataset: defects
 format: cveta2-managed-checkout
 project: Quality/Steel
-published_classes:
-  '1':
-    is_empty: false
-    name: scratch
 schema_version: 1
 version_id: 0123456789abcdef0123456789abcdef
 ```
@@ -746,7 +728,6 @@ c.jpg: val
 | `split_changes` | `[image_name, опубликованный split, новый split]` для изображений родителя с другим split. |
 | `missing_split_images` | Изображения с пустым `split`. |
 | `quarantined_images` | Изображения, которые проверка убрала из очищенного `dataset.csv`. Публикацию они не блокируют и в версию не попадают. |
-| `registry_changes` | Изменения реестра классов относительно записей `api` в `classes.yaml` управляемого датасета, по номеру класса. `#3 + rust` — класс добавлен, `#3 − rust` — класс удалён, `#3 name: 'rust' → 'corrosion'` — изменено поле записи. `#3 + isCritical=True` и `#3 − isCritical=True` — поле записи появилось или пропало. |
 | `autofixes` | Число автоматических исправлений. |
 
 Запись `unplaced_review_findings`: `image_name` (или `null`), `row_position` (от нуля), `code` и `reason`. Причина — `Frame name unavailable or invalid.` или `Frame dimensions unavailable.`
@@ -783,9 +764,8 @@ e.jpg,64,48,,,0,0,64,48,Box extends outside image bounds 0..64 x 0..48; image/ta
 Предпросмотр публикации — это ровно те файлы, которые загрузила бы публикация:
 
 - `dataset.csv` — очищенные строки;
-- `dataset.yaml` — с блоком `classes` и пересчитанным `images.local_root`;
-- `classes.yaml` — с текущими записями реестра классов и перенесёнными `retired`, `old_names` и `is_empty`;
-- `snapshot.yaml`, `tasks.csv` и архивы `extended/` — байт в байт из управляемого датасета.
+- `dataset.yaml` — с пересчитанным `images.local_root`;
+- `classes.yaml`, `snapshot.yaml`, `tasks.csv` и архивы `extended/` — байт в байт из управляемого датасета.
 
 `preview/` проходит локальную проверку `dataset verify`. `dataset publish` этот каталог не читает: он заново строит свой предпросмотр. Если `snapshot.yaml`, `tasks.csv` или `classes.yaml` управляемого датасета изменились, пока шла проверка, предпросмотр не пишется, а в `blockers` появляется `The fetch snapshot or classes.yaml changed during preview. Run the verification again.`
 

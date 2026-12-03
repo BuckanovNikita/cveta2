@@ -487,7 +487,6 @@ ManagedDataset.open(directory: str | Path) -> ManagedDataset
 | `api_url` | Адрес API [реестра классов](../GLOSSARY.md#classes). |
 | `sources` | Список источников в [порядке источников](../GLOSSARY.md#managed-datasets). У проекта CVAT поля `type="cvat-project"` и `project_id`, у CSV в S3 — `type="s3-csv"` и `uri`. |
 | `images` | Блок `images`: `local_root` и `s3_root`, списки строк. |
-| `classes` | Блок `classes`: словарь «[номер класса](../GLOSSARY.md#classes) строкой → класс с полями `name` и `is_empty`». `None`, если в файле нет блока `classes`. |
 
 Формат самого файла описан в [dataset-format.md](dataset-format.md#datasetyaml-1).
 
@@ -561,7 +560,6 @@ ManagedDataset.observe_progress(observer=<вывод в stderr>, *, interval: fl
 | `split_changes` | Тройки «имя изображения, split в родителе, новый split». |
 | `missing_split_images` | Изображения с пустым `split`. |
 | `quarantined_images` | Изображения черновика, все строки которых проверка убрала. |
-| `registry_changes` | Отличия текущего ответа реестра классов от записей, сохранённых в `classes.yaml`, по строке на отличие. |
 | `autofixes` | Число исправлений, целое. |
 
 ### Исключения управляемого датасета
@@ -599,7 +597,6 @@ except Cveta2Error as error:
 print(dataset.directory.name)
 print(metadata.clearml.project, metadata.clearml.dataset)
 print([source.type for source in metadata.sources])
-print({number: (entry.name, entry.is_empty) for number, entry in (metadata.classes or {}).items()})
 print(result.ready, result.row_count, result.archive_count)
 for blocker in result.blockers:
     print("blocker:", blocker)
@@ -608,13 +605,12 @@ for finding in result.findings:
 print(len(events), events[0], events[-1])
 ```
 
-Вывод для рабочей копии с двумя строками `dataset.csv`, пятью архивами (`obsolete`, `in_progress`, `deleted` и два архива источников) и классами `scratch` и `dent`:
+Вывод для рабочей копии с двумя строками `dataset.csv` и пятью архивами (`obsolete`, `in_progress`, `deleted` и два архива источников):
 
 ```text
 defects
 Quality/Steel defects
 ['cvat-project', 's3-csv']
-{'0': ('scratch', False), '1': ('dent', True)}
 True 2 5
 37 ('Открытие каталога датасета', 'started', 0.0) ('Проверка управляемого датасета', 'finished', 0.1)
 ```
@@ -627,4 +623,4 @@ blocker: dataset.csv failed offline validation.
 error pending_split 1 Assign a train, val or test split before publication.
 ```
 
-В черновике после `dataset init` нет блока `classes`. После `dataset update` его тоже нет, если вы не меняли блок `classes` рабочей копии (см. [dataset update](commands/dataset.md#update)). На черновике без этого блока локальная проверка возвращает blocker `dataset.yaml: frozen classes are missing. Run dataset verify --for-publish.`, поэтому черновик проверяйте через `verify(for_publish=True)`.
+Метки `dataset.csv` локальная проверка сверяет с `classes.yaml`: нарушения приходят в `findings` с кодами `forbidden_class`, `ambiguous_class`, `unknown_class` и `missing_class`.
