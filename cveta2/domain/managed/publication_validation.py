@@ -188,8 +188,8 @@ def publication_blockers(
     forbidden = sum(issue.code == FORBIDDEN_CLASS for issue in validation.issues)
     if forbidden:
         blockers.append(
-            f"dataset.csv has {forbidden} boxes of classes that classes.yaml marks is_empty: true. "
-            "Remove the boxes or change the expectations, then verify again."
+            f"Boxes in dataset.csv of classes that classes.yaml marks is_empty: true: {forbidden}. "
+            "Remove them or change the expectations, then verify again."
         )
     blockers.extend(issue.message for issue in validation.issues if issue.code == MISSING_CLASS)
     return tuple(blockers)

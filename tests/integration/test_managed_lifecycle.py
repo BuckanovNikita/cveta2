@@ -154,8 +154,8 @@ class _Replay:
 
         published = self.cveta2("dataset", "publish", draft)
         assert published.error == (
-            "dataset.csv has 1 boxes of classes that classes.yaml marks is_empty: true. "
-            f"Remove the boxes or change the expectations, then verify again.\n{missing}"
+            "Boxes in dataset.csv of classes that classes.yaml marks is_empty: true: 1. "
+            f"Remove them or change the expectations, then verify again.\n{missing}"
         ), published
         assert published.stderr.endswith(f"Отчёт: {draft / 'report.json'}\nCSV для проверки: {draft / 'errors.csv'}\n")
         assert _versions(self.fixture) == versions

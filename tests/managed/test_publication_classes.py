@@ -153,7 +153,7 @@ def test_a_bus_box_without_a_car_reports_both_and_creates_no_version(tmp_path: P
     assert not preview.ready
     assert _codes(preview) == [("missing_class", None), ("forbidden_class", 0)]
     assert preview.changes.quarantined_images == ("other.jpg",)
-    assert any("1 boxes of classes" in blocker and "is_empty: true" in blocker for blocker in preview.blockers)
+    assert any("marks is_empty: true: 1." in blocker for blocker in preview.blockers)
     assert any("class 7 'car'" in blocker for blocker in preview.blockers)
     assert _publish(directory) == []
 
