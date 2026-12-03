@@ -326,7 +326,8 @@ def test_get_does_not_call_a_standalone_bundle_version_a_retired_layout(
 def test_cli_get_on_a_terminal_shows_elapsed_time_while_the_last_file_download_is_held(
     dataset_service: _DatasetService, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    terminal = hold_terminal(monkeypatch, _NESTED)
+    # The checkout is read back after the download, so only the download stage is watched.
+    terminal = hold_terminal(monkeypatch, f"ClearML old · {_NESTED}")
 
     def hold_nested_file(filename: str) -> None:
         if filename == _NESTED:
@@ -337,8 +338,9 @@ def test_cli_get_on_a_terminal_shows_elapsed_time_while_the_last_file_download_i
         main(["dataset", "get", _REFERENCE, "--output", str(tmp_path / "checkout")])
 
     held = terminal.frames()
-    assert all("6/7" in frame for frame in held)
+    total = len(_FILES)
+    assert all(f"{total - 1}/{total}" in frame for frame in held)
     assert len(terminal.timers()) >= 2
     output = terminal.getvalue()
-    assert "· 7/7 · finished" in output
+    assert f"· {total}/{total} · finished" in output
     assert output.endswith(f"{tmp_path / 'checkout'}\n")

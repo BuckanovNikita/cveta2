@@ -26,7 +26,7 @@ def _counted(events: "list[ProgressEvent]") -> set[tuple[str, int, int | None]]:
 
 def _drop_source_archives(directory: Path, **recorded: str) -> None:
     """Turn a draft into one written before source archives existed."""
-    path = directory / "tasks.yaml"
+    path = directory / "snapshot.yaml"
     snapshot = yaml.safe_load(path.read_bytes())
     for archive in list(snapshot["extended"]["archives"]):
         if archive.startswith("extended/sources/"):
