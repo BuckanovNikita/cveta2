@@ -112,7 +112,7 @@ cveta2 fetch -p "Retail shelves" -o output/
    cveta2 whats-new -p "Retail shelves" -d old/dataset.csv
    ```
 
-   Команда сравнивает проект с [baseline](../GLOSSARY.md#fetch-and-partition): ищет задачи со статусом CVAT `completed`, которых нет среди [завершённых задач](../GLOSSARY.md#fetch-and-partition) прошлой выгрузки, и печатает каждую строкой вида `id=15 shelves-batch-07 (updated ...)`. Если ничего нового нет, строка начинается с `Новых завершённых задач в проекте 'Retail shelves'`. Держите рядом с `dataset.csv` остальные три файла, иначе завершённые задачи из них команда покажет как новые. Подробнее — в [whats-new.md](commands/whats-new.md).
+   Команда сравнивает проект с [baseline](../GLOSSARY.md#fetch-and-partition): ищет задачи со статусом CVAT `completed`, которых нет среди [завершённых задач](../GLOSSARY.md#fetch-and-partition) прошлой выгрузки, и печатает каждую строкой вида `id=15 shelves-batch-07 (updated ...)`. Если ничего нового нет, строка начинается с `Новых завершённых задач в проекте 'Retail shelves'`. Держите рядом с `dataset.csv` остальные три файла, иначе завершённые задачи из них команда покажет как новые. Задач, которые разметчики закончили, но оставили на stage `annotation`, в списке нет, хотя `fetch` на следующем шаге [примет их готовую разметку](commands/fetch.md#принятие-готовой-разметки) и выгрузит их как завершённые. Подробнее — в [whats-new.md](commands/whats-new.md).
 
 2. Сделайте новую полную выгрузку в отдельный каталог:
 
@@ -182,6 +182,8 @@ cveta2 fetch -p "Retail shelves" -o output/
    ```bash
    cveta2 task status -p "Retail shelves" -t 30 --stage acceptance --state completed
    ```
+
+   Для следующего шага stage `acceptance` обязателен: `fetch-task` готовую разметку не принимает и задачу с job на stage `annotation` выгрузит как незавершённую. Полная выгрузка `cveta2 fetch` [приняла бы готовую разметку](commands/fetch.md#принятие-готовой-разметки) сама.
 
 5. Выгрузите исправленную задачу:
 

@@ -50,6 +50,8 @@ cveta2 dataset init ./first --clearml-project Quality/Steel --dataset-name defec
 
 Добавьте `--raw` и `--save-tasks`, если вам нужны `extended/raw.csv.tar.gz` и архивы отдельных задач.
 
+По умолчанию `dataset init` и `dataset update` меняют job в CVAT. Если все job задачи в state `completed`, но ещё стоят на stage `annotation`, команда [принимает её готовую разметку](commands/fetch.md#принятие-готовой-разметки): переводит job на stage `acceptance`, и разметка такой задачи попадает в `dataset.csv`. Обратно job команда не возвращает. Чтобы она только читала проекты `123` и `456`, добавьте `--no-skip-validation`.
+
 ### Посмотреть файлы
 
 - `first/dataset.csv` — разметка датасета с пустым столбцом `split`. Все строки одного изображения взяты из одной [выбранной разметки](../GLOSSARY.md#managed-datasets); правило выбора — в [commands/dataset.md](commands/dataset.md#init).
@@ -326,7 +328,7 @@ cveta2 upload -p 123 -d ./first-review/errors.csv --labels all \
 
 ### Вернуть исправления в датасет
 
-Разметчики исправляют bbox и закрывают issue. Когда каждый job задачи стоит на stage `acceptance` со state `completed`, задача становится [завершённой](../GLOSSARY.md#fetch-and-partition); после этого соберите новый черновик.
+Разметчики исправляют bbox, закрывают issue и переводят job в state `completed`. Задача становится [завершённой](../GLOSSARY.md#fetch-and-partition), когда каждый её job стоит на stage `acceptance` со state `completed`, но переводить job на `acceptance` вручную не обязательно: следующий `dataset update` сам [примет готовую разметку](commands/fetch.md#принятие-готовой-разметки) задачи, все job которой в state `completed` на stage `annotation`. Когда разметчики закончили, соберите новый черновик.
 
 Если вы ещё не публиковали `./first`, начните от него:
 

@@ -437,7 +437,7 @@ cveta2 task status [-h] [--project PROJECT] --task TASK
 
 Подтверждения команда не спрашивает и прежние значения не запоминает: чтобы вернуть их, запустите её снова со старыми значениями.
 
-Выгрузка считает задачу завершённой, только когда у каждого job stage `acceptance` и state `completed`. Этот признак попадает в столбец `task_completed`, а как выгрузка его использует, описано в [docs/dataset-format.md](../dataset-format.md).
+Выгрузка считает задачу завершённой, только когда у каждого job stage `acceptance` и state `completed`. Этот признак попадает в столбец `task_completed`, а как выгрузка его использует, описано в [docs/dataset-format.md](../dataset-format.md). Ставить `acceptance` вручную при этом не обязательно: если все job задачи в state `completed`, то полная выгрузка `cveta2 fetch`, `cveta2 dataset init` и `cveta2 dataset update` перед чтением сами переводят её job со stage `annotation` на `acceptance`, а с `--no-skip-validation` этого не делают (см. [«Принятие готовой разметки»](fetch.md#принятие-готовой-разметки)).
 
 ### Результат
 
