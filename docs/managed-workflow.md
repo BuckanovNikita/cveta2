@@ -116,7 +116,13 @@ classes:
 import pandas as pd
 
 rows = pd.read_csv("first/dataset.csv", dtype=str, keep_default_na=False)
-splits = {"000000000009.jpg": "train", "000000000025.jpg": "train", "000000000030.jpg": "train", "000000000034.jpg": "val", "000000000036.jpg": "train"}
+splits = {
+    "000000000009.jpg": "train",
+    "000000000025.jpg": "train",
+    "000000000030.jpg": "train",
+    "000000000034.jpg": "val",
+    "000000000036.jpg": "train",
+}
 rows["split"] = rows["image_name"].map(splits).fillna("")
 print(rows.loc[rows["split"] == "", "image_name"].unique())
 rows.to_csv("first/dataset.csv", index=False)
