@@ -754,7 +754,7 @@ def test_url_shaped_local_root_is_refused_naming_its_origin(
     prepared = tmp_path / "prepared"
     with pytest.raises(UploadError) as caught:
         prepare_dataset(source, prepared, options, services)
-    assert str(caught.value) == f"Local root must be an absolute directory path, not a URL: {named}"
+    assert str(caught.value) == f"Local root must be a directory path, not a URL: {named}"
     assert not prepared.exists()
     assert not any("hunter2" in message for message in capture_logs)
 
@@ -787,14 +787,15 @@ def test_invalid_fetch_task_id_blocks_without_its_value(scenario: Scenario, tmp_
     assert "hunter2" not in (prepared / "report.json").read_text(encoding="utf-8")
 
 
-def test_relative_local_root_with_at_sign_is_refused_asking_for_the_absolute_spelling(
-    scenario: Scenario, tmp_path: Path
+def test_relative_local_root_with_at_sign_is_not_refused_as_a_url(
+    scenario: Scenario, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     source, options, services, _store, _classes = scenario
+    (tmp_path / "photos@2024").mkdir()
+    monkeypatch.chdir(tmp_path)
     options = options.model_copy(update={"local_roots": (*options.local_roots, "photos@2024")})
-    with pytest.raises(UploadError) as caught:
-        prepare_dataset(source, tmp_path / "prepared", options, services)
-    assert str(caught.value) == "Local root must be an absolute directory path, not a URL: --local-root entry 2"
+    result = prepare_dataset(source, tmp_path / "prepared", options, services)
+    assert not [blocker for blocker in result.blockers if "not a URL" in blocker]
 
 
 @pytest.mark.parametrize("secret", ["/mnt/https://reader:hunter2@host/a.png", "//reader:hunter2@host/a.png"])

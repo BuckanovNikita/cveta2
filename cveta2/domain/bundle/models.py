@@ -11,7 +11,7 @@ from detection_dataset_contract import SCHEMA_VERSION
 from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
 
 from cveta2.domain.class_registry import ApiClass as ApiClass  # noqa: PLC0414 - preserve the existing model import.
-from cveta2.domain.configuration.models import ClearMLDestination, has_url_userinfo, looks_like_url
+from cveta2.domain.configuration.models import ClearMLDestination, has_url_userinfo, is_url_root, looks_like_url
 from cveta2.domain.errors import Cveta2Error
 from cveta2.domain.verification.models import ValidationResult
 
@@ -20,8 +20,8 @@ class UploadError(Cveta2Error):
     """An actionable input, configuration or publication failure."""
 
 
-URL_ROOT_REFUSAL = "Local root must be an absolute directory path, not a URL"
-"""The refusal of a local root shaped like a URL; a relative root with ``@`` is one."""
+URL_ROOT_REFUSAL = "Local root must be a directory path, not a URL"
+"""The refusal of a local root that is a URL: any ``://``, or a network path with userinfo."""
 
 
 def is_local_image_path(value: object) -> TypeGuard[str]:
@@ -47,9 +47,9 @@ def image_path_error(value: object, row: int) -> UploadError:
 
 
 def refuse_url_roots(roots: Sequence[str], where: str) -> None:
-    """Refuse a local root shaped like a URL, naming its entry in *where*; the value may hold a secret."""
+    """Refuse a local root that is a URL, naming its entry in *where*; the value may hold a secret."""
     for entry, root in enumerate(roots, 1):
-        if looks_like_url(root):
+        if is_url_root(root):
             raise UploadError(f"{URL_ROOT_REFUSAL}: {where} entry {entry}")
 
 

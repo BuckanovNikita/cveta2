@@ -41,7 +41,7 @@ from cveta2.domain.bundle.validation import (
     trainability_gaps,
     validate_bundle,
 )
-from cveta2.domain.configuration.models import ClearMLDestination, hide_url_userinfo, looks_like_url
+from cveta2.domain.configuration.models import ClearMLDestination, hide_url_userinfo, is_url_root
 from cveta2.domain.models import Split
 from cveta2.domain.verification.models import ValidationOptions
 
@@ -176,7 +176,7 @@ def _parent_local_roots(roots: Sequence[str], services: BundleServices) -> tuple
     kept: list[str] = []
     dropped: list[str] = []
     for entry, root in enumerate(roots, 1):
-        if looks_like_url(root):
+        if is_url_root(root):
             logger.warning(f"Корень родителя images.local_root entry {entry} — не каталог, а URL: он не перенесён.")
             continue
         try:

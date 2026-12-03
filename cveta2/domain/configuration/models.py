@@ -88,6 +88,15 @@ def looks_like_url(value: str) -> bool:
     return "://" in value or ((network or not PurePath(value).is_absolute()) and has_url_userinfo(value))
 
 
+def is_url_root(value: str) -> bool:
+    """Say whether a local root is really a URL: any ``://``, or a network-path reference with userinfo.
+
+    Narrower than :func:`looks_like_url`: a relative root with ``@``
+    (``photos@2024``) is a directory and stays usable.
+    """
+    return "://" in value or (value.startswith(("//", "\\\\")) and has_url_userinfo(value))
+
+
 def hide_url_userinfo(value: str) -> str:
     """Return a URL-typed value with any userinfo (see :func:`has_url_userinfo`) replaced by ``***``.
 

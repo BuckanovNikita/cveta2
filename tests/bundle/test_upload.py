@@ -579,7 +579,7 @@ def test_upload_refuses_a_url_shaped_local_root_naming_its_entry(
     _edit_metadata(prepared, lambda data: cast("dict[str, list[str]]", data["images"])["local_root"].append(secret))
     with pytest.raises(UploadError) as caught:
         upload_dataset(prepared, services)
-    assert str(caught.value) == "Local root must be an absolute directory path, not a URL: images.local_root entry 2"
+    assert str(caught.value) == "Local root must be a directory path, not a URL: images.local_root entry 2"
     assert store.calls == 0
     assert not any("hunter2" in message for message in capture_logs)
 

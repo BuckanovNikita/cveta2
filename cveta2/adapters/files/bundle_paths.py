@@ -15,7 +15,7 @@ from cveta2.domain.bundle.models import (
     image_path_error,
     is_local_image_path,
 )
-from cveta2.domain.configuration.models import looks_like_url
+from cveta2.domain.configuration.models import is_url_root
 from cveta2.domain.verification.cells import is_missing
 
 
@@ -97,7 +97,7 @@ class LocalRoots:
         before any file access, whose error would print it. Callers that know
         where it came from refuse it first with ``refuse_url_roots``.
         """
-        if looks_like_url(root):
+        if is_url_root(root):
             raise UploadError(URL_ROOT_REFUSAL)
         try:
             if not root or "\x00" in root:
@@ -127,7 +127,7 @@ class LocalRoots:
             try:
                 usable.append(self.check_local_root(root))
             except UploadError:
-                if not root or "\x00" in root or looks_like_url(root) or _holds_row(frame, root):
+                if not root or "\x00" in root or is_url_root(root) or _holds_row(frame, root):
                     raise
                 logger.warning(
                     f"Локальный корень {root} недоступен на этой машине, "

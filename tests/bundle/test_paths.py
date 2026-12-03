@@ -274,12 +274,10 @@ def test_missing_files_leave_url_shaped_cells_to_the_row_check(tmp_path: Path) -
     assert LocalRoots().missing_files(frame) == [local]
 
 
-URL_ROOT_REFUSAL = "Local root must be an absolute directory path, not a URL"
+URL_ROOT_REFUSAL = "Local root must be a directory path, not a URL"
 
 
-@pytest.mark.parametrize(
-    "root", ["https://reader:hunter2@host/images", "reader:hunter2@host/images", "//reader:hunter2@host/images"]
-)
+@pytest.mark.parametrize("root", ["https://reader:hunter2@host/images", "//reader:hunter2@host/images"])
 def test_url_shaped_local_root_is_refused_before_any_file_access(root: str, capture_logs: list[str]) -> None:
     with pytest.raises(UploadError) as checked:
         LocalRoots().check_local_root(root)
@@ -299,19 +297,11 @@ def test_absolute_root_with_at_sign_and_colon_is_still_a_local_path(tmp_path: Pa
     assert len([m for m in capture_logs if missing in m]) == 1
 
 
-def test_relative_root_with_at_sign_is_refused_asking_for_the_absolute_spelling(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_relative_root_with_at_sign_is_a_directory_not_a_url(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (tmp_path / "photos@2024").mkdir()
     monkeypatch.chdir(tmp_path)
-    with pytest.raises(UploadError) as flagged:
-        refuse_url_roots(["/data", "photos@2024"], "--local-root")
-    assert str(flagged.value) == f"{URL_ROOT_REFUSAL}: --local-root entry 2"
-    with pytest.raises(UploadError, match=URL_ROOT_REFUSAL):
-        LocalRoots().check_local_root("photos@2024")
-    absolute = str(tmp_path / "photos@2024")
-    refuse_url_roots([absolute], "--local-root")
-    assert LocalRoots().check_local_root(absolute) == str((tmp_path / "photos@2024").resolve())
+    refuse_url_roots(["/data", "photos@2024", "team:a@b/images"], "--local-root")
+    assert LocalRoots().check_local_root("photos@2024") == str((tmp_path / "photos@2024").resolve())
 
 
 def test_relative_root_without_url_shape_is_accepted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
