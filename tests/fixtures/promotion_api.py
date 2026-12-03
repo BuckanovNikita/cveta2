@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, override
 from cveta2.application.ports.dtos import RawAnnotations, RawDataMeta, RawFrame, RawJob
 from cveta2.domain.errors import CvatApiError
 from cveta2.domain.models import ProjectInfo, TaskInfo
+from cveta2.domain.storage import CloudStorageInfo
 from tests.fixtures.fake_cvat_api import FakeCvatApi
 from tests.fixtures.fake_cvat_project import LoadedFixtures
 
@@ -22,10 +23,11 @@ class PromotionApi(FakeCvatApi):
     failure knob names the tasks or jobs whose calls fail:
     ``fail_job_reads`` on every read, ``fail_job_reads_once`` (task ID to
     HTTP status) on the first read only, ``fail_updates`` on every update
-    with ``update_failure_status``.
+    with ``update_failure_status``. *cloud_storage* is the project's
+    storage, as on ``FakeCvatApi``.
     """
 
-    def __init__(self, jobs: dict[int, list[RawJob]]) -> None:
+    def __init__(self, jobs: dict[int, list[RawJob]], *, cloud_storage: CloudStorageInfo | None = None) -> None:
         """Create one unannotated frame per task, with controlled live jobs."""
         fixtures = LoadedFixtures(
             project=ProjectInfo(id=1, name="promotion"),
@@ -48,7 +50,7 @@ class PromotionApi(FakeCvatApi):
                 for task_id in jobs
             },
         )
-        super().__init__(fixtures)
+        super().__init__(fixtures, cloud_storage=cloud_storage)
         self.jobs = jobs
         self.job_reads: list[int] = []
         self.update_attempts: list[int] = []

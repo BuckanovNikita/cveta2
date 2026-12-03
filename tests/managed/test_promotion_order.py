@@ -8,8 +8,9 @@ import pandas as pd
 import pytest
 
 from cveta2 import ManagedDataset
+from cveta2.application.use_cases.managed_fetch import promote_sources
 from cveta2.domain.class_registry import ApiClass
-from cveta2.domain.managed.metadata import ManagedDatasetError
+from cveta2.domain.managed.metadata import CvatProjectSource, ManagedDatasetError, S3CsvSource
 from cveta2.domain.managed.snapshot import ObservedJob
 from cveta2.interfaces.cli import main
 from tests.managed.test_init import FIRST, SECOND, Sources, initialize, regular_job
@@ -137,6 +138,44 @@ def test_python_update_methods_forward_the_keyword(live: Sources, tmp_path: Path
     with patch("cveta2.composition.managed_update.update_remote", return_value=parent.directory) as remote:
         ManagedDataset.update_from("Quality/Steel/defects", skip_validation=False)
     assert remote.call_args.args[3].skip_validation is False
+
+
+def test_python_init_promotes_by_default(sources: Sources, tmp_path: Path) -> None:
+    ManagedDataset.init(
+        tmp_path / "draft",
+        reference="Quality/Steel/defects",
+        api_url="https://registry.example/classes",
+        sources=["cvat:7"],
+    )
+    assert _promotions(sources) == ["promote 7"]
+
+
+def test_python_update_promotes_by_default(live: Sources, tmp_path: Path) -> None:
+    parent = initialize(tmp_path / "parent")
+    live.calls.clear()
+    parent.update(output=tmp_path / "next")
+    assert _promotions(live) == ["promote 7"]
+
+
+@pytest.mark.usefixtures("live")
+def test_python_update_from_promotes_by_default(tmp_path: Path) -> None:
+    parent = initialize(tmp_path / "parent")
+    with patch("cveta2.composition.managed_update.update_remote", return_value=parent.directory) as remote:
+        ManagedDataset.update_from("Quality/Steel/defects")
+    assert remote.call_args.args[3].skip_validation is True
+
+
+def test_every_declared_project_is_promoted_in_one_call_in_declared_order() -> None:
+    reader = Sources()
+    promote_sources(
+        reader,
+        [
+            CvatProjectSource(type="cvat-project", project_id=7),
+            S3CsvSource(type="s3-csv", uri=FIRST),
+            CvatProjectSource(type="cvat-project", project_id=8),
+        ],
+    )
+    assert reader.calls == ["promote 7 8"]
 
 
 @pytest.mark.usefixtures("live")
