@@ -256,7 +256,7 @@ def _run_workload(workload: Workload, options: argparse.Namespace, root: Path) -
         runner=run_concurrent,
         clock=time.perf_counter,
         lock_factory=threading.Lock,
-        cache_settings=CacheProjectSettings(tasks_root=root / "cache"),
+        cache_settings=CacheProjectSettings(),
         cvat_workers=options.cvat_workers,
     )
     target = FetchTarget(1, "benchmark", root / "output", cs_info=_STORAGE)

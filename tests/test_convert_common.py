@@ -56,15 +56,23 @@ from tests.helpers import (
     csv_row,
     make_image,
     parse_cli_args,
+    write_config_yaml,
     write_convert_csv,
     write_split_config_yaml,
 )
-from tests.legacy_layouts import CURRENT_LAYOUTS, OLD_LAYOUTS, write_layout
+from tests.legacy_layouts import (
+    CURRENT_LAYOUTS,
+    GLOBAL_AS_PERSONAL,
+    ODD_KEYS_ONLY,
+    OLD_LAYOUTS,
+    TEAM,
+    Layout,
+    write_layout,
+    write_team,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-    from tests.legacy_layouts import Layout
 
 
 class TestCoordinateConversion:
@@ -295,12 +303,10 @@ _EXPORTS = pytest.mark.parametrize(
 )
 
 
-def _two_folders(tmp_path: Path, config_path: Path, **personal: object) -> tuple[Path, Path]:
+def _two_folders(tmp_path: Path, config_path: Path) -> tuple[Path, Path]:
     """Attach a global file that lists the shared cache folders ``a`` and ``b``; return the folders."""
     a, b = tmp_path / "a", tmp_path / "b"
-    write_split_config_yaml(
-        config_path, project_ids={"p": 1}, global_sections={"cache_folders": [str(a), str(b)]}, **personal
-    )
+    write_split_config_yaml(config_path, project_ids={"p": 1}, global_sections={"cache_folders": [str(a), str(b)]})
     return a, b
 
 
@@ -433,8 +439,7 @@ class TestSharedCacheFolderSearch:
     def test_convert_with_unreadable_global_file_searches_only_image_dir(
         self, tmp_path: Path, isolated_config_path: Path, capture_logs: list[str]
     ) -> None:
-        legacy = tmp_path / "legacy"
-        _two_folders(tmp_path, isolated_config_path, image_cache={"p": str(legacy)})
+        _two_folders(tmp_path, isolated_config_path)
         isolated_config_path.with_name("config-projects.yaml").write_text("cvat: [\n", encoding="utf-8")
         d = tmp_path / "d"
         _image(d / "1.jpg", b"from --image-dir")
@@ -740,25 +745,17 @@ class TestSharedCacheFolderSearch:
         convert_from_yolo(preds, rows, names_file=names)
         assert pd.read_csv(rows)[["image_width", "image_height"]].to_numpy().tolist() == [[320, 200]]
 
-    def test_personal_image_cache_is_not_searched_with_folders(
+    def test_convert_with_folders_reports_an_image_outside_them_as_missing(
         self, tmp_path: Path, isolated_config_path: Path
     ) -> None:
-        legacy = tmp_path / "legacy"
-        a, b = _two_folders(tmp_path, isolated_config_path, image_cache={"p": str(legacy)})
+        a, b = _two_folders(tmp_path, isolated_config_path)
         a.mkdir()
         b.mkdir()
-        _image(legacy / "1.jpg", b"personal")
+        _image(tmp_path / "outside" / "1.jpg", b"outside the folders")
         assert _conversion_sources(None) == ([], [a / "images", b / "images"], True)
         csv = write_convert_csv(tmp_path, [csv_row("1.jpg", split="train")])
         with pytest.raises(Cveta2Error, match="не найдено 1 изображений"):
             convert_to_yolo(csv, tmp_path / "out")
-
-    def test_global_file_without_folders_searches_explicit_directories(
-        self, tmp_path: Path, isolated_config_path: Path
-    ) -> None:
-        legacy = tmp_path / "legacy"
-        write_split_config_yaml(isolated_config_path, project_ids={"p": 1}, image_cache={"p": str(legacy)})
-        assert _conversion_sources([tmp_path / "d"]) == ([tmp_path / "d"], [], False)
 
 
 class TestFindImageByStem:
@@ -944,3 +941,143 @@ def test_convert_with_a_missing_image_exits_with_an_error(tmp_path: Path, direct
     # A message as the exit code is what makes the process status 1.
     assert "не найдено 1 изображений: ghost.jpg" in str(exited.value.code)
     assert not output.exists()
+
+
+_UPGRADE = "Personal configuration needs an upgrade. Run cveta2 setup."
+_SECTIONS = "Invalid personal configuration sections. Run cveta2 setup."
+_GLOBAL_AS_PERSONAL = "A global configuration was supplied as the personal file. Check CVETA2_CONFIG."
+_ODD_KEY = "Configuration mapping keys must be unique strings: {personal}, {position}"
+# Personal files the command refuses before it looks for images, with the message it exits with.
+_REFUSED_PERSONAL_FILES: dict[str, tuple[Layout, str]] = {
+    **{name: (layout, _UPGRADE) for name, layout in OLD_LAYOUTS.items()},
+    **{
+        name: (CURRENT_LAYOUTS[name], _UPGRADE)
+        for name in ("v0.16-attached", "v0.17-attached", "standalone-connection-only", "v0.15.1-empty-host")
+    },
+    "v0.17-unknown-key": (CURRENT_LAYOUTS["v0.17-unknown-key"], _UPGRADE),
+    "schema-2-project-config": (CURRENT_LAYOUTS["schema-2-project-config"], _SECTIONS),
+    "versioned-duplicate-key": (
+        CURRENT_LAYOUTS["versioned-duplicate-key"],
+        _ODD_KEY.format(personal="{personal}", position="line 4, column 1"),
+    ),
+    **{
+        name: (CURRENT_LAYOUTS[name], _ODD_KEY.format(personal="{personal}", position=position))
+        for name, position in ODD_KEYS_ONLY.items()
+    },
+    **{name: (CURRENT_LAYOUTS[name], _GLOBAL_AS_PERSONAL) for name in GLOBAL_AS_PERSONAL},
+    "unparsable": (
+        Layout("cvat: [\n"),
+        "Cannot read configuration {personal}: ParserError, line 2, column 1",
+    ),
+    "schema-2-image-cache": (
+        Layout(
+            "schema_version: 2\nglobal_config: sentinel-team.yaml\ncvat: {username: a}\n"
+            "image_cache: {main: /sentinel-root/images}\n",
+            TEAM,
+        ),
+        _SECTIONS,
+    ),
+    "schema-2-cache": (
+        Layout(
+            "schema_version: 2\nglobal_config: sentinel-team.yaml\ncvat: {username: a}\n"
+            "cache: {images_root: /sentinel-root/images, tasks_root: /sentinel-root/tasks}\n",
+            TEAM,
+        ),
+        _SECTIONS,
+    ),
+}
+
+
+def test_every_released_personal_layout_has_a_convert_outcome() -> None:
+    assert set(OLD_LAYOUTS) | set(CURRENT_LAYOUTS) <= set(_REFUSED_PERSONAL_FILES)
+
+
+@pytest.mark.parametrize(("layout", "message"), _REFUSED_PERSONAL_FILES.values(), ids=list(_REFUSED_PERSONAL_FILES))
+def test_convert_refuses_a_personal_file_it_cannot_use(
+    tmp_path: Path, isolated_config_path: Path, capture_logs: list[str], layout: Layout, message: str
+) -> None:
+    """An old or malformed personal file stops the command before any image is looked up."""
+    personal = write_layout(tmp_path, layout)
+    assert personal == isolated_config_path
+    before = personal.read_bytes()
+    images = tmp_path / "d"
+    make_image(images / "1.jpg")
+    csv_path = write_convert_csv(tmp_path, [csv_row("1.jpg", split="train")])
+    output = tmp_path / "out"
+    argv = ["convert", "--to-yolo", "-d", str(csv_path), "-o", str(output), "--image-dir", str(images)]
+
+    with pytest.raises(SystemExit) as exited:
+        CliApp().run(argv)
+
+    assert exited.value.code == message.format(personal=personal)
+    assert capture_logs == []
+    assert not output.exists()
+    assert personal.read_bytes() == before
+
+
+def _no_personal_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    del tmp_path, monkeypatch
+
+
+def _global_file_without_folders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    del monkeypatch
+    write_split_config_yaml(tmp_path / "config.yaml", project_ids={"p": 1})
+
+
+def _selected_global_file_without_folders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CVETA2_GLOBAL_CONFIG", str(write_team(tmp_path)))
+
+
+def _missing_global_reference(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    del monkeypatch
+    write_config_yaml(
+        tmp_path / "config.yaml", schema_version=2, global_config=str(tmp_path / "gone.yaml"), cvat={"username": "a"}
+    )
+
+
+def _missing_selected_global_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CVETA2_GLOBAL_CONFIG", str(tmp_path / "gone.yaml"))
+
+
+def _invalid_global_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    del monkeypatch
+    write_split_config_yaml(tmp_path / "config.yaml", project_ids={"p": 1})
+    global_file = tmp_path / "config-projects.yaml"
+    global_file.write_text(global_file.read_text(encoding="utf-8") + "extra: 1\n", encoding="utf-8")
+
+
+_UNREADABLE_GLOBAL = "Общая конфигурация не читается (ConfigurationError) — изображения ищутся только в --image-dir."
+
+
+@pytest.mark.parametrize(
+    ("configure", "warnings"),
+    [
+        pytest.param(_no_personal_file, [], id="no-personal-file"),
+        pytest.param(_global_file_without_folders, [], id="global-file-without-folders"),
+        pytest.param(_selected_global_file_without_folders, [], id="selected-global-file-without-folders"),
+        pytest.param(_missing_global_reference, [_UNREADABLE_GLOBAL], id="missing-global-reference"),
+        pytest.param(_missing_selected_global_file, [_UNREADABLE_GLOBAL], id="missing-selected-global-file"),
+        pytest.param(_invalid_global_file, [_UNREADABLE_GLOBAL], id="invalid-global-file"),
+    ],
+)
+@pytest.mark.usefixtures("isolated_config_path")
+def test_convert_without_cache_folders_takes_images_from_image_dir(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capture_logs: list[str],
+    configure: Callable[[Path, pytest.MonkeyPatch], None],
+    warnings: list[str],
+) -> None:
+    """Without shared cache folders only ``--image-dir`` is searched, whatever else the files hold."""
+    configure(tmp_path, monkeypatch)
+    images = tmp_path / "d"
+    _image(images / "1.jpg", b"from --image-dir")
+    csv_path = write_convert_csv(tmp_path, [csv_row("1.jpg", split="train")])
+    output = tmp_path / "out"
+    argv = ["convert", "--to-yolo", "-d", str(csv_path), "-o", str(output), "--image-dir", str(images)]
+    argv += ["--link-mode", "copy"]
+
+    CliApp().run(argv)
+
+    assert (output / "images" / "train" / "1.jpg").read_bytes() == b"from --image-dir"
+    assert capture_logs == warnings

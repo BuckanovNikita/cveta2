@@ -1,11 +1,12 @@
-"""Tests for config sections: image_cache, sync_roots, and preset priority."""
+"""Tests for config sections: sync_roots, ignore, cache policy and preset priority."""
 
 from __future__ import annotations
 
+import importlib
 import os
 import subprocess
 import sys
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 import yaml
@@ -13,9 +14,7 @@ from pydantic import ValidationError
 
 from cveta2.adapters.config.project import load_global_config
 from cveta2.adapters.config.settings import (
-    CacheConfig,
     CvatConfig,
-    ImageCacheConfig,
     NetworkConfig,
     SectionConfig,
     SyncRootsConfig,
@@ -24,6 +23,9 @@ from cveta2.adapters.config.settings import (
 )
 from cveta2.domain.configuration.models import ConfigurationError, MigrationRequired
 from tests.helpers import write_config_yaml, write_split_config_yaml
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 def _attach_shared_fixture(path: Path, names: tuple[str, ...] = ()) -> None:
@@ -35,44 +37,10 @@ def _attach_shared_fixture(path: Path, names: tuple[str, ...] = ()) -> None:
         set(names)
         | set(data.get("sync_roots", {}))
         | set(data.get("ignore", {}))
-        | set(data.get("image_cache", {}))
         | set(data.get("cache", {}).get("projects", {}))
     )
     project_ids = {name: index for index, name in enumerate(sorted(projects), start=1)}
     write_split_config_yaml(path, project_ids=project_ids, **data)
-
-
-def test_load_config_without_image_cache(tmp_path: Path) -> None:
-    cfg_path = write_split_config_yaml(tmp_path / "config.yaml", project_ids={}, cvat={"host": "http://localhost:8080"})
-    ic = ImageCacheConfig.load(cfg_path)
-    assert ic.projects == {}
-
-
-def test_image_cache_missing_file(tmp_path: Path) -> None:
-    ic = ImageCacheConfig.load(tmp_path / "nonexistent.yaml")
-    assert ic.projects == {}
-
-
-def test_get_cache_dir_known_project() -> None:
-    ic = ImageCacheConfig(projects={"coco8-dev": Path("/mnt/data/coco8")})
-    assert ic.get_cache_dir("coco8-dev") == Path("/mnt/data/coco8")
-
-
-def test_get_cache_dir_unknown_project() -> None:
-    ic = ImageCacheConfig(projects={"coco8-dev": Path("/mnt/data/coco8")})
-    assert ic.get_cache_dir("unknown") is None
-
-
-def test_set_cache_dir_adds_project() -> None:
-    ic = ImageCacheConfig()
-    ic.set_cache_dir("new-proj", Path("/data/new"))
-    assert ic.get_cache_dir("new-proj") == Path("/data/new")
-
-
-def test_set_cache_dir_overwrites_existing() -> None:
-    ic = ImageCacheConfig(projects={"proj": Path("/old")})
-    ic.set_cache_dir("proj", Path("/new"))
-    assert ic.get_cache_dir("proj") == Path("/new")
 
 
 def test_load_config_with_sync_roots(tmp_path: Path) -> None:
@@ -108,21 +76,18 @@ def test_load_config_invalid_section(tmp_path: Path) -> None:
 
 
 def test_empty_project_entries_mean_not_configured(tmp_path: Path) -> None:
-    """A cleared value (``coco8-dev:`` or ``''``) must not become a real path.
+    """A cleared value (``coco8-dev:`` or ``''``) must not become a real root.
 
-    ``str(None)`` is the literal ``"None"`` — images would land in ``./None/``
-    and a sync root of ``"None"`` lists nothing — and ``Path("")`` is the
-    working directory.  ``CacheConfig`` already reads the same input as
-    "unset"; the per-project sections must agree with it.
+    ``str(None)`` is the literal ``"None"``, and a sync root of ``"None"``
+    lists nothing.  ``CacheConfig`` already reads the same input as "unset";
+    the per-project sections must agree with it.
     """
     cfg_path = write_config_yaml(
         tmp_path / "config.yaml",
-        image_cache={"a": None, "b": "", "c": "/x"},
         sync_roots={"a": None, "c": "pre"},
     )
 
     _attach_shared_fixture(cfg_path)
-    assert ImageCacheConfig.load(cfg_path).projects == {}
     assert SyncRootsConfig.load(cfg_path).projects == {"c": "pre"}
 
 
@@ -130,10 +95,9 @@ def test_save_load_round_trip_preserves_other_sections(tmp_path: Path) -> None:
     cfg_path = write_config_yaml(
         tmp_path / "config.yaml",
         cvat={"host": "http://localhost:8080"},
-        image_cache={"proj-a": "/data/a"},
     )
 
-    _attach_shared_fixture(cfg_path)
+    _attach_shared_fixture(cfg_path, ("proj-a",))
     SyncRootsConfig(projects={"proj-a": "s3://custom/images"}).save(cfg_path)
 
     reloaded = SyncRootsConfig.load(cfg_path)
@@ -142,7 +106,6 @@ def test_save_load_round_trip_preserves_other_sections(tmp_path: Path) -> None:
     with cfg_path.open("r", encoding="utf-8") as fh:
         data = yaml.safe_load(fh)
     assert CvatConfig.load(cfg_path).host == "http://localhost:8080"
-    assert "image_cache" not in data
     assert "sync_roots" not in data
     assert load_global_config(cfg_path).projects["proj-a"].sync_root == "s3://custom/images"
 
@@ -476,8 +439,6 @@ def test_worker_counts_that_cannot_work_are_rejected_at_load(section: dict[str, 
 @pytest.mark.parametrize(
     "section",
     [
-        ImageCacheConfig(projects={"p": Path("/x")}),
-        CacheConfig(images_root=Path("/x")),
         NetworkConfig(s3_workers=8),
         UploadConfig(images_per_job=20),
     ],
@@ -488,3 +449,12 @@ def test_personal_settings_cannot_be_saved(tmp_path: Path, section: SectionConfi
     with pytest.raises(ConfigurationError):
         section.save(path)
     assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize("module", ["cveta2.config", "cveta2.composition.configuration"])
+@pytest.mark.parametrize("name", ["ImageCacheConfig", "images_cache_dir_from"])
+def test_personal_cache_settings_are_not_exported(module: str, name: str) -> None:
+    """Image caches are located only through ``cache_folders`` (``resolve_images_cache_dirs``)."""
+    facade = importlib.import_module(module)
+    assert name not in facade.__all__
+    assert not hasattr(facade, name)

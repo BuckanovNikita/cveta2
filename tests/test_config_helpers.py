@@ -176,15 +176,11 @@ def test_resolver_with_folders_returns_the_first_folder_directory(tmp_path: Path
     assert resolve_images_cache_dir("proj", isolated_config_path, 5) == a / "images" / "my-team" / "proj.5"
 
 
-def test_resolver_with_folders_ignores_the_personal_cache_paths(tmp_path: Path, isolated_config_path: Path) -> None:
+def test_resolver_with_folders_and_no_global_organization_takes_the_personal_workspace(
+    tmp_path: Path, isolated_config_path: Path
+) -> None:
     a = tmp_path / "a"
-    write_split_config_yaml(
-        isolated_config_path,
-        project_ids={"proj": 5},
-        global_sections={"cache_folders": [str(a)]},
-        image_cache={"proj": "/explicit/dir"},
-        cache={"images_root": "/fallback"},
-    )
+    write_split_config_yaml(isolated_config_path, project_ids={"proj": 5}, global_sections={"cache_folders": [str(a)]})
     assert resolve_images_cache_dir("proj", project_id=5) == a / "images" / "%empty" / "proj.5"
 
 

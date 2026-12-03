@@ -476,9 +476,8 @@ class FolderCacheFactory:
     ) -> TaskCache:
         """Build a project cache, optionally without its S3 mirror.
 
-        With *folders* the entries live in every shared cache folder and the
-        personal ``tasks_root`` setting is ignored; without them this is the
-        personal single-directory cache.
+        With *folders* the entries live in every shared cache folder; without
+        them this is the single directory under the user's cache base.
         """
         if folders is None:
             return AnnotationCacheFactory().create(project_id, cs_info, settings, local_only=local_only)
