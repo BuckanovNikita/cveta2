@@ -28,7 +28,8 @@ def _stderr(event: ProgressEvent) -> None:
         return
     stream = sys.stderr
     end = "\r" if stream.isatty() and event.status == "waiting" else "\n"
-    stream.write(f"{event.stage} · {event.status} ({event.elapsed:.1f}s){end}")
+    count = "" if event.total is None else f" · {event.completed}/{event.total}"
+    stream.write(f"{event.stage}{count} · {event.status} ({event.elapsed:.1f}s){end}")
     stream.flush()
 
 

@@ -4,6 +4,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from cveta2.composition.managed import expected_parent
 from cveta2.interfaces.managed_dataset import ManagedDataset
 
 
@@ -26,4 +27,5 @@ def run_managed_update(args: argparse.Namespace) -> None:
         dataset = ManagedDataset.update_from(
             args.reference, version_id=args.version_id, output=args.output, raw=args.raw, save_tasks=args.save_tasks
         )
-    sys.stdout.write(f"Обновлённый черновик: {dataset.directory}\n")
+    parent = expected_parent(dataset.directory) or "нет"
+    sys.stdout.write(f"Родительская версия ClearML: {parent}\nОбновлённый черновик: {dataset.directory}\n")

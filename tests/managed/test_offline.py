@@ -13,9 +13,11 @@ import pytest
 import yaml
 
 from cveta2 import CSV_COLUMNS, ManagedDataset
+from cveta2.adapters.files import managed_archives
 from cveta2.adapters.files.managed_archives import write_extended_csv
 from tests.managed.layout import ROOT_FILES, load_fetch, save_classes, save_fetch
 from tests.managed.test_init import regular_job
+from tests.managed.test_progress import hold_terminal
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -278,3 +280,28 @@ def test_cli_groups_offline_findings_and_logs_every_image(
     log = Path(output.splitlines()[-1].removeprefix("Журнал: "))
     diagnostics = log.read_text(encoding="utf-8")
     assert all(f"affected-{i:04}.jpg" in diagnostics for i in range(2000))
+
+
+def test_cli_verify_on_a_terminal_shows_elapsed_time_while_the_first_archive_read_is_held(
+    payload: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from cveta2.interfaces.cli import main
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    terminal = hold_terminal(monkeypatch, _ARCHIVES[0])
+    read_member = managed_archives._read_member
+
+    def hold_first_archive(target: Path, expected: str) -> bytes:
+        if target.name == Path(_ARCHIVES[0]).name:
+            assert terminal.updated.wait(3)
+        return read_member(target, expected)
+
+    monkeypatch.setattr(managed_archives, "_read_member", hold_first_archive)
+    with ManagedDataset.observe_progress(interval=0.01):
+        main(["dataset", "verify", str(payload)])
+
+    assert all(f"0/{len(_ARCHIVES)}" in frame for frame in terminal.frames())
+    assert len(terminal.timers()) >= 2
+    output = terminal.getvalue()
+    assert f"Проверка архивов · {len(_ARCHIVES)}/{len(_ARCHIVES)} · finished" in output
+    assert "Локальная проверка" in output

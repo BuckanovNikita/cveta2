@@ -2,15 +2,37 @@
 
 from contextlib import nullcontext
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pandas as pd
 import pytest
 import yaml
 
-from cveta2.domain.managed.metadata import ManagedDatasetError
+from cveta2 import ManagedDataset
+from cveta2.domain.managed.metadata import ManagedDatasetError, ManagedSource
+from cveta2.domain.managed.snapshot import ObservedObject, ObservedSource
 from cveta2.interfaces.cli import main
 from tests.managed.layout import ROOT_FILES, load_classes, load_fetch, save_fetch
 from tests.managed.test_init import FIRST, SECOND, Sources, box, initialize, regular_job
+
+if TYPE_CHECKING:
+    from cveta2.adapters.execution.progress import ProgressEvent
+
+
+def _counted(events: "list[ProgressEvent]") -> set[tuple[str, int, int | None]]:
+    """Collect the totals of finished counted stages."""
+    return {(e.stage, e.completed, e.total) for e in events if e.status == "finished" and e.total is not None}
+
+
+def _drop_source_archives(directory: Path, **recorded: str) -> None:
+    """Turn a draft into one written before source archives existed."""
+    path = directory / "snapshot.yaml"
+    snapshot = yaml.safe_load(path.read_bytes())
+    for archive in list(snapshot["extended"]["archives"]):
+        if archive.startswith("extended/sources/"):
+            (directory / archive).unlink()
+            snapshot["extended"]["archives"].remove(archive)
+    path.write_text(yaml.safe_dump(snapshot | recorded))
 
 
 @pytest.fixture
@@ -32,8 +54,14 @@ def test_source_unchanged_retains_removed_image_and_explicit_classes(
     metadata.write_text(metadata.read_text() + "classes: {}\n")
     live.reads.clear()
     output = tmp_path / "next"
+    capsys.readouterr()
     main(["dataset", "update", "--from-dir", str(parent.directory), "--output", str(output)])
     assert live.reads == []
+    unchanged = capsys.readouterr().out
+    assert "Задачи проекта 7 без повторного чтения · 3/3 · finished" in unchanged
+    assert "CSV без повторного чтения · 2/2 · finished" in unchanged
+    assert "Чтение" not in unchanged
+    assert unchanged.endswith(f"Родительская версия ClearML: нет\nОбновлённый черновик: {output}\n")
     result = pd.read_csv(output / "dataset.csv")
     assert result.instance_label.tolist() == ["ручная правка"]
     assert result.split.tolist() == ["test"]
@@ -44,9 +72,121 @@ def test_source_unchanged_retains_removed_image_and_explicit_classes(
     live.reads.clear()
     newer = tmp_path / "changed"
     main(["dataset", "update", "--from-dir", str(parent.directory), "--output", str(newer)])
-    assert "Обновление проекта 7 · 4/4 · finished" in capsys.readouterr().out
+    changed = capsys.readouterr().out
+    assert "Чтение проекта 7 · 1/1 · finished" in changed
+    assert "Задачи проекта 7 без повторного чтения · 3/3 · finished" in changed
+    assert "CSV без повторного чтения · 2/2 · finished" in changed
     assert live.reads == [9]
     assert set(pd.read_csv(newer / "dataset.csv").image_name) == {"new.jpg", "other.jpg"}
+
+
+def test_python_update_separates_read_tasks_from_tasks_kept_without_a_read(
+    live: Sources, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    parent = initialize(tmp_path / "parent")
+    live.tasks[9] = [box("new.jpg", "newer source", 9)]
+    live.objects[SECOND] = [box("other.jpg", "second revision")]
+    unchanged = live.inspect
+
+    def inspect(source: ManagedSource) -> ObservedSource:
+        observed = unchanged(source)
+        if isinstance(observed, ObservedObject) and observed.uri == SECOND:
+            return observed.model_copy(update={"etag": "changed"})
+        return observed
+
+    monkeypatch.setattr(live, "inspect", inspect)
+    live.reads.clear()
+    events: list[ProgressEvent] = []
+    with ManagedDataset.observe_progress(events.append):
+        parent.update(output=tmp_path / "next")
+    assert live.reads == [9, SECOND]
+    assert _counted(events) == {
+        ("Чтение проекта 7", 1, 1),
+        ("Задачи проекта 7 без повторного чтения", 3, 3),
+        ("CSV без повторного чтения", 1, 1),
+        (f"Чтение CSV {SECOND} · объект изменился", 1, 1),
+    }
+
+
+def test_python_update_names_why_it_reads_a_whole_source(
+    live: Sources, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    parent = initialize(tmp_path / "parent")
+    added = "s3://bucket/added.csv"
+    live.objects[added] = [box("added.jpg", "added")]
+    path = parent.directory / "dataset.yaml"
+    metadata = yaml.safe_load(path.read_text())
+    metadata["sources"].append({"type": "s3-csv", "uri": added})
+    path.write_text(yaml.safe_dump(metadata))
+    unchanged = live.inspect
+
+    def inspect(source: ManagedSource) -> ObservedSource:
+        observed = unchanged(source)
+        if isinstance(observed, ObservedObject):
+            return observed.model_copy(update={"etag": None}) if observed.uri == FIRST else observed
+        return observed.model_copy(update={"host": "https://moved.example"})
+
+    monkeypatch.setattr(live, "inspect", inspect)
+    events: list[ProgressEvent] = []
+    with ManagedDataset.observe_progress(events.append):
+        parent.update(output=tmp_path / "next")
+    assert _counted(events) == {
+        (f"Чтение CSV {FIRST} · S3 не сообщает версию и ETag", 1, 1),
+        ("Чтение проекта 7 · другой сервер или организация", 3, 3),
+        ("CSV без повторного чтения", 1, 1),
+        (f"Чтение CSV {added} · новый источник", 1, 1),
+    }
+
+
+def test_cli_update_reports_the_parent_and_sources_read_without_their_archives(
+    live: Sources, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    parent = initialize(tmp_path / "legacy")
+    _drop_source_archives(parent.directory, expected_parent="0123456789abcdef0123456789abcdef")
+    live.tasks[30] = [box("new.jpg", "new", 30)]
+    output = tmp_path / "next"
+    capsys.readouterr()
+    main(["dataset", "update", "--from-dir", str(parent.directory), "--output", str(output)])
+    shown = capsys.readouterr().out
+    assert f"Чтение CSV {FIRST} · нет архива источника · 1/1 · finished" in shown
+    assert "Чтение проекта 7 · нет архива источника · 4/4 · finished" in shown
+    assert f"Чтение CSV {SECOND} · нет архива источника · 1/1 · finished" in shown
+    assert "без повторного чтения" not in shown
+    assert shown.endswith(
+        f"Родительская версия ClearML: 0123456789abcdef0123456789abcdef\nОбновлённый черновик: {output}\n"
+    )
+
+
+@pytest.mark.parametrize("expired", [False, True])
+def test_cli_update_reports_whether_the_previous_csv_version_was_still_readable(
+    live: Sources, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], *, expired: bool
+) -> None:
+    version, gone = "v1", False
+    unversioned, read = live.inspect, live.read
+
+    def inspect(source: ManagedSource) -> ObservedSource:
+        observed = unversioned(source)
+        if isinstance(observed, ObservedObject) and observed.uri == FIRST:
+            return observed.model_copy(update={"version_id": version})
+        return observed
+
+    def read_version(source: ObservedSource, task_id: int | None = None) -> tuple[ObservedSource, pd.DataFrame]:
+        if gone and isinstance(source, ObservedObject) and source.version_id == "v1":
+            raise ManagedDatasetError("S3 no longer serves this version.")
+        return read(source, task_id)
+
+    monkeypatch.setattr(live, "inspect", inspect)
+    monkeypatch.setattr(live, "read", read_version)
+    parent = initialize(tmp_path / "legacy")
+    _drop_source_archives(parent.directory)
+    version, gone = "v2", expired
+    output = tmp_path / "next"
+    capsys.readouterr()
+    main(["dataset", "update", "--from-dir", str(parent.directory), "--output", str(output)])
+    shown = capsys.readouterr().out
+    outcome = "0/1 · failed" if expired else "1/1 · finished"
+    assert f"Чтение предыдущей версии CSV {FIRST} · {outcome}" in shown
+    assert shown.endswith(f"Обновлённый черновик: {output}\n")
 
 
 def test_new_winner_restores_image_and_repartitions_older_rows(live: Sources, tmp_path: Path) -> None:
@@ -186,6 +326,29 @@ def test_remote_update_pins_parent_and_checkout_only_drops_generated_map(
     assert edited.metadata.classes is not None
     assert edited.metadata.classes["3"].name == "manual"
     assert 20 in live.reads
+
+
+@pytest.mark.usefixtures("live")
+@pytest.mark.parametrize(
+    ("selector", "parent"), [(["Quality/Steel/Surface defects"], "old"), (["--from-version", "new"], "new")]
+)
+def test_cli_remote_update_prints_the_pinned_parent_before_the_draft(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    *,
+    selector: list[str],
+    parent: str,
+) -> None:
+    import sys
+    from types import SimpleNamespace
+
+    from tests.managed.test_get import _DatasetService
+
+    monkeypatch.setitem(sys.modules, "clearml", SimpleNamespace(Dataset=_DatasetService(tmp_path)))
+    output = tmp_path / "next"
+    main(["dataset", "update", *selector, "--output", str(output)])
+    assert capsys.readouterr().out.endswith(f"Родительская версия ClearML: {parent}\nОбновлённый черновик: {output}\n")
 
 
 def test_newly_requested_per_task_archive_contains_original_annotations(live: Sources, tmp_path: Path) -> None:
