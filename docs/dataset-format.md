@@ -706,7 +706,7 @@ c.jpg: val
 
 ### Каталог проверки: report.json
 
-`report.json` — отчёт проверки перед публикацией. Ключи проверки строк совпадают с отчётом `verify <файл>` и описаны в [commands/verify.md](commands/verify.md): `profile`, `is_valid`, `requires_cleanup`, `structural_errors`, `counts`, `clean_row_positions`, `broken_row_positions`, `checked_checks`, `skipped_checks`, `issues`, `metadata_columns`. Строки в них нумеруются с нуля, без учёта заголовка. Если проверка остановилась раньше, чем дошла до строк (например, реестр классов недоступен), этих ключей нет.
+`report.json` — отчёт проверки перед публикацией. Ключи проверки строк совпадают с отчётом `verify <файл>` и описаны в [commands/verify.md](commands/verify.md): `profile`, `is_valid`, `requires_cleanup`, `structural_errors`, `counts`, `clean_row_positions`, `broken_row_positions`, `checked_checks`, `skipped_checks`, `issues`, `metadata_columns`. Строки в них нумеруются с нуля, без учёта заголовка. Если проверка остановилась раньше, чем дошла до строк (например, не читается `dataset.csv`), этих ключей нет.
 
 Остальные ключи есть всегда:
 

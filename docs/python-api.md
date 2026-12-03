@@ -526,7 +526,7 @@ ManagedDataset.observe_progress(observer=<вывод в stderr>, *, interval: fl
 | Поле | Значение |
 | --- | --- |
 | `ready` | `True`, если `blockers` пуст. |
-| `blockers` | Кортеж строк: найденные [blocker](../GLOSSARY.md#verification). Например, нет файла или архива, источники в `dataset.yaml` и `snapshot.yaml` расходятся, в `dataset.yaml` нет блока `classes`, `dataset.csv` не прошёл проверку. |
+| `blockers` | Кортеж строк: найденные [blocker](../GLOSSARY.md#verification). Например, нет файла или архива, источники в `dataset.yaml` и `snapshot.yaml` расходятся, `dataset.csv` не прошёл проверку. |
 | `findings` | Кортеж `cveta2.Issue`: находки проверки `dataset.csv`. Находка с `severity="error"` добавляет blocker `dataset.csv failed offline validation.` |
 | `row_count` | Число строк `dataset.csv`; `0`, если файлы не прочитаны. |
 | `archive_count` | Число прочитанных архивов `extended/`, включая архивы источников `extended/sources/source_<N>.csv.tar.gz`. |
