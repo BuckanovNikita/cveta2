@@ -36,6 +36,11 @@ A `fetch` of every task in a project except ignored tasks (with `--completed-onl
 _Russian_: полная выгрузка
 _Avoid_: project export, full export
 
+**Annotation promotion**:
+Moving the `annotation`-stage jobs of a task to stage `acceptance` with state `completed` when every job of the task, Ground Truth and consensus included, is `completed` at stage `annotation` or `acceptance`. A full fetch, `dataset init` and `dataset update` promote by default before they read a project, and `--no-skip-validation` (`skip_validation=False` in Python) opts out. Ignored tasks are never promoted. Promotion counts every job, while managed completion counts only regular annotation jobs. Promotion has no rollback.
+_Russian_: принятие готовой разметки
+_Avoid_: auto-accept, accepting tasks, skipping validation
+
 **Task fetch**:
 A fetch of selected tasks by ID or name. Its main outputs are `dataset.csv` and `deleted.csv`, with optional per-task tables.
 _Russian_: выгрузка задач
