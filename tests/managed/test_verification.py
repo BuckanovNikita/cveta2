@@ -29,7 +29,7 @@ from tests.fixtures.fake_cvat_api import FakeCvatApi
 from tests.fixtures.fake_cvat_project import LoadedFixtures
 from tests.fixtures.fake_s3 import FakeS3Client
 from tests.helpers import write_split_config_yaml
-from tests.managed.layout import load_classes, load_fetch, save_classes, save_fetch
+from tests.managed.layout import load_classes, load_fetch, save_classes, save_entries, save_fetch
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -856,3 +856,31 @@ def test_preview_cli_prioritizes_structural_causes(
         main(["dataset", "verify", str(directory), "--for-publish"])
     output = capsys.readouterr().out
     assert output.index("missing_column |") < output.index("No valid images remain for publication. |")
+
+
+def test_preview_cli_lists_each_class_problem_once_as_a_blocking_cause(
+    draft: tuple[Path, list[str]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    directory, _ = draft
+    path = directory / "dataset.csv"
+    frame = pd.read_csv(path)
+    image = Path(frame.image_path[0]).with_name("extra.jpg")
+    Image.new("RGB", (40, 40)).save(image)
+    extra = frame.iloc[[0]].assign(image_name=image.name, image_path=str(image))
+    forbidden = extra.assign(instance_label="Риски", bbox_x_tl=25, bbox_y_tl=25, bbox_x_br=35, bbox_y_br=35)
+    pd.concat([frame, extra, forbidden], ignore_index=True).to_csv(path, index=False)
+    entries = load_classes(directory)
+    next(entry for entry in entries if entry["api"]["name"] == "Коррозия")["is_empty"] = False
+    save_entries(directory, entries)
+
+    with pytest.raises(SystemExit):
+        main(["dataset", "verify", str(directory), "--for-publish"])
+
+    output = capsys.readouterr().out
+    table = [line for line in output.splitlines() if " | " in line][1:]
+    causes = [line.split(" | ")[0] for line in table]
+    assert causes[:2] == ["forbidden_class", "missing_class"]
+    assert "| 1 изображений | The box belongs to class 2 'Риски'" in table[0]
+    assert "| 1 замечаний | classes.yaml requires class 3 'Коррозия'" in table[1]
+    assert not any("classes.yaml" in cause for cause in causes)
+    assert "блокирующих условий — 2" in output

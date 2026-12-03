@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from cveta2.domain.managed.registry import SavedClasses
     from cveta2.domain.verification.models import ValidationResult
 
+CLASS_BLOCKER_CODES = frozenset({FORBIDDEN_CLASS, MISSING_CLASS})
 _SPLITS = frozenset({"train", "val", "test"})
 _TRAINABILITY = {
     "train_images": "Required train split has no valid images.",
@@ -223,11 +224,17 @@ def publication_blockers(
         blockers.extend(_TRAINABILITY[gap] for gap in trainability_gaps(validation.clean))
     if changes.split_changes and not force_resplit:
         blockers.append("Published splits changed. Use --force-resplit to confirm the new assignments.")
+    return (*blockers, *class_blockers(validation))
+
+
+def class_blockers(validation: ValidationResult) -> tuple[str, ...]:
+    """Name what the class findings block: the forbidden boxes as one count, then each missing class."""
+    blockers = [issue.message for issue in validation.issues if issue.code == MISSING_CLASS]
     forbidden = sum(issue.code == FORBIDDEN_CLASS for issue in validation.issues)
     if forbidden:
-        blockers.append(
+        blockers.insert(
+            0,
             f"Boxes in dataset.csv of classes that classes.yaml marks is_empty: true: {forbidden}. "
-            "Remove them or change the expectations, then verify again."
+            "Remove them or change the expectations, then verify again.",
         )
-    blockers.extend(issue.message for issue in validation.issues if issue.code == MISSING_CLASS)
     return tuple(blockers)

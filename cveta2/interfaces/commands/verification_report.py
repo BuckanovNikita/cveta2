@@ -84,7 +84,14 @@ class VerificationReport:
         )
         self.record(issue.model_dump_json())
 
-    def validation(self, result: "ValidationResult", *, cleanup_refused: bool = False, by_image: bool = False) -> None:
+    def validation(
+        self,
+        result: "ValidationResult",
+        *,
+        cleanup_refused: bool = False,
+        by_image: bool = False,
+        blocking_codes: frozenset[str] = frozenset(),
+    ) -> None:
         """Record all findings, affected positions, and proposed repairs."""
         images: dict[int, str] | None = None
         if by_image:
@@ -102,7 +109,8 @@ class VerificationReport:
         for issue in result.issues:
             structural = result.structural_errors and issue.row_position is None and issue.severity == "error"
             requires_consent = cleanup_refused and (issue.severity == "error" or issue.code in REPAIR_CODES)
-            self.issue(issue, blocker=structural or requires_consent, images=images)
+            blocker = structural or requires_consent or issue.code in blocking_codes
+            self.issue(issue, blocker=blocker, images=images)
         self.record(f"Отклонённые строки: {tuple(position + 2 for position in result.broken_row_positions)!r}")
         self.record(f"Исправления (позиции с нуля): {result.repaired_cells!r}")
         self.record(f"Проверки: {result.checked_checks!r}; пропущены: {result.skipped_checks!r}")

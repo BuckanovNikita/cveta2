@@ -189,6 +189,8 @@ def test_the_only_car_and_a_bus_on_one_image_are_both_reported_and_both_reviewed
     if independent:
         assert preview.validation is not None
         assert any(issue.row_position == 2 and issue.code == "invalid_box_area" for issue in preview.validation.issues)
+    assert any("marks is_empty: true: 1." in blocker for blocker in preview.blockers)
+    assert any("class 7 'car'" in blocker for blocker in preview.blockers)
     assert _publish(directory) == []
 
 

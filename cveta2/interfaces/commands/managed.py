@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from cveta2.composition.managed import resolve_directory
 from cveta2.domain.errors import Cveta2Error
 from cveta2.domain.managed.publication import ManagedPublicationError
+from cveta2.domain.managed.publication_validation import CLASS_BLOCKER_CODES, class_blockers
 from cveta2.domain.output import preview_names
 from cveta2.interfaces.commands.verification_report import VerificationReport, verification_report
 from cveta2.interfaces.managed_dataset import ManagedDataset
@@ -62,10 +63,15 @@ def _show_preview(
 ) -> None:
     changes = result.changes
     report.record(f"Изменения: {asdict(changes)!r}")
+    shown: tuple[str, ...] = ()
     if result.validation is not None:
-        report.validation(result.validation, by_image=True)
+        # A class finding blocks publication by itself, so its row stands for the blocker that repeats it.
+        report.validation(result.validation, by_image=True, blocking_codes=CLASS_BLOCKER_CODES)
+        shown = class_blockers(result.validation)
     for blocker in result.blockers:
-        if blocker.startswith("Pending split for: ") and changes.missing_split_images:
+        if blocker in shown:
+            report.record(blocker)
+        elif blocker.startswith("Pending split for: ") and changes.missing_split_images:
             report.record(blocker)
             report.finding(
                 "Pending split",
