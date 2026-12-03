@@ -6,9 +6,7 @@ import shlex
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from cveta2.domain.class_registry import registry_differences
 from cveta2.domain.errors import Cveta2Error
-from cveta2.domain.managed.classes import freeze_classes
 from cveta2.domain.managed.publication import ManagedPublicationError, PendingPublication, PublicationAttempt
 from cveta2.domain.managed.publication_validation import publication_blockers, publication_changes, validate_annotations
 
@@ -32,30 +30,21 @@ def _validate(directory: Path, services: PublicationServices, *, force_resplit: 
             return replace(attempt, blockers=(f"Sources changed since fetch. Refresh the draft with {command}.",))
         with services.phase("Проверка родительской версии ClearML"):
             parent = services.read_parent(draft.definition.clearml, draft.expected_parent)
-        with services.phase("Чтение реестра классов"):
-            records = list(services.fetch_registry(draft.definition.api_url))
         with services.phase("Синхронизация кэша изображений"):
             caches = services.sync_media_sources(draft)
         with services.phase("Проверка изображений"):
             media = services.inspect_media(directory, draft, caches)
-        with services.phase("Валидация строк, исправления и фиксация классов"):
-            validation = validate_annotations(draft, records, parent, media)
-            changes = replace(
-                publication_changes(draft, validation, parent),
-                registry_changes=registry_differences(draft.classes.records, records),
-            )
+        with services.phase("Валидация строк, исправления и проверка классов"):
+            validation = validate_annotations(draft, media)
+            changes = publication_changes(draft, validation, parent)
             attempt = replace(attempt, media=media.inspection, validation=validation, changes=changes)
             blockers = publication_blockers(draft, validation, changes, force_resplit=force_resplit)
-            saved = draft.classes.refreshed(records)
-            classes = freeze_classes(records, validation.clean)
-            if draft.definition.classes is not None and draft.definition.classes != classes:
-                blockers = (*blockers, "dataset.yaml classes does not match the registry and cleaned annotation rows.")
             roots = services.matching_roots(validation.clean, media.projects)
             images = draft.definition.images.model_copy(update={"local_root": roots})
-            definition = draft.definition.model_copy(update={"classes": classes, "images": images})
+            definition = draft.definition.model_copy(update={"images": images})
     except Cveta2Error as error:
         return replace(attempt, blockers=(str(error),))
-    return replace(attempt, classes=saved, definition=definition, blockers=blockers)
+    return replace(attempt, definition=definition, blockers=blockers)
 
 
 def preview_publication(

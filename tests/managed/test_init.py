@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
+import yaml
 
 from cveta2 import ManagedDataset
 from cveta2.domain.class_registry import ApiClass
@@ -131,7 +132,7 @@ def test_init_records_competing_sources_and_standalone_partitions(
     output = tmp_path / "draft"
     dataset = initialize(output, raw=raw, save_tasks=save_tasks)
     assert dataset.directory == output
-    assert dataset.metadata.classes is None
+    assert "classes" not in yaml.safe_load((output / "dataset.yaml").read_bytes())
     assert dataset.metadata.clearml.project == "Quality/Steel"
     assert sources.reads == [FIRST, 12, 20, 21, SECOND]
     rows = pd.read_csv(output / "dataset.csv")

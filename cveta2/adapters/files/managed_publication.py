@@ -22,7 +22,7 @@ from cveta2.adapters.files.managed import (
 )
 from cveta2.adapters.files.managed_archives import read_managed_csv, read_payload_bytes
 from cveta2.adapters.files.managed_checkout import expected_parent
-from cveta2.adapters.files.managed_yaml import dump_classes, parse_metadata
+from cveta2.adapters.files.managed_yaml import parse_metadata
 from cveta2.adapters.files.verification import report_dict
 from cveta2.application.ports.managed_progress import silent_phase
 from cveta2.domain.managed.metadata import ManagedDatasetError
@@ -52,19 +52,17 @@ def read_publication_draft(directory: Path, *, phase: Phase = nullcontext) -> Pu
 
 
 def read_publication_parent(metadata: Path, annotations: Path) -> PublicationParent:
-    """Read the exact downloaded parent's frozen definition and CSV."""
+    """Read the exact downloaded parent's definition and CSV."""
     try:
         definition = parse_metadata(metadata.read_bytes(), name=str(metadata))
         rows = read_managed_csv(annotations.read_bytes(), source=str(annotations))
     except OSError as error:
         raise ManagedDatasetError(f"Cannot read managed parent ({type(error).__name__}).") from error
-    if definition.classes is None:
-        raise ManagedDatasetError("Managed parent has no frozen class map.")
     return PublicationParent(definition, rows)
 
 
 def _stage_payload(directory: Path, preview: Path, attempt: PublicationAttempt, phase: CountedPhase) -> tuple[str, ...]:
-    if attempt.draft is None or attempt.classes is None or attempt.definition is None or attempt.validation is None:
+    if attempt.draft is None or attempt.definition is None or attempt.validation is None:
         return ("No verified publication payload is available.",)
     preview.mkdir()
     attempt.validation.clean.to_csv(preview / "dataset.csv", **CSV_WRITE_OPTIONS)
@@ -82,7 +80,6 @@ def _stage_payload(directory: Path, preview: Path, attempt: PublicationAttempt, 
                 target.write_bytes(read_payload_bytes(directory, name))
         if (read_snapshot(preview), read_classes(preview)) != (attempt.draft.snapshot, attempt.draft.classes):
             return ("The fetch snapshot or classes.yaml changed during preview. Run the verification again.",)
-        (preview / "classes.yaml").write_bytes(dump_classes(attempt.classes))
     except ManagedDatasetError as error:
         return (str(error),)
     result = verify_version(preview, phase=phase)

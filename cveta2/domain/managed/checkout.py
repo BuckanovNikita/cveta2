@@ -6,7 +6,7 @@ from typing import Literal
 from pydantic import Field
 
 from cveta2.domain.configuration.models import ClearMLDestination
-from cveta2.domain.managed.metadata import FrozenClass, ManagedDatasetError, ManagedRecord, SchemaVersion
+from cveta2.domain.managed.metadata import ManagedDatasetError, ManagedRecord, SchemaVersion
 
 
 def parse_reference(reference: str) -> ClearMLDestination:
@@ -39,4 +39,3 @@ class CheckoutReceipt(ManagedRecord):
     version_id: str = Field(min_length=1)
     project: str = Field(min_length=1)
     dataset: str = Field(min_length=1)
-    published_classes: dict[str, FrozenClass] | None = None

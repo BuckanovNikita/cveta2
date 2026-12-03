@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from cveta2.domain.managed.classes import label_findings, missing_classes
 from cveta2.domain.managed.snapshot import ObservedProject
 from cveta2.domain.verification.cells import is_missing, nonnegative_id
 from cveta2.domain.verification.models import Issue
@@ -13,8 +14,11 @@ from cveta2.domain.verification.validation import validate_dataframe
 if TYPE_CHECKING:
     import pandas as pd
 
-    from cveta2.domain.managed.metadata import ManagedDefinition
+    from cveta2.domain.managed.registry import SavedClasses
     from cveta2.domain.managed.snapshot import FetchSnapshot
+
+# A row finding that publication reports as a blocker instead of quarantining its image.
+_NOT_QUARANTINED = frozenset({"pending_split"})
 
 
 @dataclass(frozen=True)
@@ -31,38 +35,6 @@ class ManagedVerificationResult:
     def ready(self) -> bool:
         """Whether the version is internally consistent and complete."""
         return not self.blockers
-
-
-def _class_findings(frame: pd.DataFrame, definition: ManagedDefinition) -> list[Issue]:
-    if definition.classes is None or not {"instance_shape", "instance_label"}.issubset(frame.columns):
-        return []
-
-    by_name = {entry.name: entry for entry in definition.classes.values()}
-    seen: set[str] = set()
-    issues: list[Issue] = []
-    for position, (shape, label) in enumerate(zip(frame["instance_shape"], frame["instance_label"], strict=True)):
-        if shape != "box" or is_missing(label):
-            continue
-        seen.add(label)
-        if label not in by_name:
-            issues.append(
-                Issue(
-                    code="unknown_class",
-                    message="The box label is missing from the frozen class map.",
-                    row_position=position,
-                    columns=("instance_label",),
-                )
-            )
-    for registry_number, entry in definition.classes.items():
-        expected_empty = entry.name not in seen
-        if entry.is_empty != expected_empty:
-            issues.append(
-                Issue(
-                    code="class_presence_mismatch",
-                    message=f"dataset.yaml classes.{registry_number}.is_empty disagrees with dataset.csv.",
-                )
-            )
-    return issues
 
 
 def _inventory_findings(frame: pd.DataFrame, snapshot: FetchSnapshot) -> list[Issue]:
@@ -113,10 +85,25 @@ def _published_row_findings(frame: pd.DataFrame) -> list[Issue]:
     return issues
 
 
-def verify_annotations(
-    frame: pd.DataFrame, definition: ManagedDefinition, snapshot: FetchSnapshot
-) -> tuple[Issue, ...]:
-    """Validate complete annotation rows using only the captured payload."""
+def _publishable(frame: pd.DataFrame, findings: list[Issue]) -> pd.DataFrame:
+    """Leave out every image that a row finding sends to review, as publication would."""
+    rejected = {
+        issue.row_position
+        for issue in findings
+        if issue.severity == "error" and issue.row_position is not None and issue.code not in _NOT_QUARANTINED
+    }
+    names = frame["image_name"].tolist() if "image_name" in frame else [None] * len(frame)
+    quarantined = {names[position] for position in rejected if isinstance(names[position], str) and names[position]}
+    keep = [
+        position
+        for position, name in enumerate(names)
+        if position not in rejected and not (isinstance(name, str) and name in quarantined)
+    ]
+    return frame.iloc[keep]
+
+
+def verify_annotations(frame: pd.DataFrame, classes: SavedClasses, snapshot: FetchSnapshot) -> tuple[Issue, ...]:
+    """Validate complete annotation rows using only the captured payload and its saved classes."""
     structure = validate_dataframe(frame)
     findings = [
         Issue(code="unknown_columns", message="Extra CSV columns were preserved.", severity="warning")
@@ -125,6 +112,7 @@ def verify_annotations(
         for finding in structure.issues
     ]
     findings.extend(_published_row_findings(frame))
-    findings.extend(_class_findings(frame, definition))
+    findings.extend(label_findings(frame, classes))
     findings.extend(_inventory_findings(frame, snapshot))
+    findings.extend(missing_classes(_publishable(frame, findings), classes))
     return tuple(findings)

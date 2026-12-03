@@ -5,10 +5,16 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from cveta2.domain.bundle.models import DatasetMetadata
+from cveta2.domain.bundle.models import ClassInfo, DatasetMetadata
 from cveta2.domain.bundle.splits import changed_splits, published_splits
 from cveta2.domain.bundle.validation import trainability_gaps, validate_bundle
-from cveta2.domain.managed.classes import publication_classes
+from cveta2.domain.managed.classes import (
+    FORBIDDEN_CLASS,
+    MISSING_CLASS,
+    canonical_labels,
+    label_findings,
+    missing_classes,
+)
 from cveta2.domain.managed.publication import PublicationChanges
 from cveta2.domain.managed.review import remember_review_repairs
 from cveta2.domain.verification.models import Issue
@@ -16,11 +22,8 @@ from cveta2.domain.verification.schema import schema_issues
 from cveta2.domain.verification.validation import validate_dataframe
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
-
     import pandas as pd
 
-    from cveta2.domain.bundle.models import ApiClass
     from cveta2.domain.managed.publication import PublicationDraft, PublicationMedia, PublicationParent
     from cveta2.domain.verification.models import ValidationResult
 
@@ -57,7 +60,9 @@ def _merge_validation(
     original: pd.DataFrame, training: ValidationResult, source: list[Issue], media: PublicationMedia
 ) -> ValidationResult:
     names = original["image_name"].tolist()
-    rejected = {names[issue.row_position] for issue in source if issue.row_position is not None}
+    rejected = {
+        names[issue.row_position] for issue in source if issue.severity == "error" and issue.row_position is not None
+    }
     remaining = [
         (offset, position)
         for offset, position in enumerate(training.clean_row_positions)
@@ -83,23 +88,61 @@ def _merge_validation(
     )
 
 
-def validate_annotations(
-    draft: PublicationDraft, records: Sequence[ApiClass], parent: PublicationParent | None, media: PublicationMedia
-) -> ValidationResult:
-    """Check source structure, canonicalize labels and quarantine broken images."""
+def _canonicalize(original: pd.DataFrame, draft: PublicationDraft) -> tuple[pd.DataFrame, dict[int, str], list[Issue]]:
+    """Write each resolved label as its class's current name and record the repair."""
+    working = original.copy()
+    renamed = canonical_labels(original, draft.classes)
+    if renamed:
+        working["instance_label"] = working["instance_label"].astype(object)
+        column = list(working.columns).index("instance_label")
+        for position, name in renamed.items():
+            working.iloc[position, column] = name
+    repairs = [
+        Issue(
+            code="class_canonicalized",
+            message=f"Canonicalized class {original.iloc[position]['instance_label']!r} to {name!r}.",
+            severity="warning",
+            row_position=position,
+            columns=("instance_label",),
+        )
+        for position, name in renamed.items()
+    ]
+    return working, renamed, repairs
+
+
+def _accepted_labels(frame: pd.DataFrame) -> dict[str, ClassInfo]:
+    """Let training validation accept every label; the saved registry already decided each one."""
+    labels = dict.fromkeys(label for label in frame.get("instance_label", []) if isinstance(label, str) and label)
+    return {label: ClassInfo(prod_id=index) for index, label in enumerate(labels)}
+
+
+def validate_annotations(draft: PublicationDraft, media: PublicationMedia) -> ValidationResult:
+    """Check source structure and saved class expectations, canonicalize labels and quarantine broken images.
+
+    Boxes whose class ``classes.yaml`` marks empty, or whose label is ambiguous or
+    unknown, quarantine their image. After every quarantine decision each required
+    class needs a box among the cleaned rows; a missing one is a dataset-level error.
+    """
     original = draft.annotations
     source = _source_issues(original)
     if any(issue.row_position is None for issue in source):
         return validate_dataframe(original)
-    previous = parent.definition.classes if parent else None
-    classes = publication_classes(records, previous or {})
-    metadata = DatasetMetadata(api_url=draft.definition.api_url, classes=classes)
-    working = original.copy()
+    working, renamed, canonicalized = _canonicalize(original, draft)
     working["image_path"] = [
         media.paths[position] or f"/.cveta2-external/{position}" for position in range(len(original))
     ]
+    metadata = DatasetMetadata(api_url=draft.definition.api_url, classes=_accepted_labels(working))
     training = validate_bundle(working, metadata, inspection=media.inspection, allow_empty_split=True)
-    validation = _merge_validation(original, training.result, source, media)
+    findings = [*source, *label_findings(original, draft.classes), *canonicalized]
+    validation = _merge_validation(original, training.result, findings, media)
+    repaired = {position: cells.copy() for position, cells in validation.repaired_cells.items()}
+    for position, name in renamed.items():
+        repaired.setdefault(position, {})["instance_label"] = name
+    if not validation.structural_errors:
+        # Appended after the merge, which keeps one finding per code and row: each class stays its own error.
+        missing = missing_classes(validation.clean, draft.classes)
+        validation = replace(validation, issues=(*missing, *validation.issues))
+    validation = replace(validation, repaired_cells=repaired)
     return remember_review_repairs(original, validation, media.inspection)
 
 
@@ -146,4 +189,11 @@ def publication_blockers(
         blockers.extend(_TRAINABILITY[gap] for gap in trainability_gaps(validation.clean))
     if changes.split_changes and not force_resplit:
         blockers.append("Published splits changed. Use --force-resplit to confirm the new assignments.")
+    forbidden = sum(issue.code == FORBIDDEN_CLASS for issue in validation.issues)
+    if forbidden:
+        blockers.append(
+            f"dataset.csv has {forbidden} boxes of classes that classes.yaml marks is_empty: true. "
+            "Remove the boxes or change the expectations, then verify again."
+        )
+    blockers.extend(issue.message for issue in validation.issues if issue.code == MISSING_CLASS)
     return tuple(blockers)

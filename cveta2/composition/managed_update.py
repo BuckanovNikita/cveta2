@@ -33,7 +33,7 @@ def _output(output: str | Path | None, definition: ManagedDefinition) -> Path:
     return Path(definition.clearml.dataset)
 
 
-def update_local(directory: Path, output: str | Path | None, options: FetchOptions, *, published: bool = False) -> Path:
+def update_local(directory: Path, output: str | Path | None, options: FetchOptions) -> Path:
     """Refresh a single captured input generation and stage the complete new draft."""
     with phase("Обновление управляемого набора"):
         payload = read_managed(directory, phase=phase)
@@ -55,8 +55,6 @@ def update_local(directory: Path, output: str | Path | None, options: FetchOptio
                         roots.append(tuple(Path(path) for path in payload.definition.images.local_root))
                     images = ManagedImageRoots(local_root=matching_image_roots(result.rows, roots))
             definition = payload.definition.model_copy(update={"images": images})
-            if published or (receipt is not None and receipt.published_classes == definition.classes):
-                definition = definition.model_copy(update={"classes": None})
             write_draft(stage, definition, result, phase)
             write_known_splits(stage, known)
         return resolve_directory(destination, phase=phase)
@@ -68,4 +66,4 @@ def update_remote(
     """Get one pinned version and use that exact checkout as the update baseline."""
     with phase("Получение родительской версии для обновления"), TemporaryDirectory(prefix="cveta2-parent-") as holder:
         checkout = get_dataset(reference, version_id=version_id, output=Path(holder) / "parent")
-        return update_local(checkout, output, options, published=True)
+        return update_local(checkout, output, options)

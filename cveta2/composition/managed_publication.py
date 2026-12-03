@@ -1,4 +1,4 @@
-"""Connect managed publication to file, registry, image and ClearML adapters."""
+"""Connect managed publication to file, image and ClearML adapters."""
 
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ from typing import TYPE_CHECKING
 
 from loguru import logger
 
-from cveta2.adapters.class_api.http import HttpClassApi
 from cveta2.adapters.clearml.bundle import ClearMLStore, ManagedPublishRequest
 from cveta2.adapters.config.cache_locations import resolve_cache_locations
 from cveta2.adapters.config.settings import CacheConfig
@@ -164,7 +163,6 @@ def preview_publication(
     services = PublicationServices(
         read_draft=partial(read_publication_draft, phase=phase),
         read_parent=_read_parent,
-        fetch_registry=HttpClassApi().fetch,
         sync_media_sources=_sync_media_sources,
         inspect_media=_inspect_media,
         matching_roots=matching_image_roots,

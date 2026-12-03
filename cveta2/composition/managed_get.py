@@ -64,15 +64,13 @@ def _restore(pinned: "PinnedClearMLDataset", output: Path) -> None:
                 pinned.receipt.dataset,
             ):
                 raise ManagedDatasetError("dataset.yaml ClearML destination differs from the pinned version.")
-            if definition.classes is None:
-                raise ManagedDatasetError("The finalized version does not contain frozen classes in dataset.yaml.")
             with phase("Проверка состава управляемого набора"):
                 expected = payload_paths(read_snapshot(stage, phase=phase))
                 _check_manifest(advertised, expected)
             remaining = tuple(filename for filename in expected if filename not in roots)
             _copy(pinned, stage, remaining, advance)
         with phase("Сохранение квитанции версии ClearML"):
-            write_checkout_receipt(stage, pinned.receipt.model_copy(update={"published_classes": definition.classes}))
+            write_checkout_receipt(stage, pinned.receipt)
             rows = read_managed_csv(read_payload_bytes(stage, "dataset.csv"), source="dataset.csv")
             write_known_splits(stage, published_splits(rows))
 

@@ -50,9 +50,6 @@ clearml: {project: Quality/Steel, dataset: defects}
 api_url: https://registry.example/classes
 sources: [{type: s3-csv, uri: 's3://example-bucket/annotations/extra.csv'}]
 images: {local_root: [/cache-unmounted/images/quality/Steel.123]}
-classes:
-  "-1": {name: "Нет дефектов", is_empty: true}
-  "0": {name: "Кромка", is_empty: false}
 """,
         encoding="utf-8",
     )
@@ -73,6 +70,7 @@ classes:
             {"id": 1, "number": -1, "name": "Нет дефектов", "threshold": 0.5},
             {"id": 2, "number": 0, "name": "Кромка", "threshold": 0.5},
         ],
+        empty=[-1],
     )
     (directory / "dataset.csv").write_text(
         "image_name,image_width,image_height,instance_shape,instance_label,"
@@ -193,7 +191,8 @@ def test_verify_rejects_inconsistent_snapshot(
         ("dataset.csv", "Кромка", "Царапина", "unknown_class"),
         ("dataset.csv", ",train,", ",,", "pending_split"),
         ("dataset.csv", ",train,", ",validation,", "invalid_split"),
-        ("dataset.yaml", "is_empty: false", "is_empty: true", "class_presence_mismatch"),
+        ("classes.yaml", "is_empty: true", "is_empty: false", "missing_class"),
+        ("classes.yaml", "is_empty: false", "is_empty: true", "forbidden_class"),
     ],
 )
 def test_verify_reports_findings_against_published_rows(
@@ -305,3 +304,69 @@ def test_cli_verify_on_a_terminal_shows_elapsed_time_while_the_first_archive_rea
     output = terminal.getvalue()
     assert f"Проверка архивов · {len(_ARCHIVES)}/{len(_ARCHIVES)} · finished" in output
     assert "Локальная проверка" in output
+
+
+_HEADER = (
+    "image_name,image_width,image_height,instance_shape,instance_label,bbox_x_tl,bbox_y_tl,bbox_x_br,bbox_y_br,split\n"
+)
+
+
+def _expect_car_and_forbid_bus(payload: Path, *rows: str) -> None:
+    save_classes(
+        payload,
+        [
+            {"id": 11, "number": 7, "name": "car", "threshold": 0.5},
+            {"id": 12, "number": 8, "name": "bus", "threshold": 0.5},
+        ],
+        empty=[8],
+    )
+    (payload / "dataset.csv").write_text(_HEADER + "".join(rows), encoding="utf-8")
+
+
+def test_saved_expectations_pass_a_car_box_and_report_a_bus_box_with_the_missing_car(payload: Path) -> None:
+    _expect_car_and_forbid_bus(payload, "road.jpg,20,20,box,car,2,2,12,12,train\n")
+    assert ManagedDataset.open(payload).verify().ready
+
+    _expect_car_and_forbid_bus(payload, "road.jpg,20,20,box,bus,2,2,12,12,train\n")
+    result = ManagedDataset.open(payload).verify()
+
+    assert not result.ready
+    assert [(issue.code, issue.row_position) for issue in result.findings] == [
+        ("forbidden_class", 0),
+        ("missing_class", None),
+    ]
+    assert result.image_names[0] == "road.jpg"
+    assert "class 8 'bus'" in result.findings[0].message
+    assert "class 7 'car'" in result.findings[1].message
+
+
+@pytest.mark.parametrize("independent", [False, True])
+def test_the_only_car_and_a_bus_on_one_image_report_both_findings(payload: Path, *, independent: bool) -> None:
+    extra = "road.jpg,20,20,box,car,12,2,4,12,train\n" if independent else ""
+    _expect_car_and_forbid_bus(
+        payload,
+        "road.jpg,20,20,box,car,2,2,12,12,train\n",
+        "road.jpg,20,20,box,bus,4,4,14,14,train\n",
+        extra,
+        "sky.jpg,20,20,none,,,,,,train\n",
+    )
+
+    result = ManagedDataset.open(payload).verify()
+
+    assert not result.ready
+    codes = {(issue.code, issue.row_position) for issue in result.findings if issue.severity == "error"}
+    assert {("forbidden_class", 1), ("missing_class", None)} <= codes
+    assert (("invalid_box_area", 2) in codes) is independent
+
+
+def test_a_dataset_yaml_with_the_retired_frozen_classes_block_is_refused(payload: Path) -> None:
+    metadata = payload / "dataset.yaml"
+    metadata.write_text(
+        metadata.read_text(encoding="utf-8") + 'classes: {"0": {name: Кромка, is_empty: false}}\n', encoding="utf-8"
+    )
+
+    result = ManagedDataset(payload).verify()
+
+    assert not result.ready
+    assert "classes.yaml" in result.blockers[0]
+    assert "remove the classes block" in result.blockers[0]
