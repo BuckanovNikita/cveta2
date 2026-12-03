@@ -2,6 +2,137 @@
 
 <!-- version list -->
 
+## v0.30.0 (2026-12-03)
+
+### Bug Fixes
+
+- Keep elapsed time visible on a terminal while a managed stage is held
+  ([`3c30122`](https://github.com/BuckanovNikita/cveta2/commit/3c30122173f4504a2dceb82042052c6ba4b75b41))
+
+- Keep whole stage names on a terminal without a window size
+  ([`800a7fd`](https://github.com/BuckanovNikita/cveta2/commit/800a7fd6a53ff23d839debfc7499665e12189a4b))
+
+- Report an expired previous CSV version as a failed read in dataset update
+  ([`ffd6f58`](https://github.com/BuckanovNikita/cveta2/commit/ffd6f5897d1775591e7a06631eff501ad9813d92))
+
+- **bundle**: Name the row, not the value, in S3 path and task_id errors
+  ([`ef4b8d5`](https://github.com/BuckanovNikita/cveta2/commit/ef4b8d55f7ef9412b04424fb41461cef67b6cd29))
+
+- **bundle**: Name URL-shaped image_path, local roots and task_id by location
+  ([`333fa19`](https://github.com/BuckanovNikita/cveta2/commit/333fa196674cf47126003c4845ea8021532a83a9))
+
+- **bundle**: Refuse only real URLs as local roots
+  ([`468331c`](https://github.com/BuckanovNikita/cveta2/commit/468331cad64d7a695aa11446e8ac7701bace4e04))
+
+- **bundle**: Treat absolute and network-path URLs as URL-shaped
+  ([`2c38d12`](https://github.com/BuckanovNikita/cveta2/commit/2c38d1239b88cbfb9c3a7fc5dfdb7b155ca6e115))
+
+- **config**: Refuse a cache directory in an unvalidated projects entry on save
+  ([`1e395f8`](https://github.com/BuckanovNikita/cveta2/commit/1e395f8c5325dfd28d22f6ae62f7d1b00a72a851))
+
+- **managed**: Keep one registry in a publication preview and name read-back failures
+  ([`4dfa92f`](https://github.com/BuckanovNikita/cveta2/commit/4dfa92f80fa29ca1b92ebc2dae6bbe8af9beab3e))
+
+- **managed**: Keep the retired-layout advice for earlier managed versions only
+  ([`49e5112`](https://github.com/BuckanovNikita/cveta2/commit/49e51126926d2d11c12509a948d70e0832aca943))
+
+- **s3**: Apply the configured retry budget to listing and upload throttles
+  ([`0adf0d9`](https://github.com/BuckanovNikita/cveta2/commit/0adf0d92ce5f5611c743e2b5f2105e04e04683b3))
+
+- **verify**: Omit a URL-shaped --image-root from media findings
+  ([`8be52e8`](https://github.com/BuckanovNikita/cveta2/commit/8be52e813dd7f5f3b242111c23489ec7d67e3176))
+
+- **verify**: Omit URL-shaped image_path from media findings
+  ([`742825f`](https://github.com/BuckanovNikita/cveta2/commit/742825fde9caf69e4993e7ae14b0373607fbd6a2))
+
+### Continuous Integration
+
+- Trigger releases on push to main
+  ([`85783a1`](https://github.com/BuckanovNikita/cveta2/commit/85783a1c31d2b741bf84c5047271353bc7314aa7))
+
+### Documentation
+
+- Describe terminal timers and update counters for dataset commands
+  ([`6db49ee`](https://github.com/BuckanovNikita/cveta2/commit/6db49ee329d947a612dbbad1054c8aa8eb78d7e1))
+
+- List update's source lines, full-read reasons and parent line
+  ([`c7ac9da`](https://github.com/BuckanovNikita/cveta2/commit/c7ac9da7acca1d89da61761d5ca2e43b40ba419e))
+
+- Name snapshot.yaml in update's result and keep the previous-version CSV line
+  ([`d4a17ed`](https://github.com/BuckanovNikita/cveta2/commit/d4a17ede3d18ae43c2325a0b6d434ca330f4c7ff))
+
+- Restore the dataset update rules dropped with the counter list
+  ([`0870a91`](https://github.com/BuckanovNikita/cveta2/commit/0870a91b1a613a0b34656865167d19d4772ae216))
+
+- **adr**: List the image root and CVAT transport text in ADR 0004
+  ([`4888115`](https://github.com/BuckanovNikita/cveta2/commit/488811591616ad79c93bfd972d1aee7e4280c65f))
+
+- **adr**: Narrow ADR 0004 to values that can hold secrets
+  ([`9418e47`](https://github.com/BuckanovNikita/cveta2/commit/9418e47c36c1259d3adeefa21130ffba8f9279e0))
+
+- **adr**: Record URL-shaped paths and SDK error text in ADR 0004
+  ([`f90d8c4`](https://github.com/BuckanovNikita/cveta2/commit/f90d8c4fcb720e1a057ecbc196023f22be2a1045))
+
+- **managed**: Describe the snapshot.yaml, tasks.csv and classes.yaml layout
+  ([`5f8e114`](https://github.com/BuckanovNikita/cveta2/commit/5f8e114d5bf93c96ccee76d34473b00bf9bd663d))
+
+### Features
+
+- Count read and reused sources separately in dataset update
+  ([`0179ca6`](https://github.com/BuckanovNikita/cveta2/commit/0179ca6a104ee5a4c4f70e1f6d195163441c69d8))
+
+- Report downloaded CSVs, full-read reasons and the parent in dataset update
+  ([`db55705`](https://github.com/BuckanovNikita/cveta2/commit/db55705d79a44d4a59eb6a7353df837ed9b5bbfe))
+
+- **config**: Remove the personal cache settings from the Python API
+  ([`d7d4386`](https://github.com/BuckanovNikita/cveta2/commit/d7d4386528e5854e04c1f7bc459ae2a4f89989d7))
+
+- **managed**: Write and reopen the tasks.csv, classes.yaml and snapshot.yaml layout
+  ([`4afd3f7`](https://github.com/BuckanovNikita/cveta2/commit/4afd3f71f04146c41e5980c6ad42103dcdad6d3e))
+
+### Refactoring
+
+- **config**: Drop the personal cache lookups that can no longer match
+  ([`300d29f`](https://github.com/BuckanovNikita/cveta2/commit/300d29f7fa76a9603f5abe040ec37c6611456d8f))
+
+### Testing
+
+- Cover the parent line of a remote dataset update
+  ([`eab1444`](https://github.com/BuckanovNikita/cveta2/commit/eab1444d87c16b3f7fda2fe41525ad138d2624b4))
+
+- Follow the snapshot.yaml layout in the terminal and source-archive tests
+  ([`ba8bd51`](https://github.com/BuckanovNikita/cveta2/commit/ba8bd514bfdcece69c841fab658c46b77cc189df))
+
+- Pin redirected progress lines during a held nested stage
+  ([`ce779a4`](https://github.com/BuckanovNikita/cveta2/commit/ce779a4904515fcd040d6340f9f8501c87749016))
+
+- **convert**: Drop fixtures that named the removed personal image cache
+  ([`84f4910`](https://github.com/BuckanovNikita/cveta2/commit/84f491045ac14e634a77a6e3f217e3279c7a64dc))
+
+- **managed**: Cover unreadable task inventories and edits during a preview
+  ([`1fd4d5e`](https://github.com/BuckanovNikita/cveta2/commit/1fd4d5e3b01a7af767c846b745f353d9a1c2850e))
+
+- **managed**: Pin tasks.csv bytes, cell diagnostics and generated YAML shape
+  ([`1d322f4`](https://github.com/BuckanovNikita/cveta2/commit/1d322f42e2b56684b0aacaac564dda73266c7bb3))
+
+- **managed**: Port fixtures to the five-file generation layout
+  ([`ec0b242`](https://github.com/BuckanovNikita/cveta2/commit/ec0b2429ab9332f31f05d16b2af9ffe2bd058714))
+
+- **task-cache**: Make upload invalidation depend on the selected config
+  ([`5270fc8`](https://github.com/BuckanovNikita/cveta2/commit/5270fc8bc53d5bbadd170c17d88832cfeb0d63ca))
+
+### Breaking Changes
+
+- **config**: Cveta2.config and cveta2.composition.configuration no longer export ImageCacheConfig
+  (with get_cache_dir and set_cache_dir) or images_cache_dir_from, and CacheConfig and
+  CacheProjectSettings no longer have the images_root and tasks_root fields; the constructor and
+  model_validate of both models reject unknown keywords with a pydantic ValidationError
+  (model_copy(update=) and model_construct do not validate). Cache locations come from cache_folders
+  in the team (global) file: use cveta2.config.resolve_images_cache_dirs (or
+  resolve_images_cache_dir) for image directories and cveta2.task_cache.get_task_cache_dir(root=)
+  for an explicit annotation-cache root.
+
+
 ## v0.29.0 (2026-12-02)
 
 ### Bug Fixes
