@@ -66,6 +66,26 @@ class PublicationImageCache:
 
 
 @dataclass(frozen=True)
+class MediaLookup:
+    """What one look at the shared cache folders found for the images of a draft.
+
+    An image *claims* a file of a syncable project when a sync of that
+    project could create the file and the resolver would then use it for the
+    image: by its S3 key, or by an ``image_path`` below one of the project's
+    directories.
+    """
+
+    images: int  # distinct images that claim a file of a syncable project
+    lacking: int  # of those, images with a claimed file that some writable folder lacks
+    needs_listing: int  # images whose resolution needs a project's S3 listing
+
+    @property
+    def sync_needed(self) -> bool:
+        """Whether the sync could change what the check reads."""
+        return self.lacking > 0 or self.needs_listing > 0
+
+
+@dataclass(frozen=True)
 class PublicationMedia:
     """Inspection results, stable local path cells and configured project mirrors."""
 

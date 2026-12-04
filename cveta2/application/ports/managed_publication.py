@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from cveta2.domain.configuration.models import ClearMLDestination
     from cveta2.domain.managed.publication import (
         ManagedPublicationPreview,
+        MediaLookup,
         PendingPublication,
         PublicationAttempt,
         PublicationDraft,
@@ -26,7 +27,11 @@ if TYPE_CHECKING:
 
 
 class MediaSources(Protocol):
-    """One check's image cache: sync the declared projects, then inspect the rows."""
+    """One check's image cache: look for the rows' files, sync the declared projects on a miss, inspect the rows."""
+
+    def look(self) -> MediaLookup:
+        """Look for every image of the draft where a sync would put it; a failed look reports a miss."""
+        ...
 
     def sync(self) -> None:
         """Bring the shared cache folders up to date; failures warn."""

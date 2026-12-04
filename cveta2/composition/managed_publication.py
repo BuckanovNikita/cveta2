@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 from contextlib import ExitStack, contextmanager, redirect_stdout
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import partial
 from threading import RLock
 from typing import TYPE_CHECKING
@@ -18,7 +18,7 @@ from cveta2.adapters.execution.progress import phase
 from cveta2.adapters.files.cache_folders import FolderImageStore
 from cveta2.adapters.files.image_search import cache_project_dirs, cache_project_key
 from cveta2.adapters.files.managed_images import matching_image_roots
-from cveta2.adapters.files.managed_media import inspect_publication_media
+from cveta2.adapters.files.managed_media import inspect_publication_media, look_for_publication_media
 from cveta2.adapters.files.managed_publication import (
     read_publication_draft,
     read_publication_parent,
@@ -36,7 +36,7 @@ from cveta2.composition.workflows import project_cloud_storage
 from cveta2.domain.cache_folders import IMAGES_SUBDIR, project_images_relpath
 from cveta2.domain.errors import Cveta2Error
 from cveta2.domain.managed.metadata import ManagedDatasetError
-from cveta2.domain.managed.publication import PublicationImageCache
+from cveta2.domain.managed.publication import MediaLookup, PublicationImageCache
 from cveta2.domain.managed.snapshot import ObservedProject
 
 if TYPE_CHECKING:
@@ -150,7 +150,9 @@ class _MediaSession:
     folders: CacheFolders
     settings: CacheConfig
     stack: ExitStack
-    _caches: tuple[PublicationImageCache, ...] | None = None
+    _caches: tuple[PublicationImageCache, ...] | None = field(init=False, default=None)
+    # The look's discovered directories and the folders readable when they were discovered.
+    _looked: tuple[tuple[Path, ...], tuple[PublicationImageCache, ...]] | None = field(init=False, default=None)
 
     def describe(self) -> tuple[PublicationImageCache, ...]:
         """Open the CVAT session once and describe every declared project in order."""
@@ -163,17 +165,38 @@ class _MediaSession:
             self._caches = tuple(_describe_project(client, source, self.settings) for source in self.sources)
         return self._caches
 
+    def look(self) -> MediaLookup:
+        """Look for the draft's images in the folders; a failed look warns and reports a miss."""
+        caches = self.describe()
+        readable = self.folders.readable()
+        try:
+            rooted = _with_roots(caches, self.folders)
+            self._looked = (readable, rooted)
+            return look_for_publication_media(self.directory, self.draft, rooted, self.folders)
+        except (Cveta2Error, OSError, ValueError) as error:  # a path a folder look rejects, such as one with NUL
+            logger.warning(f"Поиск изображений в кэше не завершён: {error}")
+            return MediaLookup(images=0, lacking=1, needs_listing=0)
+
     def sync(self) -> None:
         """Sync the full sync root of every declared project and keep what the sync recorded."""
         caches = self.describe()
+        self._looked = None
         self._caches = tuple(
             _sync_project(source.project_id, cache, self.folders)
             for source, cache in zip(self.sources, caches, strict=True)
         )
 
     def inspect(self) -> PublicationMedia:
-        """Inspect the rows against the stored caches and the folders readable now."""
-        caches = _with_roots(self.describe(), self.folders)
+        """Inspect the rows against the stored caches and the folders readable now.
+
+        Without a sync and with the same readable folders as at the look, the
+        directories the look discovered are used again, so a directory that
+        cannot be listed is reported once.
+        """
+        if self._looked is not None and self._looked[0] == self.folders.readable():
+            caches = self._looked[1]
+        else:
+            caches = _with_roots(self.describe(), self.folders)
         return _inspect_media(self.directory, self.draft, caches)
 
 

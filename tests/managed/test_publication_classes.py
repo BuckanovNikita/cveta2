@@ -23,7 +23,7 @@ from cveta2.adapters.files.managed_publish_state import LocalPublishState
 from cveta2.application.ports.managed_progress import silent_phase
 from cveta2.application.ports.managed_publication import PublicationServices, PublishServices
 from cveta2.application.use_cases.managed_publication import preview_publication, publish_dataset
-from cveta2.domain.managed.publication import ManagedPublicationError, PublicationMedia
+from cveta2.domain.managed.publication import ManagedPublicationError, MediaLookup, PublicationMedia
 from cveta2.domain.verification.models import MediaInspection, MediaRowFact
 from tests.managed.layout import save_classes, save_fetch
 
@@ -102,6 +102,10 @@ class _Media:
 
     directory: Path
     draft: PublicationDraft
+
+    def look(self) -> MediaLookup:
+        """Nothing is missing."""
+        return MediaLookup(images=0, lacking=0, needs_listing=0)
 
     def sync(self) -> None:
         """Nothing to sync."""

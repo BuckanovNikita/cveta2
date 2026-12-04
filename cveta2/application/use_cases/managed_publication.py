@@ -32,9 +32,12 @@ def _validate(directory: Path, services: PublicationServices, *, force_resplit: 
         with services.phase("Проверка родительской версии ClearML"):
             parent = services.read_parent(draft.definition.clearml, draft.expected_parent)
         with ExitStack() as stack:
-            with services.phase("Синхронизация кэша изображений"):
+            with services.phase("Поиск изображений в кэше"):
                 sources = stack.enter_context(services.media_sources(directory, draft))
-                sources.sync()
+                lookup = sources.look()
+            if lookup.sync_needed:
+                with services.phase("Синхронизация кэша изображений"):
+                    sources.sync()
             with services.phase("Проверка изображений"):
                 media = sources.inspect()
         with services.phase("Валидация строк, исправления и проверка классов"):

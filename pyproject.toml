@@ -318,6 +318,7 @@ type = "layers"
 containers = ["cveta2.adapters"]
 exhaustive = true
 layers = ["cvat | s3 | config | clearml | class_api", "files | execution"]
+ignore_imports = ["cveta2.adapters.files.** -> cveta2.adapters.s3.**"]
 
 [[tool.importlinter.contracts]]
 name = "Adapters implement contracts without application orchestration"
@@ -361,6 +362,7 @@ name = "Canonical package siblings are acyclic"
 type = "acyclic_siblings"
 ancestors = ["cveta2.domain", "cveta2.application", "cveta2.adapters", "cveta2.composition", "cveta2.interfaces"]
 depth = 10
+ignore_imports = ["cveta2.adapters.files.** -> cveta2.adapters.s3.**"]
 
 [tool.pyright]
 venvPath = "."

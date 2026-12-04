@@ -47,7 +47,7 @@ if TYPE_CHECKING:
     from pathlib import Path
     from typing import Self
 
-    from cveta2.adapters.files.cache_folders import FolderImageStore
+    from cveta2.adapters.files.cache_folders import FolderImageStore, FolderLook
     from cveta2.adapters.s3.types import S3Client
     from cveta2.domain.models import AnnotationRecord, DeletedImage, ProjectAnnotations
 
@@ -130,6 +130,23 @@ def _check_all_folders(store: "FolderImageStore", local_names: "Sequence[str]", 
         catch=(),
         desc="Checking shared cache folders",
         unit=unit,
+    )
+    return [outcome for outcome in outcomes if not isinstance(outcome, Exception)]
+
+
+def look_in_folders(store: "FolderImageStore", local_names: "Sequence[str]") -> "list[FolderLook]":
+    """Look for every name in the folders as :func:`_check_all_folders` checks them, but never copy.
+
+    The looks run as many at a time as the sync's folder checks, because on
+    a network disk each one is a round-trip. Results line up with *local_names*.
+    """
+    outcomes = run_concurrent(
+        local_names,
+        store.look,
+        max_workers=Workers.s3,
+        catch=(),
+        desc="Checking shared cache folders",
+        unit="img",
     )
     return [outcome for outcome in outcomes if not isinstance(outcome, Exception)]
 

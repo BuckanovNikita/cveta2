@@ -434,6 +434,8 @@ def write_file_atomic(root: Path, destination: Path, data: bytes) -> None:
 
 
 CopyOutcome = Literal["copied", "held", "unreadable"]
+FolderLook = Literal["held", "lacking", "unavailable"]
+"""What one look at every folder makes of a file, without copying it."""
 
 
 class FolderImageStore:
@@ -547,6 +549,21 @@ class FolderImageStore:
                 continue
             return True
         return False
+
+    def look(self, local_name: str) -> FolderLook:
+        """Apply the presence rule to *local_name* without copying or writing anything.
+
+        ``lacking`` means a writable folder has nothing at its place, so a
+        sync would write it. ``held`` means no writable folder lacks it and
+        this user can open a copy, which is opened as a sync opens it, so a
+        copy that cannot be read gets the same warning. ``unavailable``
+        covers the rest: links or other entries only, or only copies this
+        user cannot read; a sync would not write such a file either.
+        """
+        holders, lacking = self.presence(local_name)
+        if lacking:
+            return "lacking"
+        return "held" if holders and self.can_read(local_name, holders) else "unavailable"
 
     def copy_from(self, local_name: str, holders: Sequence[Path], targets: Sequence[Path]) -> CopyOutcome:
         """Copy *local_name* from the first holder that can be read into every target.
