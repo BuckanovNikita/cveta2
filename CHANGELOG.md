@@ -2,6 +2,113 @@
 
 <!-- version list -->
 
+## v0.31.0 (2026-12-04)
+
+### Bug Fixes
+
+- **managed**: Count clip-repairable boxes in the offline class check
+  ([`f6a4610`](https://github.com/BuckanovNikita/cveta2/commit/f6a46107752ca23f5989538b788cff21ad2d08fd))
+
+- **managed**: Count required classes on the rows publication keeps
+  ([`3e957ed`](https://github.com/BuckanovNikita/cveta2/commit/3e957eda3b6368d57bc11cf4e574cc81c9ea00a5))
+
+- **managed**: List each class problem once as a blocking cause in the preview table
+  ([`b897f2a`](https://github.com/BuckanovNikita/cveta2/commit/b897f2af455e1b14badbed1b49c6bd3ecdf22f26))
+
+- **managed**: Print registry changes and rewritten labels in dataset update output
+  ([`15a6d1b`](https://github.com/BuckanovNikita/cveta2/commit/15a6d1bb630957664ed6c503f43b1cec3908bd25))
+
+- **managed**: Promote one task at a time whatever an earlier call configured
+  ([`994cb56`](https://github.com/BuckanovNikita/cveta2/commit/994cb56af33612145b605011f02e19a01ad7de6d))
+
+- **managed**: Refuse one class name shared by several active registry numbers
+  ([`7af9098`](https://github.com/BuckanovNikita/cveta2/commit/7af9098c0730484ebd6b316638deb54e72031663))
+
+- **managed**: State the forbidden-box count without a plural mismatch
+  ([`4fe12b4`](https://github.com/BuckanovNikita/cveta2/commit/4fe12b43129b7b1aff61d38d098bad4da46900c5))
+
+### Documentation
+
+- Describe annotation promotion as the default of fetch and dataset commands
+  ([`318770a`](https://github.com/BuckanovNikita/cveta2/commit/318770a1fd53b742e80ed273db22dcb1edf477c4))
+
+- Describe reviewer-owned class expectations in the managed guides
+  ([`b612e2d`](https://github.com/BuckanovNikita/cveta2/commit/b612e2d3aa526966ae9d3e0bdd92579024d0a864))
+
+- Describe the shared row rule of the local and publication class checks
+  ([`85d9a6a`](https://github.com/BuckanovNikita/cveta2/commit/85d9a6a3ec63650bdd428522276d535657feebaf))
+
+- Drop the frozen classes blocker and the registry outage from the managed reference
+  ([`7e0541b`](https://github.com/BuckanovNikita/cveta2/commit/7e0541bc6dd629b8be9e4ee2260ae7ddb37bcc95))
+
+- Format the split example in the managed workflow guide
+  ([`a1ff53e`](https://github.com/BuckanovNikita/cveta2/commit/a1ff53e9a47631021fb8ea0245168f0646453808))
+
+- State the stage condition wherever the promotion rule is summarised
+  ([`5f2b156`](https://github.com/BuckanovNikita/cveta2/commit/5f2b156b2f46e2eb7cc70502f0a021a98500a601))
+
+- **adr**: Record annotation promotion as the default of fetch and managed fetches
+  ([`2aca697`](https://github.com/BuckanovNikita/cveta2/commit/2aca697261623e8953fdaa460d38a3848500958b))
+
+- **adr**: Record reviewer-owned class expectations and saved-registry publication
+  ([`7e6795e`](https://github.com/BuckanovNikita/cveta2/commit/7e6795ed866f4f621ff2620a2458973a5240a1db))
+
+### Features
+
+- **fetch**: Check cache folders and stop only when a task has jobs to promote
+  ([`9bf143b`](https://github.com/BuckanovNikita/cveta2/commit/9bf143b2911f2ba6fd1ba12f6a7ae68983aced78))
+
+- **fetch**: Promote completed annotation jobs by default
+  ([`5bc1560`](https://github.com/BuckanovNikita/cveta2/commit/5bc15606b53d2b1d22c17891721dcfbb628f699c))
+
+- **managed**: Enforce saved class expectations in verify and publish
+  ([`fdf5820`](https://github.com/BuckanovNikita/cveta2/commit/fdf58204d603c661ae74fb66281ad309487efc7d))
+
+- **managed**: Preserve class expectations across registry changes on update
+  ([`3eb34c8`](https://github.com/BuckanovNikita/cveta2/commit/3eb34c80f1c16117b6065947d5d2d38a4977b9fe))
+
+- **managed**: Promote completed annotation jobs in CVAT project sources
+  ([`5c5c60a`](https://github.com/BuckanovNikita/cveta2/commit/5c5c60a0a2361666b75adf532a50eaf223acb7ea))
+
+- **managed**: Promote completed annotation jobs in dataset init and update
+  ([`9aa60a7`](https://github.com/BuckanovNikita/cveta2/commit/9aa60a70ed6f8c0c9c718234d3951398c3115a1e))
+
+### Testing
+
+- **fetch**: Pin the opt-out hint of a failed cache open, per-job logging on failure and the
+  plain-run warnings
+  ([`0b0ac1f`](https://github.com/BuckanovNikita/cveta2/commit/0b0ac1f65f8d51eeae5f1cb0d3c2465da8c91c17))
+
+- **integration**: Assert the registry report in the lifecycle update output
+  ([`c21ec8d`](https://github.com/BuckanovNikita/cveta2/commit/c21ec8d71ababf45ab707cdf86c5a65a0b260b9c))
+
+- **integration**: Prove default promotion and keep other stand runs read-only
+  ([`8bcf2e5`](https://github.com/BuckanovNikita/cveta2/commit/8bcf2e567bb33baf5febd78ae62a7f317399ced0))
+
+- **integration**: Publish a renamed class that has boxes in the repeat cycle
+  ([`9705e99`](https://github.com/BuckanovNikita/cveta2/commit/9705e99262975444d17724e234fb987069d8757a))
+
+- **integration**: Replay the class registry lifecycle through the dataset commands
+  ([`2b0d4f4`](https://github.com/BuckanovNikita/cveta2/commit/2b0d4f48c04e82b6d5acd73c34489ecd4e4d0935))
+
+- **integration**: Review class expectations before managed publication
+  ([`f6b091b`](https://github.com/BuckanovNikita/cveta2/commit/f6b091b87af0e9228f6d8a63b50d33cccef26866))
+
+- **managed**: Pin the promotion cache, client, folder set, phase text, project loop and Python
+  defaults
+  ([`7d0c777`](https://github.com/BuckanovNikita/cveta2/commit/7d0c77702c6a3187f5384ec804a8a39719204188))
+
+- **managed**: Resume a returned retired class as the conflict error advises
+  ([`b8c664e`](https://github.com/BuckanovNikita/cveta2/commit/b8c664e331d255ea8a1b2c43dd415f60db5fee9b))
+
+### Breaking Changes
+
+- **managed**: Cveta2 dataset init, cveta2 dataset update and ManagedDataset.init/update/update_from
+  now move completed annotation-stage jobs of eligible tasks to acceptance in every declared CVAT
+  project before reading it. Pass --no-skip-validation or skip_validation=False to keep CVAT
+  unchanged. dataset update now reads the class registry before the source inventory.
+
+
 ## v0.30.0 (2026-12-03)
 
 ### Bug Fixes
