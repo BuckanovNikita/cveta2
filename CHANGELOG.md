@@ -2,6 +2,45 @@
 
 <!-- version list -->
 
+## v0.32.0 (2026-12-04)
+
+### Bug Fixes
+
+- **managed**: Say all images are cached only when none is unavailable
+  ([`c34aaa3`](https://github.com/sv-vibe/cveta2/commit/c34aaa314b23c743668a59d43bea4458fa702a82))
+
+- **managed**: Warn once per directory when the publication check syncs after its look
+  ([`7f4cf49`](https://github.com/sv-vibe/cveta2/commit/7f4cf49e458d13b8776c4656ba51925d30bcf979))
+
+### Documentation
+
+- **dataset**: Simplify the unavailable-image sentence of verify --for-publish
+  ([`3974d88`](https://github.com/sv-vibe/cveta2/commit/3974d8869fb841b200927f2ede98d433bdf517be))
+
+### Features
+
+- **managed**: Report what the publication check found in the image cache
+  ([`652a561`](https://github.com/sv-vibe/cveta2/commit/652a561108bafd30cc4d13727500100d43a66e3a))
+
+### Performance Improvements
+
+- **managed**: Sync the image cache only when the publication check misses an image
+  ([`ac2f590`](https://github.com/sv-vibe/cveta2/commit/ac2f59003fb0518b8bdeeb018c0fc96cbbe7e202))
+
+### Refactoring
+
+- **managed**: Split the publication cache sync into a media session
+  ([`f7670c6`](https://github.com/sv-vibe/cveta2/commit/f7670c699a45c8a000597a13c47f18543aa91f58))
+
+### Testing
+
+- **managed**: Pin key resolution across projects on different buckets
+  ([`f6f92bf`](https://github.com/sv-vibe/cveta2/commit/f6f92bfac7a30c4408f784d29e346d723148d59f))
+
+- **managed**: Pin the publication check's folder switch-off and import-cycle rules
+  ([`ebc8ee2`](https://github.com/sv-vibe/cveta2/commit/ebc8ee2a83da61eec750e7aa2691c486a5dfce00))
+
+
 ## v0.31.0 (2026-12-04)
 
 ### Bug Fixes
