@@ -2,6 +2,38 @@
 
 <!-- version list -->
 
+## v0.33.0 (2026-12-04)
+
+### Build System
+
+- List the author by name only
+  ([`89d6ae3`](https://github.com/sv-vibe/cveta2/commit/89d6ae34b6a1e2b9da039caf927f7e8432485e4f))
+
+- Pin mypy and catch a broken image in the wheel check
+  ([`c16d58d`](https://github.com/sv-vibe/cveta2/commit/c16d58d999625983ab811c66620414f2d6d04516))
+
+- Ship the MIT text and a PyPI description with working links
+  ([`51f56ca`](https://github.com/sv-vibe/cveta2/commit/51f56ca848517c65812028fd6a7b13128038d67f))
+
+### Continuous Integration
+
+- Upload each release tag to PyPI
+  ([`3383c5b`](https://github.com/sv-vibe/cveta2/commit/3383c5bcc59cad557c656e1a1070387319cf5e12))
+
+### Documentation
+
+- Install from PyPI and record how a release is uploaded
+  ([`42ebc02`](https://github.com/sv-vibe/cveta2/commit/42ebc020336cd58355afef9448b772e8863954a5))
+
+- Pin ADR 0015 to the final code and name the wheel check rule
+  ([`b89c108`](https://github.com/sv-vibe/cveta2/commit/b89c108153a5a4a1091b0b747e7de2483cf40b23))
+
+### Features
+
+- Make cveta2 installable from PyPI
+  ([`1cc7e3c`](https://github.com/sv-vibe/cveta2/commit/1cc7e3ca1cba5bbbf575470280338cb0ba6ae319))
+
+
 ## v0.32.0 (2026-12-04)
 
 ### Bug Fixes
