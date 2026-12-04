@@ -176,10 +176,34 @@ class _MediaSession:
         try:
             rooted = _with_roots(caches, self.folders, self._warned)
             self._looked = (readable, rooted)
-            return look_for_publication_media(self.directory, self.draft, rooted, self.folders)
+            lookup = look_for_publication_media(self.directory, self.draft, rooted, self.folders)
         except (Cveta2Error, OSError, ValueError) as error:  # a path a folder look rejects, such as one with NUL
             logger.warning(f"Поиск изображений в кэше не завершён: {error}")
             return MediaLookup(images=0, lacking=1, needs_listing=0)
+        self._report(lookup)
+        return lookup
+
+    def _report(self, lookup: MediaLookup) -> None:
+        for source, count in zip(self.sources, lookup.unavailable, strict=True):
+            if count:
+                logger.warning(
+                    f"Проект CVAT {source.project_id}: {count} изображений датасета нет в доступных копиях, "
+                    "и ни один общий каталог кэша не может их принять."
+                )
+        if lookup.lacking:
+            logger.info(
+                f"В общих каталогах кэша не хватает {lookup.lacking} из {lookup.images} изображений датасета — "
+                "синхронизируем кэш проектов CVAT."
+            )
+        elif lookup.needs_listing:
+            logger.info(
+                f"Для {lookup.needs_listing} изображений датасета нужен список объектов S3 — "
+                "синхронизируем кэш проектов CVAT."
+            )
+        elif lookup.images:
+            logger.info(
+                f"Все {lookup.images} изображений датасета уже есть в общих каталогах кэша — синхронизация не нужна."
+            )
 
     def sync(self) -> None:
         """Sync the full sync root of every declared project and keep what the sync recorded."""

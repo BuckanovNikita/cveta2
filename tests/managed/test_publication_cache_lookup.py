@@ -426,3 +426,69 @@ def test_real_path_claims_the_absent_current_directory_through_a_symlinked_folde
     assert len(cached.s3.list_requests) == 1
     assert all((cached.projects[0] / name).is_file() for name in NAMES)
     assert result.changes.quarantined_images == ()
+
+
+def test_complete_cache_says_no_sync_is_needed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_info_logs: list[str]
+) -> None:
+    check(complete(tmp_path, monkeypatch))
+    assert any("Все 2 изображений датасета уже есть в общих каталогах кэша" in line for line in capture_info_logs)
+    assert not any("синхронизируем кэш" in line for line in capture_info_logs)
+
+
+def test_miss_says_how_many_images_are_lacking(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_info_logs: list[str]
+) -> None:
+    cached = complete(tmp_path, monkeypatch)
+    (cached.projects[1] / "val.jpg").unlink()
+    check(cached)
+    assert any("не хватает 1 из 2 изображений датасета" in line for line in capture_info_logs)
+    assert not any("изображений датасета уже есть" in line for line in capture_info_logs)
+
+
+def test_listing_miss_says_the_listing_is_needed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_info_logs: list[str]
+) -> None:
+    check(second_candidate_key(tmp_path, monkeypatch))
+    assert any("Для 2 изображений датасета нужен список объектов S3" in line for line in capture_info_logs)
+
+
+@_SKIP_ROOT
+def test_no_writable_folder_names_the_project_and_the_count(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_logs: list[str]
+) -> None:
+    check(read_only_folder(tmp_path, monkeypatch))
+    assert any(
+        "Проект CVAT 123: 1 изображений" in line and "ни один общий каталог кэша" in line for line in capture_logs
+    )
+
+
+@_SKIP_ROOT
+def test_unreadable_copy_gets_the_folder_read_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_logs: list[str]
+) -> None:
+    cached = unreadable_copy(tmp_path, monkeypatch)
+    check(cached)
+    assert any("не удалось прочитать" in line and str(cached.projects[0]) in line for line in capture_logs)
+    assert any("Проект CVAT 123: 1 изображений" in line for line in capture_logs)
+
+
+def test_link_at_file_gets_the_folder_read_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_logs: list[str]
+) -> None:
+    check(link_at_file(tmp_path, monkeypatch))
+    assert any("не удалось прочитать" in line and "NotADirectoryError" in line for line in capture_logs)
+
+
+def test_failed_look_logs_only_its_own_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_info_logs: list[str]
+) -> None:
+    cached = complete(tmp_path, monkeypatch)
+
+    def broken(*_: object) -> None:
+        raise OSError("disk gone")
+
+    monkeypatch.setattr("cveta2.composition.managed_publication.look_for_publication_media", broken)
+    check(cached)
+    assert any("Поиск изображений в кэше не завершён" in line for line in capture_info_logs)
+    assert not any("изображений датасета" in line for line in capture_info_logs)

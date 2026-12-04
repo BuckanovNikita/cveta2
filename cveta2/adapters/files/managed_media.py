@@ -269,6 +269,7 @@ def look_for_publication_media(
         if resolve(*reference).unlisted:
             needs_listing += 1
     missing: set[tuple[int, str]] = set()
+    unavailable = [0] * len(projects)
     for index, project in enumerate(projects):
         if project.current_directory is None:
             continue
@@ -277,8 +278,11 @@ def look_for_publication_media(
             continue
         looks = look_in_folders(FolderImageStore(folders, project.current_directory), names)
         missing.update((index, name) for name, look in zip(names, looks, strict=True) if look == "lacking")
+        unavailable[index] = looks.count("unavailable")
     lacking = sum(1 for claims in claimed.values() if claims & missing)
-    return MediaLookup(images=len(claimed), lacking=lacking, needs_listing=needs_listing)
+    return MediaLookup(
+        images=len(claimed), lacking=lacking, needs_listing=needs_listing, unavailable=tuple(unavailable)
+    )
 
 
 def inspect_publication_media(

@@ -78,6 +78,8 @@ class MediaLookup:
     images: int  # distinct images that claim a file of a syncable project
     lacking: int  # of those, images with a claimed file that some writable folder lacks
     needs_listing: int  # images whose resolution needs a project's S3 listing
+    # Per project, in the order looked at: claimed files no folder can give and no writable folder can take.
+    unavailable: tuple[int, ...] = ()
 
     @property
     def sync_needed(self) -> bool:
