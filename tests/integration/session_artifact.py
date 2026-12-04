@@ -6,14 +6,9 @@ import re
 import shutil
 import subprocess
 import tempfile
-import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-from packaging.utils import parse_wheel_filename
-from packaging.version import Version
-
-CONTRACT = "detection-dataset-contract"
 EXPORT = ["uv", "export", "--locked", "--no-dev", "--no-emit-project", "--no-header"]
 LOCAL_WHEEL = re.compile(r"file:///tmp/deps/([^/\s]+\.whl) --hash=sha256:([a-f0-9]{64})")
 
@@ -52,6 +47,7 @@ def _identify(context: Path) -> Artifact:
     (wheel,) = context.glob("*.whl")
     revision = (context / "revision").read_text(encoding="ascii")
     requirements = context / "requirements.txt"
+    # Contexts retained before the contract moved to PyPI carry its wheel in deps/.
     for line in requirements.read_text(encoding="utf-8").splitlines():
         if match := LOCAL_WHEEL.fullmatch(line):
             filename, digest = match.groups()
@@ -64,53 +60,7 @@ def _identify(context: Path) -> Artifact:
 
 
 def _stage_requirements(context: Path, root: Path, env: dict[str, str]) -> None:
-    runtime = _command(EXPORT, root, env)
-    matches = re.findall(rf"^{CONTRACT} @ (git\+https://[^\s]+@[a-f0-9]{{40}})$", runtime, re.MULTILINE)
-    if len(matches) != 1:
-        raise ArtifactError(f"expected one locked public HTTPS Git requirement for {CONTRACT}")
-
-    with (root / "uv.lock").open("rb") as stream:
-        packages = tomllib.load(stream)["package"]
-    versions = {Version(package["version"]) for package in packages if package["name"] == CONTRACT}
-    deps = context / "deps"
-    deps.mkdir()
-    requirement = matches[0]
-    try:
-        _command(
-            [
-                "uv",
-                "run",
-                "--no-project",
-                "--python",
-                "3.12",
-                "--with",
-                "pip",
-                "python",
-                "-m",
-                "pip",
-                "wheel",
-                "--no-deps",
-                "--wheel-dir",
-                str(deps),
-                requirement,
-            ],
-            root,
-            env,
-        )
-    except ArtifactError as error:
-        raise ArtifactError(f"failed to build {requirement}: {error}") from error
-    wheels = list(deps.glob("*.whl"))
-    if len(wheels) != 1:
-        raise ArtifactError(f"expected one wheel from {requirement}")
-    wheel = wheels[0]
-    name, version, _, tags = parse_wheel_filename(wheel.name)
-    if name != CONTRACT or versions != {version} or any(tag.platform != "any" for tag in tags):
-        raise ArtifactError(f"unexpected wheel {wheel.name} from {requirement}")
-    requirements = _command([*EXPORT, "--no-emit-package", CONTRACT], root, env)
-    (context / "requirements.txt").write_text(
-        f"{requirements}\nfile:///tmp/deps/{wheel.name} --hash=sha256:{_digest(wheel)}\n",
-        encoding="utf-8",
-    )
+    (context / "requirements.txt").write_text(f"{_command(EXPORT, root, env)}\n", encoding="utf-8")
 
 
 def _verified(context: Path, key: str) -> Artifact:

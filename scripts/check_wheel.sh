@@ -50,7 +50,7 @@ for version in 3.12 3.13; do
     diff -u expected-version module-version
     "$python" -I - <<'PY'
 import re
-from importlib.metadata import metadata, version
+from importlib.metadata import metadata, requires, version
 from importlib.resources import files
 from pathlib import Path
 
@@ -67,6 +67,7 @@ assert package.get_all("License-File") == ["LICENSE"], package.get_all("License-
 assert not re.search(r"\]\((?!https?://|mailto:|#)", description), "relative link in the PyPI description"
 assert "```mermaid" not in description
 assert f"/blob/v{version('cveta2')}/GLOSSARY.md#" in description
+assert not [line for line in requires("cveta2") or [] if " @ " in line], "direct reference in Requires-Dist"
 config = cveta2.CvatConfig.load()
 assert (config.host, config.organization) == ("https://team.example", "team")
 assert (config.username, config.password) == ("wheel-user", "wheel-password")
