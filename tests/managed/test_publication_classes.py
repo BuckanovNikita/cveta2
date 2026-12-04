@@ -7,6 +7,8 @@ registry calls; the staged payload is still read back by offline verification.
 from __future__ import annotations
 
 import json
+from contextlib import nullcontext
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
@@ -21,7 +23,7 @@ from cveta2.adapters.files.managed_publish_state import LocalPublishState
 from cveta2.application.ports.managed_progress import silent_phase
 from cveta2.application.ports.managed_publication import PublicationServices, PublishServices
 from cveta2.application.use_cases.managed_publication import preview_publication, publish_dataset
-from cveta2.domain.managed.publication import ManagedPublicationError, PublicationMedia
+from cveta2.domain.managed.publication import ManagedPublicationError, MediaLookup, PublicationMedia
 from cveta2.domain.verification.models import MediaInspection, MediaRowFact
 from tests.managed.layout import save_classes, save_fetch
 
@@ -94,12 +96,29 @@ def _inspect(_directory: Path, draft: PublicationDraft, _caches: object) -> Publ
     return PublicationMedia(MediaInspection(facts), paths, ())
 
 
+@dataclass(frozen=True)
+class _Media:
+    """Media sources that sync nothing and find every referenced image."""
+
+    directory: Path
+    draft: PublicationDraft
+
+    def look(self) -> MediaLookup:
+        """Nothing is missing."""
+        return MediaLookup(images=0, lacking=0, needs_listing=0)
+
+    def sync(self) -> None:
+        """Nothing to sync."""
+
+    def inspect(self) -> PublicationMedia:
+        return _inspect(self.directory, self.draft, ())
+
+
 def _services() -> PublicationServices:
     return PublicationServices(
         read_draft=read_publication_draft,
         read_parent=lambda _destination, _expected: None,
-        sync_media_sources=lambda _draft: (),
-        inspect_media=_inspect,
+        media_sources=lambda directory, draft: nullcontext(_Media(directory, draft)),
         matching_roots=lambda _clean, _projects: [],
         write_preview=write_publication_preview,
         phase=silent_phase,

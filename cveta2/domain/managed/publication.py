@@ -11,7 +11,7 @@ from cveta2.domain.configuration.models import ClearMLDestination
 from cveta2.domain.managed.metadata import ManagedDatasetError, ManagedRecord, SchemaVersion
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from pathlib import Path, PurePosixPath
 
     import pandas as pd
 
@@ -52,7 +52,39 @@ class PublicationImageCache:
     storage: CloudStorageInfo | None
     ignored_prefix: str | None
     listed_keys: frozenset[str] | None = None
-    current_directory_name: str | None = None
+    current_directory: PurePosixPath | None = None  # images/<organization>/<name>.<ID> below a folder root
+
+    @property
+    def current_directory_name(self) -> str | None:
+        """The last component of the current-name directory."""
+        return None if self.current_directory is None else self.current_directory.name
+
+    @property
+    def syncable(self) -> bool:
+        """Whether the project's CVAT lookup gave both a cloud storage and a directory."""
+        return self.storage is not None and self.current_directory is not None
+
+
+@dataclass(frozen=True)
+class MediaLookup:
+    """What one look at the shared cache folders found for the images of a draft.
+
+    An image *claims* a file of a syncable project when a sync of that
+    project could create the file and the resolver would then use it for the
+    image: by its S3 key, or by an ``image_path`` below one of the project's
+    directories.
+    """
+
+    images: int  # distinct images that claim a file of a syncable project
+    lacking: int  # of those, images with a claimed file that some writable folder lacks
+    needs_listing: int  # images whose resolution needs a project's S3 listing
+    # Per project, in the order looked at: claimed files no folder can give and no writable folder can take.
+    unavailable: tuple[int, ...] = ()
+
+    @property
+    def sync_needed(self) -> bool:
+        """Whether the sync could change what the check reads."""
+        return self.lacking > 0 or self.needs_listing > 0
 
 
 @dataclass(frozen=True)

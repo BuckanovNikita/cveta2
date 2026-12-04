@@ -13,6 +13,23 @@ def test_canonical_effect_ownership() -> None:
     assert check_tree(PACKAGE) == []
 
 
+def test_file_and_s3_adapters_do_not_import_each_other_in_a_cycle() -> None:
+    import grimp
+
+    graph = grimp.build_graph("cveta2")
+    files = {name for name in graph.modules if name.startswith("cveta2.adapters.files")}
+    s3 = {name for name in graph.modules if name.startswith("cveta2.adapters.s3")}
+    cycles = []
+    for importer in files | s3:
+        other = s3 if importer in files else files
+        cycles += [
+            (importer, imported)
+            for imported in graph.find_modules_directly_imported_by(importer)
+            if imported in other and graph.chain_exists(importer=imported, imported=importer)
+        ]
+    assert cycles == []
+
+
 def test_inner_imports_do_not_load_optional_or_network_sdks() -> None:
     import subprocess
     import sys

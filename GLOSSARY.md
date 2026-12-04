@@ -151,7 +151,7 @@ _Russian_: кэш аннотаций
 _Avoid_: task cache (in prose), fetch cache
 
 **Shared cache folder**:
-A team directory listed in the global configuration's `cache_folders` that holds both the image cache (`images/<organization>/<CVAT project name>.<CVAT ID>/`) and the annotation cache (`task_annotations/v<cache schema version>/project_<CVAT ID>/`); when several are listed, every command that downloads images or reads or writes the annotation cache keeps all of them filled with the same files, reads the first that has a file and fills the others (`docs/images-and-cache.md`).
+A team directory listed in the global configuration's `cache_folders` that holds both the image cache (`images/<organization>/<CVAT project name>.<CVAT ID>/`) and the annotation cache (`task_annotations/v<cache schema version>/project_<CVAT ID>/`); when several are listed, every command that downloads images or reads or writes the annotation cache keeps all of them filled with the same files, reads the first that has a file and fills the others (`docs/images-and-cache.md`). The publication check keeps every writable folder filled with the dataset's images.
 _Russian_: общий каталог кэша
 _Avoid_: mirror, local mirror, cache mirror, shared configuration
 
@@ -164,6 +164,19 @@ _Avoid_: S3 root, bucket path, корень синхронизации
 The leading part of S3 keys that is stripped when an image is saved locally; the rest of the key keeps its subfolders.
 _Russian_: префикс `ignored_prefix`
 _Avoid_: strip prefix, base prefix, отбрасываемый префикс
+
+**Current-name directory**:
+The image cache directory of a CVAT project named with the project's current CVAT name, `images/<organization>/<current project name>.<CVAT ID>/` in each shared cache folder. A project renamed in CVAT keeps its old directory beside the new one; a sync writes only into the current-name directory.
+_Russian_: каталог проекта с текущим именем
+_Avoid_: new directory, project mirror
+
+**Syncable project**:
+A declared CVAT project the publication check can sync: a CVAT session opened, the server and organization match the snapshot, and the project and its cloud storage were read (`PublicationImageCache.syncable`).
+_Russian_: code term, not named in user guides
+
+**Claim**:
+A pair of a declared CVAT project and a file name below its current-name directory, naming a file that a sync of that project could create and that the publication check would then use for a row: by the row's S3 key, or by an `image_path` below one of the project's directories. The publication check syncs when a writable shared cache folder lacks a file claimed for a syncable project.
+_Russian_: code term, not named in user guides
 
 **Image roots**:
 The `images` block of a `dataset.yaml`: local directories (`local_root`) and S3 prefixes (`s3_root`) that hold the dataset's images, as two independent lists. Bundle preparation and `upload-dataset` require every `image_path` to lie under a local root and every filled `s3_image_path` under an S3 root. In a managed `dataset.yaml` every local root must be an absolute path; `dataset init`, `dataset update` and publication fill the list with the image-cache project directories that hold the dataset's images.
@@ -365,7 +378,7 @@ _Avoid_: pinned parent, base version, ожидаемая родительска�
 _Russian_: локальная проверка
 
 **Publication check**:
-`dataset verify --for-publish`, which checks the current files of a managed directory against the expected parent, saved classes and image headers, and writes the review directory. The check syncs the image caches of its declared CVAT projects into shared cache folders. `dataset publish` runs the same check before it creates a version.
+`dataset verify --for-publish`, which checks the current files of a managed directory against the expected parent, saved classes and image headers, and writes the review directory. The check syncs the image caches of its declared CVAT projects into shared cache folders when a writable shared cache folder lacks an image of the dataset or an image can only be resolved with the S3 listing; otherwise it makes no S3 request. `dataset publish` runs the same check before it creates a version.
 _Russian_: проверка перед публикацией
 _Avoid_: dry run, pre-flight
 

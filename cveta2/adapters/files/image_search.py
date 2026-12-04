@@ -265,6 +265,15 @@ def _warn_unreadable(directory: Path, error: OSError) -> None:
     )
 
 
+def _warn_unreadable_once(directory: Path, error: OSError, warned: set[Path] | None) -> None:
+    """Report *directory* unless *warned* already holds it; without a set, report every time."""
+    if warned is not None:
+        if directory in warned:
+            return
+        warned.add(directory)
+    _warn_unreadable(directory, error)
+
+
 def _is_link(path: Path) -> bool:
     """Whether *path* itself is a symlink; a path that cannot be looked at is not one."""
     try:
@@ -289,24 +298,25 @@ def searchable_cache_dir(directory: Path) -> bool:
     return False
 
 
-def _subdirectories(directory: Path) -> list[Path]:
+def _subdirectories(directory: Path, warned: set[Path] | None = None) -> list[Path]:
     """List the directories directly inside *directory* in name order; a missing one has none.
 
     A symlink is never listed, whatever it points at: it is reported in a
-    warning, as a directory that cannot be read is.
+    warning, as a directory that cannot be read is. With *warned*, a
+    directory it already holds is not reported again.
     """
     found: list[Path] = []
     try:
         with os.scandir(directory) as entries:
             for entry in entries:
                 if entry.is_symlink():
-                    _warn_unreadable(Path(entry.path), _link_error())
+                    _warn_unreadable_once(Path(entry.path), _link_error(), warned)
                 elif entry.is_dir(follow_symlinks=False):
                     found.append(Path(entry.path))
     except (FileNotFoundError, NotADirectoryError):
         return []
     except OSError as error:
-        _warn_unreadable(directory, error)
+        _warn_unreadable_once(directory, error, warned)
         return []
     return sorted(found)
 
@@ -326,7 +336,7 @@ def cache_project_key(organization: str, project: str) -> str:
     return f"{organization}/{project}"
 
 
-def cache_project_dirs(images_root: Path) -> list[tuple[str, Path]]:
+def cache_project_dirs(images_root: Path, *, warned: set[Path] | None = None) -> list[tuple[str, Path]]:
     """List the project directories of one ``images/`` root of a shared cache folder, in name order.
 
     A project directory lies two levels below the root; each is returned
@@ -335,14 +345,16 @@ def cache_project_dirs(images_root: Path) -> list[tuple[str, Path]]:
     reported in a warning and has none. A symlink is never taken for a
     directory, at the root (the ``images/`` level of its folder), the
     organization or the project level: it is reported in a warning.
+    A caller that discovers the same roots more than once passes one
+    *warned* set to every call, so each directory is reported once.
     """
     if _is_link(images_root):
-        _warn_unreadable(images_root, _link_error())
+        _warn_unreadable_once(images_root, _link_error(), warned)
         return []
     return [
         (cache_project_key(organization.name, project.name), project)
-        for organization in _subdirectories(images_root)
-        for project in _subdirectories(organization)
+        for organization in _subdirectories(images_root, warned)
+        for project in _subdirectories(organization, warned)
     ]
 
 

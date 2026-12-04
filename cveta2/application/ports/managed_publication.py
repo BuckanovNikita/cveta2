@@ -17,13 +17,29 @@ if TYPE_CHECKING:
     from cveta2.domain.configuration.models import ClearMLDestination
     from cveta2.domain.managed.publication import (
         ManagedPublicationPreview,
+        MediaLookup,
         PendingPublication,
         PublicationAttempt,
         PublicationDraft,
-        PublicationImageCache,
         PublicationMedia,
         PublicationParent,
     )
+
+
+class MediaSources(Protocol):
+    """One check's image cache: look for the rows' files, sync the declared projects on a miss, inspect the rows."""
+
+    def look(self) -> MediaLookup:
+        """Look for every image of the draft where a sync would put it; a failed look reports a miss."""
+        ...
+
+    def sync(self) -> None:
+        """Bring the shared cache folders up to date; failures warn."""
+        ...
+
+    def inspect(self) -> PublicationMedia:
+        """Find every row's file in the cache the sync left and read its header."""
+        ...
 
 
 @dataclass(frozen=True)
@@ -32,8 +48,7 @@ class PublicationServices:
 
     read_draft: Callable[[Path], PublicationDraft]
     read_parent: Callable[[ClearMLDestination, str | None], PublicationParent | None]
-    sync_media_sources: Callable[[PublicationDraft], tuple[PublicationImageCache, ...]]
-    inspect_media: Callable[[Path, PublicationDraft, Sequence[PublicationImageCache]], PublicationMedia]
+    media_sources: Callable[[Path, PublicationDraft], AbstractContextManager[MediaSources]]
     matching_roots: Callable[[pd.DataFrame, Sequence[Sequence[Path]]], list[str]]
     write_preview: Callable[[Path, Path | None, PublicationAttempt], ManagedPublicationPreview]
     phase: Phase

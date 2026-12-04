@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 from contextlib import ExitStack, contextmanager, redirect_stdout
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from functools import partial
 from threading import RLock
 from typing import TYPE_CHECKING
@@ -18,7 +18,7 @@ from cveta2.adapters.execution.progress import phase
 from cveta2.adapters.files.cache_folders import FolderImageStore
 from cveta2.adapters.files.image_search import cache_project_dirs, cache_project_key
 from cveta2.adapters.files.managed_images import matching_image_roots
-from cveta2.adapters.files.managed_media import inspect_publication_media
+from cveta2.adapters.files.managed_media import inspect_publication_media, look_for_publication_media
 from cveta2.adapters.files.managed_publication import (
     read_publication_draft,
     read_publication_parent,
@@ -36,7 +36,7 @@ from cveta2.composition.workflows import project_cloud_storage
 from cveta2.domain.cache_folders import IMAGES_SUBDIR, project_images_relpath
 from cveta2.domain.errors import Cveta2Error
 from cveta2.domain.managed.metadata import ManagedDatasetError
-from cveta2.domain.managed.publication import PublicationImageCache
+from cveta2.domain.managed.publication import MediaLookup, PublicationImageCache
 from cveta2.domain.managed.snapshot import ObservedProject
 
 if TYPE_CHECKING:
@@ -85,8 +85,8 @@ def _read_parent(destination: ClearMLDestination, expected: str | None) -> Publi
     return read
 
 
-def _sync_project(
-    client: CvatClient | None, source: ObservedProject, folders: CacheFolders, settings: CacheConfig
+def _describe_project(
+    client: CvatClient | None, source: ObservedProject, settings: CacheConfig
 ) -> PublicationImageCache:
     project_id = source.project_id
     relative = project_images_relpath(source.organization or "", "_", project_id)
@@ -96,25 +96,34 @@ def _sync_project(
     if client.host.rstrip("/") != source.host.rstrip("/") or client.organization != source.organization:
         logger.warning(f"Проект CVAT {project_id}: текущий сервер или организация отличаются от снимка источника.")
         return cache
-
-    def record_keys(keys: Iterable[str]) -> None:
-        nonlocal cache
-        cache = replace(cache, listed_keys=frozenset(keys))
-
     try:
         project = client.get_project(project_id)
         relative = project_images_relpath(client.organization or "", project.name, project_id)
-        cache = replace(cache, current_directory_name=relative.name)
+        cache = replace(cache, current_directory=relative)
         storage = project_cloud_storage(client, project_id, project.name)
         if storage is None:
             logger.warning(f"Проект CVAT {project_id}: cloud storage не найден — пропускаем синхронизацию.")
             return cache
         ignored_prefix = settings.for_project(project.name, project_id).ignored_prefix
         cache = replace(cache, storage=storage, ignored_prefix=ignored_prefix)
-        store = FolderImageStore(folders, relative)
-        syncer = S3Syncer.for_folders(store, ignored_prefix=ignored_prefix)
+    except (Cveta2Error, OSError) as error:
+        logger.warning(f"Проект CVAT {project_id}: синхронизация кэша изображений не завершена: {error}")
+    return cache
+
+
+def _sync_project(project_id: int, cache: PublicationImageCache, folders: CacheFolders) -> PublicationImageCache:
+    if not cache.syncable or cache.storage is None or cache.current_directory is None:
+        return cache
+
+    def record_keys(keys: Iterable[str]) -> None:
+        nonlocal cache
+        cache = replace(cache, listed_keys=frozenset(keys))
+
+    try:
+        store = FolderImageStore(folders, cache.current_directory)
+        syncer = S3Syncer.for_folders(store, ignored_prefix=cache.ignored_prefix)
         with s3_failures_as_errors():
-            stats = syncer.sync(storage, on_listed=record_keys if ignored_prefix else None)
+            stats = syncer.sync(cache.storage, on_listed=record_keys if cache.ignored_prefix else None)
         if stats.failed:
             logger.warning(f"Проект CVAT {project_id}: синхронизация кэша изображений: {stats.summary()}")
     except (Cveta2Error, OSError) as error:
@@ -122,8 +131,106 @@ def _sync_project(
     return cache
 
 
-def _sync_media_sources(draft: PublicationDraft) -> tuple[PublicationImageCache, ...]:
-    projects = [source for source in draft.snapshot.sources if isinstance(source, ObservedProject)]
+def _with_roots(
+    caches: Sequence[PublicationImageCache], folders: CacheFolders, warned: set[Path]
+) -> tuple[PublicationImageCache, ...]:
+    directories: dict[str, list[Path]] = {cache.key: [] for cache in caches}
+    for folder in folders.readable():
+        for key, path in cache_project_dirs(folder / IMAGES_SUBDIR, warned=warned):
+            if key in directories:
+                directories[key].append(path)
+    return tuple(replace(cache, roots=tuple(directories[cache.key])) for cache in caches)
+
+
+@dataclass
+class _MediaSession:
+    """One publication check's CVAT session, folder set and described projects."""
+
+    directory: Path
+    draft: PublicationDraft
+    sources: tuple[ObservedProject, ...]
+    folders: CacheFolders
+    settings: CacheConfig
+    stack: ExitStack
+    _caches: tuple[PublicationImageCache, ...] | None = field(init=False, default=None)
+    # The look's discovered directories and the folders readable when they were discovered.
+    _looked: tuple[tuple[Path, ...], tuple[PublicationImageCache, ...]] | None = field(init=False, default=None)
+    # Directories whose discovery warning this check already logged: the look and inspect both discover.
+    _warned: set[Path] = field(init=False, default_factory=set)
+
+    def describe(self) -> tuple[PublicationImageCache, ...]:
+        """Open the CVAT session once and describe every declared project in order."""
+        if self._caches is None:
+            client = None
+            try:
+                client = self.stack.enter_context(CvatClient())
+            except (Cveta2Error, OSError) as error:
+                logger.warning(f"Синхронизация кэша изображений CVAT недоступна: {error}")
+            self._caches = tuple(_describe_project(client, source, self.settings) for source in self.sources)
+        return self._caches
+
+    def look(self) -> MediaLookup:
+        """Look for the draft's images in the folders; a failed look warns and reports a miss."""
+        caches = self.describe()
+        readable = self.folders.readable()
+        try:
+            rooted = _with_roots(caches, self.folders, self._warned)
+            self._looked = (readable, rooted)
+            lookup = look_for_publication_media(self.directory, self.draft, rooted, self.folders)
+        except (Cveta2Error, OSError, ValueError) as error:  # a path a folder look rejects, such as one with NUL
+            logger.warning(f"Поиск изображений в кэше не завершён: {error}")
+            return MediaLookup(images=0, lacking=1, needs_listing=0)
+        self._report(lookup)
+        return lookup
+
+    def _report(self, lookup: MediaLookup) -> None:
+        for source, count in zip(self.sources, lookup.unavailable, strict=True):
+            if count:
+                logger.warning(
+                    f"Проект CVAT {source.project_id}: {count} изображений датасета нет в доступных копиях, "
+                    "и ни один общий каталог кэша не может их принять."
+                )
+        if lookup.lacking:
+            logger.info(
+                f"В общих каталогах кэша не хватает {lookup.lacking} из {lookup.images} изображений датасета — "
+                "синхронизируем кэш проектов CVAT."
+            )
+        elif lookup.needs_listing:
+            logger.info(
+                f"Для {lookup.needs_listing} изображений датасета нужен список объектов S3 — "
+                "синхронизируем кэш проектов CVAT."
+            )
+        elif lookup.images and not any(lookup.unavailable):
+            logger.info(
+                f"Все {lookup.images} изображений датасета уже есть в общих каталогах кэша — синхронизация не нужна."
+            )
+
+    def sync(self) -> None:
+        """Sync the full sync root of every declared project and keep what the sync recorded."""
+        caches = self.describe()
+        self._looked = None
+        self._caches = tuple(
+            _sync_project(source.project_id, cache, self.folders)
+            for source, cache in zip(self.sources, caches, strict=True)
+        )
+
+    def inspect(self) -> PublicationMedia:
+        """Inspect the rows against the stored caches and the folders readable now.
+
+        Without a sync and with the same readable folders as at the look, the
+        directories the look discovered are used again. Discovering again
+        after a sync still reports each directory that cannot be listed once.
+        """
+        if self._looked is not None and self._looked[0] == self.folders.readable():
+            caches = self._looked[1]
+        else:
+            caches = _with_roots(self.describe(), self.folders, self._warned)
+        return _inspect_media(self.directory, self.draft, caches)
+
+
+@contextmanager
+def _media_sources(directory: Path, draft: PublicationDraft) -> Iterator[_MediaSession]:
+    projects = tuple(source for source in draft.snapshot.sources if isinstance(source, ObservedProject))
     if not projects:
         raise ManagedDatasetError("Publication check requires a declared CVAT project source for its image cache.")
     locations = resolve_cache_locations()
@@ -132,22 +239,9 @@ def _sync_media_sources(draft: PublicationDraft) -> tuple[PublicationImageCache,
         raise ManagedDatasetError("Publication check requires shared cache_folders. Configure them with cveta2 setup.")
     if not folders.writable():
         logger.warning("Общие каталоги кэша недоступны на запись — проверяем доступные локальные изображения.")
-
     settings = CacheConfig.load()
     with ExitStack() as stack:
-        client = None
-        try:
-            client = stack.enter_context(CvatClient())
-        except (Cveta2Error, OSError) as error:
-            logger.warning(f"Синхронизация кэша изображений CVAT недоступна: {error}")
-        caches = [_sync_project(client, source, folders, settings) for source in projects]
-
-    directories: dict[str, list[Path]] = {cache.key: [] for cache in caches}
-    for folder in folders.readable():
-        for key, path in cache_project_dirs(folder / IMAGES_SUBDIR):
-            if key in directories:
-                directories[key].append(path)
-    return tuple(replace(cache, roots=tuple(directories[cache.key])) for cache in caches)
+        yield _MediaSession(directory, draft, projects, folders, settings, stack)
 
 
 def _inspect_media(
@@ -163,8 +257,7 @@ def preview_publication(
     services = PublicationServices(
         read_draft=partial(read_publication_draft, phase=phase),
         read_parent=_read_parent,
-        sync_media_sources=_sync_media_sources,
-        inspect_media=_inspect_media,
+        media_sources=_media_sources,
         matching_roots=matching_image_roots,
         write_preview=partial(write_publication_preview, phase=phase),
         phase=phase,

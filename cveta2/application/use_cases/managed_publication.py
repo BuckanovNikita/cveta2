@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shlex
+from contextlib import ExitStack
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
@@ -30,10 +31,15 @@ def _validate(directory: Path, services: PublicationServices, *, force_resplit: 
             return replace(attempt, blockers=(f"Sources changed since fetch. Refresh the draft with {command}.",))
         with services.phase("Проверка родительской версии ClearML"):
             parent = services.read_parent(draft.definition.clearml, draft.expected_parent)
-        with services.phase("Синхронизация кэша изображений"):
-            caches = services.sync_media_sources(draft)
-        with services.phase("Проверка изображений"):
-            media = services.inspect_media(directory, draft, caches)
+        with ExitStack() as stack:
+            with services.phase("Поиск изображений в кэше"):
+                sources = stack.enter_context(services.media_sources(directory, draft))
+                lookup = sources.look()
+            if lookup.sync_needed:
+                with services.phase("Синхронизация кэша изображений"):
+                    sources.sync()
+            with services.phase("Проверка изображений"):
+                media = sources.inspect()
         with services.phase("Валидация строк, исправления и проверка классов"):
             validation = validate_annotations(draft, media)
             changes = publication_changes(draft, validation, parent)

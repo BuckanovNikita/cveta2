@@ -36,7 +36,13 @@ if TYPE_CHECKING:
     from typing import Any
 
     from cveta2.adapters.execution.progress import ProgressEvent
-    from cveta2.domain.managed.publication import PublicationDraft, PublicationImageCache, PublicationMedia
+    from cveta2.application.ports.cache_folders import CacheFolders
+    from cveta2.domain.managed.publication import (
+        MediaLookup,
+        PublicationDraft,
+        PublicationImageCache,
+        PublicationMedia,
+    )
 
 
 @pytest.fixture
@@ -178,7 +184,7 @@ def _add_cvat_source(directory: Path, project_id: int) -> None:
     save_fetch(directory, snapshot)
 
 
-def test_publication_syncs_full_cvat_root_before_inspection(
+def test_publication_syncs_full_cvat_root_only_while_an_image_is_missing(
     draft: tuple[Path, list[str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     directory, _ = draft
@@ -239,7 +245,7 @@ def test_publication_syncs_full_cvat_root_before_inspection(
     warm = dataset.verify(for_publish=True)
 
     assert warm.ready, warm.blockers
-    assert len(s3.list_requests) == 2
+    assert s3.list_requests == []
     assert s3.get_calls == []
     assert val_path.read_bytes() == jpeg
     assert csv.read_bytes() == original
@@ -385,6 +391,15 @@ def test_cache_failures_warn_and_keep_available_publication_images(
 
     s3 = FailedS3({"bucket/images/uncached.jpg": b"unavailable"})
     monkeypatch.setattr("cveta2.adapters.s3.download.make_s3_client", lambda _: s3)
+    if failed_operation != "project lookup":  # a missing image makes the check reach the sync
+        csv = directory / "dataset.csv"
+        rows = pd.read_csv(csv)
+        uncached = rows.iloc[0].to_dict() | {
+            "image_name": "uncached.jpg",
+            "image_path": "",
+            "s3_image_path": "s3://bucket/images/uncached.jpg",
+        }
+        pd.concat([rows, pd.DataFrame([uncached])], ignore_index=True).to_csv(csv, index=False)
     result = ManagedDataset.open(directory).verify(for_publish=True)
 
     assert result.ready, result.blockers
@@ -468,12 +483,11 @@ def test_publication_reports_same_key_on_different_endpoints_as_ambiguous(
     other.mkdir()
     for root in (steel, other):
         Image.new("RGB", (40, 40)).save(root / "duplicate.jpg")
-    rows = pd.concat(
-        [rows, pd.DataFrame([base | {"image_name": "duplicate.jpg", "image_path": "", "split": "test"}])],
-        ignore_index=True,
-    )
-    rows.loc[2, "s3_image_path"] = "s3://bucket/images/duplicate.jpg"
-    rows.to_csv(csv, index=False)
+    added = [
+        base | {"image_name": name, "image_path": "", "split": "test", "s3_image_path": f"s3://bucket/images/{name}"}
+        for name in ("duplicate.jpg", "uncached.jpg")  # the uncached image makes the check reach the sync
+    ]
+    pd.concat([rows, pd.DataFrame(added)], ignore_index=True).to_csv(csv, index=False)
     cvat = FakeCvatApi(LoadedFixtures(ProjectInfo(id=123, name="Steel"), [], [], {}))
     cvat.other_projects = [ProjectInfo(id=456, name="Other")]
 
@@ -484,12 +498,14 @@ def test_publication_reports_same_key_on_different_endpoints_as_ambiguous(
 
     monkeypatch.setattr(cvat, "get_project_cloud_storage", storage)
     monkeypatch.setattr("cveta2.composition.client.open_sdk_api", lambda *_: nullcontext(cvat))
-    monkeypatch.setattr("cveta2.adapters.s3.download.make_s3_client", lambda _: FakeS3Client())
+    s3 = FakeS3Client()
+    monkeypatch.setattr("cveta2.adapters.s3.download.make_s3_client", lambda _: s3)
 
     result = ManagedDataset.open(directory).verify(for_publish=True)
 
     assert result.ready, result.blockers
-    assert result.changes.quarantined_images == ("duplicate.jpg",)
+    assert len(s3.list_requests) == 2
+    assert result.changes.quarantined_images == ("duplicate.jpg", "uncached.jpg")
     report = json.loads(result.report_path.read_bytes())
     assert any(issue["code"] == "media_ambiguous" for issue in report["issues"])
 
@@ -531,17 +547,17 @@ def test_publication_does_not_confuse_s3_keys_with_the_same_cache_destination(
     assert result.changes.quarantined_images == ("duplicate.jpg",)
 
 
-def test_verify_releases_cache_sync_and_media_only_after_waiting_progress(
+def test_verify_releases_cache_look_and_media_only_after_waiting_progress(
     draft: tuple[Path, list[str]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from cveta2.adapters.files.managed_media import look_for_publication_media as search
     from cveta2.composition import managed_publication
 
     directory, _ = draft
-    sync = "Синхронизация кэша изображений"
+    look = "Поиск изображений в кэше"
     media = "Проверка изображений"
-    reached = {stage: threading.Event() for stage in (sync, media)}
+    reached = {stage: threading.Event() for stage in (look, media)}
     ticks = dict.fromkeys(reached, 0)
-    synchronize = managed_publication._sync_media_sources
     inspect = managed_publication._inspect_media
 
     def observe(event: ProgressEvent) -> None:
@@ -550,9 +566,11 @@ def test_verify_releases_cache_sync_and_media_only_after_waiting_progress(
             if ticks[event.stage] == 2:
                 reached[event.stage].set()
 
-    def wait_on_sync(draft: PublicationDraft) -> tuple[PublicationImageCache, ...]:
-        assert reached[sync].wait(3)
-        return synchronize(draft)
+    def wait_on_look(
+        path: Path, draft: PublicationDraft, projects: Sequence[PublicationImageCache], folders: CacheFolders
+    ) -> MediaLookup:
+        assert reached[look].wait(3)
+        return search(path, draft, projects, folders)
 
     def wait_on_media(
         path: Path, draft: PublicationDraft, projects: Sequence[PublicationImageCache]
@@ -560,7 +578,7 @@ def test_verify_releases_cache_sync_and_media_only_after_waiting_progress(
         assert reached[media].wait(3)
         return inspect(path, draft, projects)
 
-    monkeypatch.setattr(managed_publication, "_sync_media_sources", wait_on_sync)
+    monkeypatch.setattr(managed_publication, "look_for_publication_media", wait_on_look)
     monkeypatch.setattr(managed_publication, "_inspect_media", wait_on_media)
     with ManagedDataset.observe_progress(observe, interval=0.01):
         result = ManagedDataset.open(directory).verify(for_publish=True)
