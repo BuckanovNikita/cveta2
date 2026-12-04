@@ -200,7 +200,7 @@ class _MediaSession:
                 f"Для {lookup.needs_listing} изображений датасета нужен список объектов S3 — "
                 "синхронизируем кэш проектов CVAT."
             )
-        elif lookup.images:
+        elif lookup.images and not any(lookup.unavailable):
             logger.info(
                 f"Все {lookup.images} изображений датасета уже есть в общих каталогах кэша — синхронизация не нужна."
             )

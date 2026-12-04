@@ -455,11 +455,12 @@ def test_listing_miss_says_the_listing_is_needed(
 
 @_SKIP_ROOT
 def test_no_writable_folder_names_the_project_and_the_count(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_logs: list[str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_info_logs: list[str]
 ) -> None:
     check(read_only_folder(tmp_path, monkeypatch))
+    assert not any("изображений датасета уже есть" in line for line in capture_info_logs)
     assert any(
-        "Проект CVAT 123: 1 изображений" in line and "ни один общий каталог кэша" in line for line in capture_logs
+        "Проект CVAT 123: 1 изображений" in line and "ни один общий каталог кэша" in line for line in capture_info_logs
     )
 
 
