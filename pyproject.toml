@@ -9,7 +9,7 @@ description = "CVAT project annotation utilities"
 requires-python = ">=3.12,<3.14"
 license = "MIT"
 license-files = ["LICENSE"]
-authors = [{ name = "Buckanov Nikita", email = "buckanov32@gmail.com" }]
+authors = [{ name = "Buckanov Nikita" }]
 keywords = ["cvat", "annotations", "dataset", "yolo", "coco", "computer-vision"]
 classifiers = [
     "Development Status :: 3 - Alpha",
