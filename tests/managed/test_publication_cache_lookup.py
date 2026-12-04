@@ -370,6 +370,35 @@ def test_first_declared_project_lacking_the_file_syncs(tmp_path: Path, monkeypat
     assert rows["image_path"].tolist() == [str(cached.projects[0] / name) for name in NAMES]
 
 
+def test_key_resolves_to_the_declared_project_whose_storage_takes_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cached = cached_draft(tmp_path, monkeypatch)
+    # Declared before the one holding the files: another bucket, then another prefix of the same bucket.
+    storages = {
+        123: CloudStorageInfo(id=2, bucket="other-bucket", prefix="", endpoint_url="https://other.example"),
+        456: CloudStorageInfo(id=3, bucket="bucket", prefix="elsewhere", endpoint_url="https://s3.example"),
+        999: CloudStorageInfo(id=1, bucket="bucket", prefix="images", endpoint_url="https://s3.example"),
+    }
+    for project_id in (456, 999):
+        _add_cvat_source(cached.directory, project_id)
+    cached.cvat.other_projects = [ProjectInfo(id=456, name="Prefixed"), ProjectInfo(id=999, name="Holder")]
+    monkeypatch.setattr(cached.cvat, "get_project_cloud_storage", storages.__getitem__)
+    edit_rows(cached, image_path="")
+    held = [project.with_name("Holder.999") for project in cached.projects]
+    for first, second in zip(cached.projects, held, strict=True):
+        second.mkdir()
+        for name in NAMES:
+            first.joinpath(name).rename(second / name)
+    result = check(cached)
+    assert cached.s3.list_requests == []
+    assert cached.s3.get_calls == []
+    assert result.changes.quarantined_images == ()
+    assert result.preview_directory is not None
+    rows = pd.read_csv(result.preview_directory / "dataset.csv")
+    assert rows["image_path"].tolist() == [str(held[0] / name) for name in NAMES]
+
+
 def test_relative_image_path_claims_its_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cached = complete_unkeyed(tmp_path, monkeypatch)
     edit_rows(cached, image_path=[os.path.relpath(cached.projects[0] / name, cached.directory) for name in NAMES])
