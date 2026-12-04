@@ -66,6 +66,8 @@ assert package.get_all("License-File") == ["LICENSE"], package.get_all("License-
 # and it shows a mermaid fence as source text.
 assert not re.search(r"\]\((?!https?://|mailto:|#)", description), "relative link in the PyPI description"
 assert "```mermaid" not in description
+# The link rewrite also turns a relative image into a GitHub page URL, which PyPI cannot show.
+assert not re.search(r"!\[[^\]]*\]\([^)]*/blob/", description), "image in the PyPI description points at a GitHub page"
 assert f"/blob/v{version('cveta2')}/GLOSSARY.md#" in description
 assert not [line for line in requires("cveta2") or [] if " @ " in line], "direct reference in Requires-Dist"
 config = cveta2.CvatConfig.load()
@@ -85,7 +87,9 @@ label = (output / "labels/train/frame.txt").read_text(encoding="utf-8").split()
 assert [float(value) for value in label] == [0, 0.3125, 0.5, 0.375, 0.75], label
 PY
 
-    uv pip install --python "$python" mypy
+    # Pinned: this script runs at every release tag, and a change in mypy's output there
+    # would keep that version off PyPI. Keep it in step with the mypy version in uv.lock.
+    uv pip install --python "$python" 'mypy==2.3.0'
     printf 'from cveta2 import Connection\nConnection(host="https://cvat.example")\n' > valid.py
     venv/bin/mypy --config-file= --strict valid.py
     printf 'from cveta2 import Connection\nConnection(host=123)\n' > invalid.py
