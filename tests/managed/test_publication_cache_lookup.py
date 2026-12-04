@@ -398,3 +398,31 @@ def test_failed_look_warns_and_falls_back_to_the_sync(
     assert result.ready, result.blockers
     assert len(cached.s3.list_requests) == 1
     assert any("Поиск изображений в кэше не завершён" in line for line in capture_logs)
+
+
+@pytest.mark.parametrize("miss", [False, True])
+def test_linked_project_directory_warns_once_per_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capture_logs: list[str], *, miss: bool
+) -> None:
+    cached = complete(tmp_path, monkeypatch)
+    link = cached.projects[0].with_name("Link.999")
+    link.symlink_to(tmp_path, target_is_directory=True)
+    if miss:
+        (cached.projects[1] / "val.jpg").unlink()
+    result = check(cached)
+    assert result.ready, result.blockers
+    assert len(cached.s3.list_requests) == int(miss)
+    assert sum(f"Каталог {link} общего каталога кэша не читается" in line for line in capture_logs) == 1
+
+
+def test_real_path_claims_the_absent_current_directory_through_a_symlinked_folder_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Only "Old name.123" is on disk; the cells name the real path of the current-name directory.
+    cached = symlinked_root(tmp_path, monkeypatch)
+    cached.projects[0].rename(cached.projects[0].with_name("Old name.123"))
+    edit_rows(cached, image_path=[str(cached.projects[0] / name) for name in NAMES], s3_image_path="")
+    result = check(cached)
+    assert len(cached.s3.list_requests) == 1
+    assert all((cached.projects[0] / name).is_file() for name in NAMES)
+    assert result.changes.quarantined_images == ()

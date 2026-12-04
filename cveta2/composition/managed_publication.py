@@ -131,10 +131,12 @@ def _sync_project(project_id: int, cache: PublicationImageCache, folders: CacheF
     return cache
 
 
-def _with_roots(caches: Sequence[PublicationImageCache], folders: CacheFolders) -> tuple[PublicationImageCache, ...]:
+def _with_roots(
+    caches: Sequence[PublicationImageCache], folders: CacheFolders, warned: set[Path]
+) -> tuple[PublicationImageCache, ...]:
     directories: dict[str, list[Path]] = {cache.key: [] for cache in caches}
     for folder in folders.readable():
-        for key, path in cache_project_dirs(folder / IMAGES_SUBDIR):
+        for key, path in cache_project_dirs(folder / IMAGES_SUBDIR, warned=warned):
             if key in directories:
                 directories[key].append(path)
     return tuple(replace(cache, roots=tuple(directories[cache.key])) for cache in caches)
@@ -153,6 +155,8 @@ class _MediaSession:
     _caches: tuple[PublicationImageCache, ...] | None = field(init=False, default=None)
     # The look's discovered directories and the folders readable when they were discovered.
     _looked: tuple[tuple[Path, ...], tuple[PublicationImageCache, ...]] | None = field(init=False, default=None)
+    # Directories whose discovery warning this check already logged: the look and inspect both discover.
+    _warned: set[Path] = field(init=False, default_factory=set)
 
     def describe(self) -> tuple[PublicationImageCache, ...]:
         """Open the CVAT session once and describe every declared project in order."""
@@ -170,7 +174,7 @@ class _MediaSession:
         caches = self.describe()
         readable = self.folders.readable()
         try:
-            rooted = _with_roots(caches, self.folders)
+            rooted = _with_roots(caches, self.folders, self._warned)
             self._looked = (readable, rooted)
             return look_for_publication_media(self.directory, self.draft, rooted, self.folders)
         except (Cveta2Error, OSError, ValueError) as error:  # a path a folder look rejects, such as one with NUL
@@ -190,13 +194,13 @@ class _MediaSession:
         """Inspect the rows against the stored caches and the folders readable now.
 
         Without a sync and with the same readable folders as at the look, the
-        directories the look discovered are used again, so a directory that
-        cannot be listed is reported once.
+        directories the look discovered are used again. Discovering again
+        after a sync still reports each directory that cannot be listed once.
         """
         if self._looked is not None and self._looked[0] == self.folders.readable():
             caches = self._looked[1]
         else:
-            caches = _with_roots(self.describe(), self.folders)
+            caches = _with_roots(self.describe(), self.folders, self._warned)
         return _inspect_media(self.directory, self.draft, caches)
 
 
