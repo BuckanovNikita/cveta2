@@ -123,9 +123,22 @@ logger.info("legacy upgrade preserved backup, old cache and team file")
 name = env["INTEGRATION_RUN_TAG"] + " coco8-dev"
 env["REPLAY_PROJECT"] = name
 env["REPLAY_OUTPUT"] = str(root / "api")
-subprocess.run(["/usr/local/bin/cveta2", "fetch", "-p", name, "-o", str(root / "cli")], env=env, cwd=root, check=True)  # noqa: S603 - fixed runner executable and seeded project
+# Both fetches opt out of annotation promotion: the seeded project is shared and its jobs must not change.
+subprocess.run(  # noqa: S603 - fixed runner executable and seeded project
+    ["/usr/local/bin/cveta2", "fetch", "-p", name, "--no-skip-validation", "-o", str(root / "cli")],
+    env=env,
+    cwd=root,
+    check=True,
+)
 subprocess.run(
-    [sys.executable, "-c", 'import cveta2,os; cveta2.fetch(os.environ["REPLAY_PROJECT"], os.environ["REPLAY_OUTPUT"])'],
+    [
+        sys.executable,
+        "-c",
+        (
+            "import cveta2,os; "
+            'cveta2.fetch(os.environ["REPLAY_PROJECT"], os.environ["REPLAY_OUTPUT"], skip_validation=False)'
+        ),
+    ],
     env=env,
     cwd=root,
     check=True,

@@ -1,6 +1,7 @@
 """Orchestrate the first managed fetch against observed source identities."""
 
 from collections import defaultdict
+from collections.abc import Sequence
 
 import pandas as pd
 
@@ -16,7 +17,7 @@ from cveta2.domain.managed.merge import (
     source_archive,
     with_task_completion,
 )
-from cveta2.domain.managed.metadata import ManagedDefinition
+from cveta2.domain.managed.metadata import CvatProjectSource, ManagedDefinition, ManagedSource
 from cveta2.domain.managed.registry import SavedClasses
 from cveta2.domain.managed.snapshot import (
     SNAPSHOT_VERSION,
@@ -26,6 +27,13 @@ from cveta2.domain.managed.snapshot import (
     ObservedSource,
 )
 from cveta2.domain.models import CSV_COLUMNS
+
+
+def promote_sources(reader: ManagedSourceReader, sources: Sequence[ManagedSource]) -> None:
+    """Promote in every declared CVAT project, in declared order; no call when there is none."""
+    projects = [source for source in sources if isinstance(source, CvatProjectSource)]
+    if projects:
+        reader.promote_completed(projects)
 
 
 def fetch_source(
@@ -73,7 +81,11 @@ def fetch_initial(
 ) -> ManagedFetch:
     """Capture a complete inventory and merge its eligible source annotations."""
     with phase("Чтение реестра классов"):
-        records = reader.fetch_registry(definition.api_url)
+        # A registry that repeats a number stops the fetch before any CVAT change.
+        classes = SavedClasses.initial(reader.fetch_registry(definition.api_url))
+    if options.skip_validation:
+        # A task promoted after its inventory would fail its read as changed during fetch.
+        promote_sources(reader, definition.sources)
     inventory = []
     originals = {}
     groups = []
@@ -100,4 +112,4 @@ def fetch_initial(
             sources=inventory,
             extended=ExtendedTables(raw=options.raw, save_tasks=options.save_tasks, archives=list(tables)),
         )
-    return ManagedFetch(retained, snapshot, SavedClasses.initial(records), tables)
+    return ManagedFetch(retained, snapshot, classes, tables)

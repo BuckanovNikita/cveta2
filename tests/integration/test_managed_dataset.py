@@ -3,6 +3,7 @@
 import os
 import socket
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from unittest.mock import patch
@@ -18,12 +19,14 @@ from cveta2.adapters.config.settings import CvatConfig
 from cveta2.adapters.s3 import download
 from cveta2.adapters.s3.types import S3Client
 from cveta2.adapters.s3.utils import make_s3_client
+from cveta2.composition.client import CvatClient
 from cveta2.domain.paths import join_s3_key
 from cveta2.interfaces.cli import main
 from tests.integration.test_e2e import _two_job_task_with_boxes
+from tests.integration.test_fetch_skip_validation import _positions
 from tests.integration.test_live_shared_cache import _configure, _oracle, _OwnProjects
 from tests.integration.test_upload import IMAGE_NAMES, _coco8_search_dirs, _get_project_and_storage
-from tests.managed.layout import ROOT_FILES
+from tests.managed.layout import ROOT_FILES, expect_only_used_classes
 
 
 @dataclass(frozen=True)
@@ -105,7 +108,11 @@ def scenario(tmp_path: Path, isolated_config_path: Path, monkeypatch: pytest.Mon
         projects.remove_all()
 
 
-def _first_fetch(directory: Path, fixture: Scenario) -> ManagedDataset:
+def _first_fetch(directory: Path, fixture: Scenario, *, review: bool = True, promote: bool = False) -> ManagedDataset:
+    """Run ``dataset init`` on the scenario sources and, with ``review``, expect only the classes it labels.
+
+    The run opts out of annotation promotion unless ``promote`` is set.
+    """
     project, name = fixture.reference.rsplit("/", 1)
     args = [
         "dataset",
@@ -120,9 +127,13 @@ def _first_fetch(directory: Path, fixture: Scenario) -> ManagedDataset:
         "--raw",
         "--save-tasks",
     ]
+    if not promote:
+        args.append("--no-skip-validation")
     for source in fixture.sources:
         args.extend(("--source", source))
     main(args)
+    if review:
+        expect_only_used_classes(directory)
     return ManagedDataset.open(directory)
 
 
@@ -162,17 +173,52 @@ def test_managed_dataset_lifecycle(tmp_path: Path, scenario: Scenario) -> None:
     assert warm.ready, warm.blockers
     assert warm.preview_directory is not None
     assert (warm.preview_directory / "dataset.csv").read_bytes() == cold_annotations
-    refreshed = dataset.update(output=tmp_path / "refreshed", raw=True, save_tasks=True)
+    refreshed = dataset.update(output=tmp_path / "refreshed", raw=True, save_tasks=True, skip_validation=False)
     for name in snapshot["extended"]["archives"]:
         assert (dataset.directory / name).read_bytes() == (refreshed.directory / name).read_bytes(), name
     refreshed_rows = pd.read_csv(refreshed.directory / "dataset.csv")
     pd.testing.assert_frame_equal(rows, refreshed_rows)
 
     checked_out = _publish_and_get(dataset, tmp_path / "checkout")
-    assert checked_out.metadata.classes
+    assert (checked_out.directory / "classes.yaml").read_bytes() == (dataset.directory / "classes.yaml").read_bytes()
     assert checked_out.metadata.clearml.output_uri == f"s3://{os.environ['MINIO_BUCKET']}/.managed-versions"
 
     _publish_child(checked_out, tmp_path, scenario.reference)
+
+
+def test_dataset_init_promotes_a_completed_annotation_task(tmp_path: Path, scenario: Scenario) -> None:
+    with CvatClient(scenario.config) as client:
+        # Images no other source holds, so the task's rows never depend on which task wins an image.
+        task = client.create_upload_task(
+            project_id=scenario.projects[0],
+            name="annotation-finished",
+            image_names=IMAGE_NAMES[6:8],
+            cloud_storage_id=scenario.storage_id,
+            segment_size=1,
+        )
+        try:
+            jobs = client.api.get_task_jobs(task)
+            assert len(jobs) == 2
+            for job in jobs:
+                client.api.update_job(job.id, stage="annotation", state="completed")
+            waiting = _positions(client, task)
+            assert set(waiting.values()) == {("annotation", "completed")}
+
+            kept = _first_fetch(tmp_path / "kept", scenario, promote=False)
+            assert _positions(client, task) == waiting
+            in_progress = pd.read_csv(kept.directory / "extended/in_progress.csv.tar.gz")
+            assert in_progress.task_id.eq(task).any()
+            assert not pd.read_csv(kept.directory / "dataset.csv").task_id.eq(task).any()
+
+            promoted = _first_fetch(tmp_path / "promoted", scenario, promote=True)
+            assert _positions(client, task) == dict.fromkeys(waiting, ("acceptance", "completed"))
+            assert pd.read_csv(promoted.directory / "dataset.csv").task_id.eq(task).any()
+            recorded = pd.read_csv(promoted.directory / "tasks.csv")
+            own = recorded.loc[recorded.task_id == task]
+            assert set(own.job_id) == set(waiting)
+            assert set(zip(own.job_stage, own.job_state, strict=True)) == {("acceptance", "completed")}
+        finally:
+            client.delete_task(task)
 
 
 def _payload_bytes(directory: Path) -> dict[str, bytes]:
@@ -207,16 +253,23 @@ def _publish_and_get(draft: ManagedDataset, output: Path) -> ManagedDataset:
     checkout = ManagedDataset.open(output)
     assert set(parent.list_files()) == set(_payload_bytes(output))
 
+    with offline(output.parent):
+        assert checkout.verify().ready
+    return checkout
+
+
+@contextmanager
+def offline(root: Path) -> Iterator[None]:
+    """Refuse every socket and hide the caller's environment, home and caches below *root*."""
     with (
         patch.object(socket.socket, "connect", side_effect=AssertionError("offline verification opened a socket")),
         patch.dict(
             os.environ,
-            {"HOME": str(output.parent / "empty-home"), "XDG_CACHE_HOME": str(output.parent / "empty-cache")},
+            {"HOME": str(root / "empty-home"), "XDG_CACHE_HOME": str(root / "empty-cache")},
             clear=True,
         ),
     ):
-        assert checkout.verify().ready
-    return checkout
+        yield
 
 
 def _publish_child(parent: ManagedDataset, root: Path, reference: str) -> None:
@@ -227,7 +280,7 @@ def _publish_child(parent: ManagedDataset, root: Path, reference: str) -> None:
         Dataset.get(dataset_project=parent.metadata.clearml.project, dataset_name=parent.metadata.clearml.dataset).id
     )
     output = root / "next draft"
-    main(["dataset", "update", reference, "--output", str(output)])
+    main(["dataset", "update", reference, "--output", str(output), "--no-skip-validation"])
     draft = ManagedDataset.open(output)
     definition = draft.metadata.model_dump(mode="json", exclude_none=True)
     del definition["clearml"]["output_uri"]

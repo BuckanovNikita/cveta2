@@ -8,10 +8,10 @@ import os
 import sys
 import threading
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal, override
 from urllib.parse import urlsplit
 
 import pandas as pd
@@ -38,15 +38,31 @@ if TYPE_CHECKING:
 
 @dataclass
 class _Registry:
+    """A run-owned class registry whose request log shows every call the product sends to it."""
+
     url: str
     document: Path
+    requests: list[str] = field(default_factory=list)
 
-    def rename(self, old: str) -> str:
+    def rename(self, old: str, new: str | None = None) -> str:
         records = json.loads(self.document.read_bytes())
         match = next(record for record in records if record["name"] == old)
-        match["name"] = f"{old}-renamed"
+        match["name"] = new or f"{old}-renamed"
         self.document.write_text(json.dumps(records))
         return str(match["name"])
+
+
+class _LoggedHandler(SimpleHTTPRequestHandler):
+    """Serve the registry document and log each answered request line with its status."""
+
+    def __init__(self, *args: Any, log: list[str], **options: Any) -> None:
+        self.log = log
+        super().__init__(*args, **options)
+
+    @override
+    def log_request(self, code: int | str = "-", size: int | str = "-") -> None:
+        del size
+        self.log.append(f"{self.requestline} {code}")
 
 
 @contextmanager
@@ -56,11 +72,13 @@ def _mutable_registry(directory: Path) -> Iterator[_Registry]:
     document = directory / "classes.json"
     initial = HttpClassApi().fetch(os.environ["CLASS_API_URL"])
     document.write_text(json.dumps([record.model_dump(mode="json") for record in initial]))
-    with ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=str(directory))) as server:
+    log: list[str] = []
+    handler = partial(_LoggedHandler, log=log, directory=str(directory))
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
         worker = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
         worker.start()
         try:
-            yield _Registry(f"http://127.0.0.1:{server.server_port}/classes.json", document)
+            yield _Registry(f"http://127.0.0.1:{server.server_port}/classes.json", document, log)
         finally:
             server.shutdown()
             worker.join(timeout=5)
@@ -90,7 +108,10 @@ def _same_payload(parent: ManagedDataset, staged: ManagedDataset) -> bool:
     current = read_snapshot(staged.directory)
     return (
         parent.metadata == staged.metadata
-        and (parent.directory / "dataset.csv").read_bytes() == (staged.directory / "dataset.csv").read_bytes()
+        and all(
+            (parent.directory / name).read_bytes() == (staged.directory / name).read_bytes()
+            for name in ("dataset.csv", "classes.yaml")
+        )
         and prior.same_source_history(current)
         and all(
             (parent.directory / path).read_bytes() == (staged.directory / path).read_bytes()
@@ -113,7 +134,9 @@ class Cycle:
         before = _versions(self.fixture)
         task_ids = _tasks(self.fixture)
         self.reads.reset()
-        draft = ManagedDataset.update_from(version_id=self.version, output=self.root / label, raw=True, save_tasks=True)
+        draft = ManagedDataset.update_from(
+            version_id=self.version, output=self.root / label, raw=True, save_tasks=True, skip_validation=False
+        )
         self.reads.check(draft, tasks=fetched, objects=objects)
         assert _versions(self.fixture) == before
         assert _tasks(self.fixture) == task_ids
@@ -214,6 +237,26 @@ def _check_quarantines(cycle: Cycle) -> None:
     assert cycle.assess(draft)[0] == "published"
 
 
+def _labels(dataset: ManagedDataset) -> set[str]:
+    return set(pd.read_csv(dataset.directory / "dataset.csv", dtype=str, keep_default_na=False).instance_label)
+
+
+def _rename_used_class(cycle: Cycle, registry: _Registry) -> None:
+    """Rename a class that has boxes and publish its boxes under the new name."""
+    used = next(entry.api for entry in read_classes(cycle.parent.directory).classes if not entry.is_empty)
+    assert used.name in _labels(cycle.parent)
+    renamed = registry.rename(used.name)
+    draft = cycle.update("used-class", fetched=set(), objects=[])
+    entry = next(entry for entry in read_classes(draft.directory).classes if entry.api.number == used.number)
+    assert (entry.api.name, entry.old_names, entry.is_empty) == (renamed, [used.name], False)
+    assert renamed in _labels(draft)
+    assert used.name not in _labels(draft)
+    assert draft.verify().ready
+    assert cycle.assess(draft)[0] == "published"
+    assert renamed in _labels(cycle.parent)
+    assert used.name not in _labels(cycle.parent)
+
+
 def run_repeat_cycles(root: Path, fixture: Scenario, patch: pytest.MonkeyPatch) -> None:
     """Drive repeated public operations while checking remote version count and task inventory."""
     with _mutable_registry(root / "registry") as registry:
@@ -229,21 +272,20 @@ def run_repeat_cycles(root: Path, fixture: Scenario, patch: pytest.MonkeyPatch) 
         moved = cycle.update("job-only", fetched={fixture.tasks[0]}, objects=[])
         assert cycle.assess(moved)[0] == "published"
         assert (cycle.parent.directory / "dataset.csv").read_bytes() == initial_rows
-        classes = cycle.parent.metadata.classes
-        assert classes is not None
-        number, empty = next((key, entry) for key, entry in classes.items() if entry.is_empty)
-        renamed = registry.rename(empty.name)
+        empty = [entry.api for entry in read_classes(cycle.parent.directory).classes if entry.is_empty]
+        renamed = registry.rename(empty[0].name)
         changed = cycle.update("class-only", fetched=set(), objects=[])
-        previous = read_classes(cycle.parent.directory).records
         refreshed = read_classes(changed.directory).records
-        assert next(row.name for row in previous if row.number == int(number)) == empty.name
-        assert next(row.name for row in refreshed if row.number == int(number)) == renamed
+        assert next(row.name for row in refreshed if row.number == empty[0].number) == renamed
+        reviewed = (changed.directory / "classes.yaml").read_bytes()
+        # Publication uses the saved registry: a later live rename reaches no version until the next update.
+        live_only = registry.rename(empty[1].name)
         assert cycle.assess(changed)[0] == "published"
-        current = cycle.parent.metadata.classes
-        assert current is not None
-        assert current[number].name == renamed
+        assert (cycle.parent.directory / "classes.yaml").read_bytes() == reviewed
+        registry.rename(live_only, empty[1].name)
         assert (cycle.parent.directory / "dataset.csv").read_bytes() == initial_rows
         assert cycle.assess(cycle.update("no-second-change", fetched=set(), objects=[]))[0] == "unchanged"
+        _rename_used_class(cycle, registry)
         _check_quarantines(cycle)
 
 

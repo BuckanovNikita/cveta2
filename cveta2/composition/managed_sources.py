@@ -1,8 +1,10 @@
 """Bind managed source inventory and selective reads to CVAT and S3."""
 
-from collections.abc import Iterator
+import threading
+from collections.abc import Iterator, Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -11,6 +13,7 @@ import pandas as pd
 from cveta2.adapters.class_api.http import HttpClassApi
 from cveta2.adapters.config.cache_locations import resolve_cache_locations
 from cveta2.adapters.config.settings import CacheConfig, is_cache_disabled, resolve_images_cache_dirs
+from cveta2.adapters.execution.concurrency import run_concurrent
 from cveta2.adapters.execution.progress import phase
 from cveta2.adapters.files.dataset import populate_record_paths
 from cveta2.adapters.files.managed_images import cache_projects_for_paths
@@ -18,6 +21,7 @@ from cveta2.adapters.s3.folder_task_cache import FolderCacheFactory
 from cveta2.adapters.s3.managed_csv import inspect_object, read_object
 from cveta2.application.client.job_cache import CachedAnnotations
 from cveta2.application.client.shared import FetchContext, TaskSkip
+from cveta2.application.use_cases.promotion import PromotionDependencies, promote_completed_annotations
 from cveta2.composition.client import CvatClient
 from cveta2.composition.files import open_cache_folders
 from cveta2.composition.workflows import load_ignore_sets, project_cloud_storage
@@ -33,6 +37,8 @@ from cveta2.domain.managed.snapshot import (
 from cveta2.domain.models import CSV_COLUMNS, TaskInfo
 
 if TYPE_CHECKING:
+    from cveta2.application.ports.cache import TaskCache
+    from cveta2.application.ports.cache_folders import CacheFolders
     from cveta2.domain.class_registry import ApiClass
     from cveta2.domain.storage import CloudStorageInfo
 
@@ -83,6 +89,21 @@ class ManagedSources:
         self.client: CvatClient | None = None
         self.projects: dict[int, _Project] = {}
         self.roots: list[tuple[Path, ...]] = []
+        self._folders: CacheFolders | None = None
+        self._folders_opened = False
+
+    def _client(self) -> CvatClient:
+        """Return the run's CVAT client, opening it on first use."""
+        if self.client is None:
+            self.client = self.stack.enter_context(CvatClient())
+        return self.client
+
+    def _cache_folders(self) -> "CacheFolders | None":
+        """Return the run's shared cache folders, opened on first need so that each folder is reported once."""
+        if not self._folders_opened:
+            self._folders = open_cache_folders()
+            self._folders_opened = True
+        return self._folders
 
     @staticmethod
     def fetch_registry(url: str) -> list["ApiClass"]:
@@ -95,9 +116,48 @@ class ManagedSources:
             with phase(f"S3 HEAD {source.uri}"):
                 return inspect_object(source)
         with phase(f"CVAT project {source.project_id}: task and job inventory"):
-            if self.client is None:
-                self.client = self.stack.enter_context(CvatClient())
-            return self._project(self.client, source)
+            return self._project(self._client(), source)
+
+    def promote_completed(self, sources: Sequence[CvatProjectSource]) -> None:
+        """Promote completed annotation in each project, in the given order, before any of them is listed.
+
+        Every project is resolved first, so a wrong project ID in a later
+        source stops the run before the first CVAT change.
+        """
+        client = self._client()
+        projects = []
+        for source in sources:
+            name = client.get_project(source.project_id).name
+            ignored, _ = load_ignore_sets(name, project_id=source.project_id)
+            projects.append((source.project_id, name, ignored or set()))
+        for project_id, name, ignored in projects:
+            with phase(f"Принятие готовой разметки проекта {project_id}"):
+                promote_completed_annotations(
+                    client,
+                    project_id,
+                    ignored,
+                    deps=PromotionDependencies(
+                        runner=run_concurrent,
+                        # One task at a time, like the inventory, whatever an earlier call configured.
+                        workers=1,
+                        open_cache=partial(self._promotion_cache, client, project_id, name),
+                        lock_factory=threading.Lock,
+                        # The inventory that follows stops on the same failed job read.
+                        stop_on_read_failure=True,
+                    ),
+                )
+
+    def _promotion_cache(self, client: CvatClient, project_id: int, name: str) -> "TaskCache":
+        """Open the cache whose entries promotion clears before a task's jobs change."""
+        folders = self._cache_folders()
+        if folders is not None:
+            # No task changes while no shared cache folder can be read; this holds with the cache disabled too.
+            folders.require(write=False)
+        settings = CacheConfig.load().for_project(name, project_id)
+        # A disabled cache still has entries from earlier runs in the folders, and no S3 mirror to ask CVAT for.
+        disabled = is_cache_disabled()
+        storage = None if disabled else client.detect_project_cloud_storage(project_id)
+        return FolderCacheFactory().create(project_id, storage, settings, local_only=disabled, folders=folders)
 
     def _project(self, client: CvatClient, source: CvatProjectSource) -> ObservedProject:
         project_id = source.project_id
@@ -117,7 +177,7 @@ class ManagedSources:
         settings = CacheConfig.load().for_project(name, project_id)
         cache = None
         if not is_cache_disabled():
-            backend = FolderCacheFactory().create(project_id, storage, settings, folders=open_cache_folders())
+            backend = FolderCacheFactory().create(project_id, storage, settings, folders=self._cache_folders())
             # Selection asks for fresh rows from every job, including unchanged siblings.
             cache = CachedAnnotations(backend, read=False)
         self.projects[project_id] = _Project(

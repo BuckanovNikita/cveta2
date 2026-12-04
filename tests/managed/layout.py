@@ -95,9 +95,13 @@ def load_fetch(directory: Path) -> dict[str, Any]:
     return snapshot
 
 
-def save_classes(directory: Path, records: Iterable[Mapping[str, Any]] = ()) -> None:
-    """Write ``classes.yaml`` with the initial expectation for each API record."""
-    classes = [{"api": dict(record), "retired": False, "old_names": [], "is_empty": False} for record in records]
+def save_classes(directory: Path, records: Iterable[Mapping[str, Any]] = (), *, empty: Iterable[int] = ()) -> None:
+    """Write ``classes.yaml``, expecting a box of every API record except the ``empty`` numbers."""
+    excluded = set(empty)
+    classes = [
+        {"api": dict(record), "retired": False, "old_names": [], "is_empty": record["number"] in excluded}
+        for record in records
+    ]
     (directory / "classes.yaml").write_text(
         yaml.safe_dump({"classes": classes}, sort_keys=False, allow_unicode=True), encoding="utf-8"
     )
@@ -107,3 +111,20 @@ def load_classes(directory: Path) -> list[dict[str, Any]]:
     """Read the entries of ``classes.yaml``."""
     entries: list[dict[str, Any]] = yaml.safe_load((directory / "classes.yaml").read_text(encoding="utf-8"))["classes"]
     return entries
+
+
+def expect_only_used_classes(directory: Path) -> None:
+    """Review ``classes.yaml`` as a reviewer would: expect each class ``dataset.csv`` labels and no other."""
+    with (directory / "dataset.csv").open(encoding="utf-8", newline="") as stream:
+        labels = {row["instance_label"] for row in csv.DictReader(stream) if row.get("instance_label")}
+    entries = load_classes(directory)
+    for entry in entries:
+        entry["is_empty"] = entry["api"]["name"] not in labels
+    save_entries(directory, entries)
+
+
+def save_entries(directory: Path, entries: Iterable[Mapping[str, Any]]) -> None:
+    """Write edited ``classes.yaml`` entries back as a reviewer saves the file."""
+    (directory / "classes.yaml").write_text(
+        yaml.safe_dump({"classes": list(entries)}, sort_keys=False, allow_unicode=True), encoding="utf-8"
+    )

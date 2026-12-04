@@ -16,7 +16,6 @@ import pytest
 import yaml
 from botocore.exceptions import ClientError, NoCredentialsError
 from PIL import Image
-from pydantic import TypeAdapter
 
 from cveta2 import CSV_COLUMNS, ManagedDataset
 from cveta2.adapters.class_api.http import HttpClassApi
@@ -30,7 +29,7 @@ from tests.fixtures.fake_cvat_api import FakeCvatApi
 from tests.fixtures.fake_cvat_project import LoadedFixtures
 from tests.fixtures.fake_s3 import FakeS3Client
 from tests.helpers import write_split_config_yaml
-from tests.managed.layout import load_classes, load_fetch, save_classes, save_fetch
+from tests.managed.layout import load_classes, load_fetch, save_classes, save_entries, save_fetch
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -105,17 +104,19 @@ def make_publication_draft(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> t
     (directory / "dataset.yaml").write_text(yaml.safe_dump(definition, allow_unicode=True), encoding="utf-8")
     save_fetch(directory, snapshot)
     registry = (Path(__file__).parents[1] / "fixtures" / "class-api-sample.json").read_bytes()
-    save_classes(directory, json.loads(registry))
+    # The reviewer expects a box of Кромка only; every other class is intentionally absent.
+    save_classes(
+        directory, json.loads(registry), empty=[record["number"] for record in json.loads(registry) if record["number"]]
+    )
     pd.DataFrame(rows).to_csv(directory / "dataset.csv", index=False)
     for archive in PARTITION_ARCHIVES:
         write_extended_csv(directory, archive, pd.DataFrame(columns=CSV_COLUMNS))
 
-    calls = []
-    records = TypeAdapter(list[ApiClass]).validate_json(registry)
+    calls: list[str] = []
 
     def fetch(_api: HttpClassApi, url: str) -> list[ApiClass]:
         calls.append(url)
-        return records
+        pytest.fail("Publication must use the saved classes.yaml and never read the class API")
 
     def latest(_store: ClearMLStore, _project: str, _name: str) -> DatasetParent | None:
         return None
@@ -129,7 +130,7 @@ def make_publication_draft(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> t
     return directory, calls
 
 
-def test_preview_checks_current_draft_and_freezes_every_registry_number(
+def test_preview_checks_current_draft_and_stages_the_reviewed_classes(
     draft: tuple[Path, list[str]], tmp_path: Path
 ) -> None:
     directory, calls = draft
@@ -138,24 +139,15 @@ def test_preview_checks_current_draft_and_freezes_every_registry_number(
     result = ManagedDataset.open(directory).verify(for_publish=True, output=tmp_path / "review")
 
     assert result.ready, result.blockers
-    assert calls == ["https://registry.example/classes"]
+    assert calls == []
     assert result.autofixes == 2
     assert result.report_path.is_file()
     assert result.errors_csv.is_file()
     assert result.preview_directory is not None
-    for name in ("snapshot.yaml", "tasks.csv"):
+    for name in ("snapshot.yaml", "tasks.csv", "classes.yaml"):
         assert (result.preview_directory / name).read_bytes() == (directory / name).read_bytes()
-    expected = json.loads((Path(__file__).parents[1] / "fixtures" / "class-api-sample.json").read_bytes())
-    saved = [entry["api"] for entry in load_classes(result.preview_directory)]
-    assert saved == sorted(expected, key=lambda record: record["number"])
-    preview = ManagedDataset.open(result.preview_directory)
-    classes = preview.metadata.classes
-    assert classes is not None
-    assert classes["-1"].is_empty
-    assert "302" not in classes
-    assert classes["0"].name == "Кромка"
-    assert not classes["0"].is_empty
-    assert preview.verify().ready
+    assert "classes" not in yaml.safe_load((result.preview_directory / "dataset.yaml").read_bytes())
+    assert ManagedDataset.open(result.preview_directory).verify().ready
     assert (directory / "dataset.csv").read_bytes() == original
 
 
@@ -283,10 +275,10 @@ def test_preview_replaces_earlier_attempt_and_lists_unassigned_splits(
     assert f"cveta2 dataset publish {shlex.quote(str(directory))}" in captured.out
     assert "s3://bucket/versions" in captured.out
     assert (output / "preview" / "dataset.csv").is_file()
-    assert len(calls) == 2
+    assert calls == []
 
 
-def test_preview_refuses_explicit_empty_dictionary_and_replaces_ready_payload(
+def test_preview_refuses_a_frozen_classes_block_and_replaces_ready_payload(
     draft: tuple[Path, list[str]], tmp_path: Path
 ) -> None:
     directory, calls = draft
@@ -302,20 +294,20 @@ def test_preview_refuses_explicit_empty_dictionary_and_replaces_ready_payload(
 
     assert not declined.ready
     assert not good.preview_directory.exists()
-    assert any("classes does not match" in blocker for blocker in declined.blockers)
-    assert len(calls) == 2
+    assert any("remove the classes block" in blocker for blocker in declined.blockers)
+    assert calls == []
 
 
-def test_preview_canonicalizes_parent_name_and_reports_deliberate_resplit(
+def test_preview_canonicalizes_a_saved_old_name_and_reports_deliberate_resplit(
     draft: tuple[Path, list[str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     directory, _ = draft
     metadata = directory / "dataset.yaml"
     published_yaml = tmp_path / "parent.yaml"
-    published_yaml.write_text(
-        metadata.read_text(encoding="utf-8") + 'classes: {"0": {name: Старая кромка, is_empty: false}}\n',
-        encoding="utf-8",
-    )
+    published_yaml.write_bytes(metadata.read_bytes())
+    classes = load_classes(directory)
+    next(entry for entry in classes if entry["api"]["number"] == 0)["old_names"] = ["Старая кромка"]
+    (directory / "classes.yaml").write_text(yaml.safe_dump({"classes": classes}, allow_unicode=True), encoding="utf-8")
     csv_path = directory / "dataset.csv"
     published_csv = tmp_path / "parent.csv"
     published_csv.write_bytes(csv_path.read_bytes())
@@ -355,7 +347,7 @@ def test_preview_canonicalizes_parent_name_and_reports_deliberate_resplit(
     assert set(pd.read_csv(accepted.preview_directory / "dataset.csv")["instance_label"]) == {"Кромка"}
 
 
-def test_registry_failure_keeps_report_with_no_preview(
+def test_class_api_outage_has_no_effect_on_publication(
     draft: tuple[Path, list[str]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     directory, _ = draft
@@ -366,10 +358,8 @@ def test_registry_failure_keeps_report_with_no_preview(
     monkeypatch.setattr(HttpClassApi, "fetch", bad_registry)
     result = ManagedDataset.open(directory).verify(for_publish=True)
 
-    assert result.blockers == ("Class API must return valid records",)
-    assert result.report_path.is_file()
-    assert pd.read_csv(result.errors_csv).empty
-    assert not result.ready
+    assert result.ready, result.blockers
+    assert result.preview_directory is not None
 
 
 @pytest.mark.parametrize("failed_operation", ["listing", "transfer", "project lookup"])
@@ -541,17 +531,17 @@ def test_publication_does_not_confuse_s3_keys_with_the_same_cache_destination(
     assert result.changes.quarantined_images == ("duplicate.jpg",)
 
 
-def test_verify_releases_registry_and_media_only_after_waiting_progress(
+def test_verify_releases_cache_sync_and_media_only_after_waiting_progress(
     draft: tuple[Path, list[str]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from cveta2.composition import managed_publication
 
     directory, _ = draft
-    registry = "Чтение реестра классов"
+    sync = "Синхронизация кэша изображений"
     media = "Проверка изображений"
-    reached = {stage: threading.Event() for stage in (registry, media)}
+    reached = {stage: threading.Event() for stage in (sync, media)}
     ticks = dict.fromkeys(reached, 0)
-    fetch = HttpClassApi.fetch
+    synchronize = managed_publication._sync_media_sources
     inspect = managed_publication._inspect_media
 
     def observe(event: ProgressEvent) -> None:
@@ -560,9 +550,9 @@ def test_verify_releases_registry_and_media_only_after_waiting_progress(
             if ticks[event.stage] == 2:
                 reached[event.stage].set()
 
-    def wait_on_registry(api: HttpClassApi, url: str) -> list[ApiClass]:
-        assert reached[registry].wait(3)
-        return fetch(api, url)
+    def wait_on_sync(draft: PublicationDraft) -> tuple[PublicationImageCache, ...]:
+        assert reached[sync].wait(3)
+        return synchronize(draft)
 
     def wait_on_media(
         path: Path, draft: PublicationDraft, projects: Sequence[PublicationImageCache]
@@ -570,7 +560,7 @@ def test_verify_releases_registry_and_media_only_after_waiting_progress(
         assert reached[media].wait(3)
         return inspect(path, draft, projects)
 
-    monkeypatch.setattr(HttpClassApi, "fetch", wait_on_registry)
+    monkeypatch.setattr(managed_publication, "_sync_media_sources", wait_on_sync)
     monkeypatch.setattr(managed_publication, "_inspect_media", wait_on_media)
     with ManagedDataset.observe_progress(observe, interval=0.01):
         result = ManagedDataset.open(directory).verify(for_publish=True)
@@ -697,34 +687,22 @@ def test_changed_source_order_requires_a_new_fetch_before_preview(draft: tuple[P
     assert not calls
 
 
-def test_publication_preview_reports_registry_rename_since_draft(draft: tuple[Path, list[str]]) -> None:
-    directory, _ = draft
-    dataset = ManagedDataset.open(directory)
-    first = dataset.verify(for_publish=True)
-    assert first.preview_directory is not None
-    assert json.loads(first.report_path.read_bytes())["changes"]["registry_changes"] == []
-    records = [entry["api"] for entry in load_classes(directory)]
-    record = next(entry for entry in records if entry["number"] == -1)
-    name = record["name"]
-    record["name"] = "Earlier name"
-    save_classes(directory, records)
+def test_publication_uses_saved_records_after_the_live_registry_changed(draft: tuple[Path, list[str]]) -> None:
+    directory, calls = draft
     reviewed = load_classes(directory)
-    next(entry for entry in reviewed if entry["api"]["number"] == -1).update(is_empty=True, old_names=["Older"])
+    entry = next(entry for entry in reviewed if entry["api"]["number"] == -1)
+    entry["api"]["name"] = "Earlier name"
+    entry["old_names"] = ["Older"]
     (directory / "classes.yaml").write_text(yaml.safe_dump({"classes": reviewed}, allow_unicode=True), encoding="utf-8")
     draft_classes = (directory / "classes.yaml").read_bytes()
 
-    refreshed = dataset.verify(for_publish=True)
+    result = ManagedDataset.open(directory).verify(for_publish=True)
 
-    assert refreshed.ready
-    assert refreshed.preview_directory is not None
-    report = json.loads(refreshed.report_path.read_bytes())
-    assert report["changes"]["registry_changes"] == [f"#-1 name: 'Earlier name' → {name!r}"]
-    frozen = ManagedDataset.open(refreshed.preview_directory).metadata.classes
-    assert frozen is not None
-    assert frozen["-1"].name == name
-    published = next(e for e in load_classes(refreshed.preview_directory) if e["api"]["number"] == -1)
-    assert published["api"]["name"] == name
-    assert (published["is_empty"], published["old_names"], published["retired"]) == (True, ["Older"], False)
+    assert result.ready, result.blockers
+    assert calls == []
+    assert result.preview_directory is not None
+    assert "registry_changes" not in json.loads(result.report_path.read_bytes())["changes"]
+    assert (result.preview_directory / "classes.yaml").read_bytes() == draft_classes
     assert (directory / "classes.yaml").read_bytes() == draft_classes
 
 
@@ -732,19 +710,23 @@ def test_publication_preview_reports_registry_rename_since_draft(draft: tuple[Pa
 def test_preview_declines_generated_files_edited_after_the_draft_was_read(
     draft: tuple[Path, list[str]], monkeypatch: pytest.MonkeyPatch, edited: str
 ) -> None:
-    directory, _ = draft
-    fetch = HttpClassApi.fetch
+    from cveta2.composition import managed_publication
 
-    def edit_during_registry_read(api: HttpClassApi, url: str) -> list[ApiClass]:
+    directory, _ = draft
+    inspect = managed_publication._inspect_media
+
+    def edit_during_inspection(
+        path: Path, draft: PublicationDraft, projects: Sequence[PublicationImageCache]
+    ) -> PublicationMedia:
         if edited == "classes.yaml":
             entries = load_classes(directory)
-            entries[0]["is_empty"] = True
+            entries[0]["is_empty"] = not entries[0]["is_empty"]
             (directory / edited).write_text(yaml.safe_dump({"classes": entries}), encoding="utf-8")
         else:
             save_fetch(directory, {**load_fetch(directory), "observed_at": "2027-01-01T00:00:00Z"})
-        return fetch(api, url)
+        return inspect(path, draft, projects)
 
-    monkeypatch.setattr(HttpClassApi, "fetch", edit_during_registry_read)
+    monkeypatch.setattr(managed_publication, "_inspect_media", edit_during_inspection)
 
     result = ManagedDataset.open(directory).verify(for_publish=True)
 
@@ -874,3 +856,31 @@ def test_preview_cli_prioritizes_structural_causes(
         main(["dataset", "verify", str(directory), "--for-publish"])
     output = capsys.readouterr().out
     assert output.index("missing_column |") < output.index("No valid images remain for publication. |")
+
+
+def test_preview_cli_lists_each_class_problem_once_as_a_blocking_cause(
+    draft: tuple[Path, list[str]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    directory, _ = draft
+    path = directory / "dataset.csv"
+    frame = pd.read_csv(path)
+    image = Path(frame.image_path[0]).with_name("extra.jpg")
+    Image.new("RGB", (40, 40)).save(image)
+    extra = frame.iloc[[0]].assign(image_name=image.name, image_path=str(image))
+    forbidden = extra.assign(instance_label="Риски", bbox_x_tl=25, bbox_y_tl=25, bbox_x_br=35, bbox_y_br=35)
+    pd.concat([frame, extra, forbidden], ignore_index=True).to_csv(path, index=False)
+    entries = load_classes(directory)
+    next(entry for entry in entries if entry["api"]["name"] == "Коррозия")["is_empty"] = False
+    save_entries(directory, entries)
+
+    with pytest.raises(SystemExit):
+        main(["dataset", "verify", str(directory), "--for-publish"])
+
+    output = capsys.readouterr().out
+    table = [line for line in output.splitlines() if " | " in line][1:]
+    causes = [line.split(" | ")[0] for line in table]
+    assert causes[:2] == ["forbidden_class", "missing_class"]
+    assert "| 1 изображений | The box belongs to class 2 'Риски'" in table[0]
+    assert "| 1 замечаний | classes.yaml requires class 3 'Коррозия'" in table[1]
+    assert not any("classes.yaml" in cause for cause in causes)
+    assert "блокирующих условий — 2" in output

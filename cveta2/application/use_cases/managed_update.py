@@ -6,8 +6,8 @@ import pandas as pd
 
 from cveta2.application.ports.managed_progress import CountedPhase
 from cveta2.application.ports.managed_sources import ManagedSourceReader
-from cveta2.application.use_cases.managed_fetch import extended_tables, fetch_source
-from cveta2.domain.class_registry import registry_differences
+from cveta2.application.use_cases.managed_fetch import extended_tables, fetch_source, promote_sources
+from cveta2.domain.managed.classes import rewrite_labels
 from cveta2.domain.managed.merge import (
     DEFERRED_JOB_IDS,
     FetchOptions,
@@ -20,6 +20,7 @@ from cveta2.domain.managed.merge import (
     with_task_completion,
 )
 from cveta2.domain.managed.metadata import ManagedDatasetError, ManagedDefinition
+from cveta2.domain.managed.registry import SavedClasses, registry_changes
 from cveta2.domain.managed.snapshot import (
     SNAPSHOT_VERSION,
     ExtendedTables,
@@ -215,15 +216,21 @@ class IncrementalFetch:
         return history
 
     def _result(
-        self, sources: list[ObservedSource], rows: pd.DataFrame, tables: dict[str, pd.DataFrame]
+        self,
+        sources: list[ObservedSource],
+        rows: pd.DataFrame,
+        tables: dict[str, pd.DataFrame],
+        classes: SavedClasses,
     ) -> ManagedFetch:
         options = self.inputs.options
-        with self.phase("Чтение реестра классов"):
-            records = self.reader.fetch_registry(self.inputs.definition.api_url)
-        saved = self.inputs.previous.classes
-        changes = registry_differences(saved.records, records)
+        # Archives keep their source labels; only the merged rows take the current class names.
+        rows, relabelled = rewrite_labels(rows, classes)
+        changes = (*registry_changes(self.inputs.previous.classes, classes), *relabelled)
         stage = "Снимок источников" + (" · " + "\n".join(changes) if changes else "")
-        with self.phase(stage):
+        # Only a counted stage leaves a line in the command's output, so the changes are its count.
+        with self.phase(stage, len(changes) or None) as advance:
+            for _ in changes:
+                advance()
             snapshot = FetchSnapshot(
                 format="cveta2-managed-snapshot",
                 schema_version=SNAPSHOT_VERSION,
@@ -232,16 +239,27 @@ class IncrementalFetch:
                 sources=sources,
                 extended=ExtendedTables(raw=options.raw, save_tasks=options.save_tasks, archives=list(tables)),
             )
-        return ManagedFetch(rows, snapshot, saved.refreshed(records), tables)
+        return ManagedFetch(rows, snapshot, classes, tables)
 
-    def run(self) -> ManagedFetch:
-        """Keep reviewed rows of the winning task, including a reviewer's deliberate removal."""
+    def _inventory(self) -> list[ObservedSource]:
+        """Observe every declared source in declared order."""
         sources = []
         for selector in self.inputs.definition.sources:
             with self.phase(f"Инвентаризация {selector.type} {selector.identity[1]}"):
                 sources.append(self.reader.inspect(selector))
+        return sources
+
+    def run(self) -> ManagedFetch:
+        """Keep reviewed rows of the winning task, including a reviewer's deliberate removal."""
         before = self.inputs.previous
         options = self.inputs.options
+        with self.phase("Чтение реестра классов"):
+            # A retired number that the API returns again stops the update before any CVAT change or written file.
+            classes = before.classes.refreshed(self.reader.fetch_registry(self.inputs.definition.api_url))
+        if options.skip_validation:
+            # A task promoted after its inventory would fail its read as changed during fetch.
+            promote_sources(self.reader, self.inputs.definition.sources)
+        sources = self._inventory()
         if (
             len(sources) == len(self.before.sources)
             and all(_same_annotation_inputs(old, new) for old, new in zip(self.before.sources, sources, strict=True))
@@ -259,7 +277,7 @@ class IncrementalFetch:
                 if isinstance(source, ObservedProject):
                     stage = f"Задачи проекта {source.project_id} без повторного чтения"
                     self._kept(stage, sum(task.outcome == "read" for task in source.tasks))
-            return self._result(sources, before.rows, tables)
+            return self._result(sources, before.rows, tables, classes)
 
         self._kept("CSV без повторного чтения", sum(self._archived_object(source) is not None for source in sources))
         originals = {}
@@ -291,7 +309,7 @@ class IncrementalFetch:
             elif winner.outcome == "live":
                 fresh.append(winner.rows.assign(split=self.inputs.known_splits.get(name, "")))
         rows = concatenate([before.rows.loc[before.rows.image_name.isin(keep)], *fresh])
-        return self._result(sources, rows, extended_tables(groups, raw=options.raw) | originals)
+        return self._result(sources, rows, extended_tables(groups, raw=options.raw) | originals, classes)
 
     def _baseline(self, sources: list[ObservedSource], groups: list[SourceTables]) -> ReviewBaseline:
         before = self.inputs.previous

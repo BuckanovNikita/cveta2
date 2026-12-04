@@ -48,7 +48,6 @@ def _cached_version(directory: Path, version: str) -> Path:
         "api_url": "https://registry.example/classes",
         "sources": sources,
         "images": {"local_root": []},
-        "classes": {},
     }
     timestamp = "2026-01-01T00:00:00Z"
     snapshot = {
@@ -71,7 +70,7 @@ def _cached_version(directory: Path, version: str) -> Path:
     }
     (directory / "dataset.yaml").write_text(yaml.safe_dump(metadata), encoding="utf-8")
     save_fetch(directory, snapshot)
-    save_classes(directory, [_CLASS])
+    save_classes(directory, [_CLASS], empty=[3])
     header = (",".join(CSV_COLUMNS) + "\n").encode()
     (directory / "dataset.csv").write_bytes(header)
     for relative in _ARCHIVES:

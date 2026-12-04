@@ -3,9 +3,9 @@
 import os
 import shutil
 import threading
-from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, override
+from unittest.mock import patch
 
 import pandas as pd
 import pytest
@@ -13,117 +13,26 @@ from botocore.exceptions import ClientError, ProfileNotFound
 
 import cveta2
 from cveta2.adapters.execution.concurrency import configure_workers
+from cveta2.adapters.files.cache_folders import SharedCacheFolders
 from cveta2.adapters.s3.task_cache import (
     S3CacheBackend,
     TaskAnnotationCache,
     get_task_cache_dir,
 )
 from cveta2.application.ports.cache import AnnotationScope
-from cveta2.application.ports.dtos import RawAnnotations, RawDataMeta, RawFrame, RawJob
+from cveta2.application.ports.dtos import RawAnnotations, RawJob
 from cveta2.application.use_cases.fetch import FetchOptions, FetchTarget
 from cveta2.composition.workflows import fetch_project
 from cveta2.domain.cache import CACHE_SCHEMA_VERSION
 from cveta2.domain.errors import CacheFoldersUnavailableError, CvatApiError, Cveta2Error
-from cveta2.domain.models import (
-    ProjectInfo,
-    TaskInfo,
-)
-from tests.fixtures.fake_cvat_api import FakeCvatApi
-from tests.fixtures.fake_cvat_project import LoadedFixtures
+from cveta2.domain.models import ProjectInfo
 from tests.fixtures.fake_s3 import FakeS3Client
+from tests.fixtures.promotion_api import TASK_UPDATED_DATE, PromotionApi
+from tests.fixtures.promotion_api import promotion_job as _job
 from tests.helpers import client_with_api, make_raw_shape, write_split_config_yaml
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-
     from cveta2.domain.partition import PartitionResult
-
-
-class PromotionApi(FakeCvatApi):
-    """Persist job updates and derive fresh task status without timestamp edits."""
-
-    def __init__(self, jobs: dict[int, list[RawJob]]) -> None:
-        """Create one unannotated frame per task, with controlled live jobs."""
-        fixtures = LoadedFixtures(
-            project=ProjectInfo(id=1, name="promotion"),
-            tasks=[
-                TaskInfo(
-                    id=task_id,
-                    name=f"task-{task_id}",
-                    status="annotation",
-                    subset="train",
-                    updated_date="unchanged",
-                )
-                for task_id in jobs
-            ],
-            labels=[],
-            task_data={
-                task_id: (
-                    RawDataMeta(frames=[RawFrame(f"{task_id}.jpg", 10, 10)]),
-                    RawAnnotations(),
-                )
-                for task_id in jobs
-            },
-        )
-        super().__init__(fixtures)
-        self.jobs = jobs
-        self.job_reads: list[int] = []
-        self.update_attempts: list[int] = []
-        self.fail_job_reads: set[int] = set()
-        self.fail_updates: set[int] = set()
-        self.fail_project_reads = False
-        self.before_update: Callable[[int], None] | None = None
-        self.completion_at_annotations: list[dict[int, bool]] = []
-
-    @override
-    def get_project_tasks(self, project_id: int) -> list[TaskInfo]:
-        tasks = super().get_project_tasks(project_id)
-        if self.fail_project_reads:
-            raise CvatApiError("list denied", status_code=403)
-        return [
-            task.model_copy(
-                update={
-                    "status": "completed"
-                    if self.jobs[task.id]
-                    and all(job.stage == "acceptance" and job.state == "completed" for job in self.jobs[task.id])
-                    else "annotation"
-                }
-            )
-            for task in tasks
-        ]
-
-    @override
-    def get_task_jobs(self, task_id: int) -> list[RawJob]:
-        self._raise_if_failing("get_task_jobs", task_id)
-        self.job_reads.append(task_id)
-        if task_id in self.fail_job_reads:
-            raise CvatApiError("jobs denied", status_code=403)
-        return list(self.jobs[task_id])
-
-    @override
-    def get_task_annotations(self, task_id: int) -> RawAnnotations:
-        self.completion_at_annotations.append(
-            {
-                task_id: bool(jobs) and all(job.stage == "acceptance" and job.state == "completed" for job in jobs)
-                for task_id, jobs in self.jobs.items()
-            }
-        )
-        return super().get_task_annotations(task_id)
-
-    @override
-    def update_job(self, job_id: int, *, stage: str | None = None, state: str | None = None) -> None:
-        self.update_attempts.append(job_id)
-        if self.before_update is not None:
-            self.before_update(job_id)
-        if job_id in self.fail_updates:
-            raise CvatApiError("update denied", status_code=403)
-        with self._lock:
-            super().update_job(job_id, stage=stage, state=state)
-            for task_id, jobs in self.jobs.items():
-                self.jobs[task_id] = [
-                    replace(job, stage=stage or job.stage, state=state or job.state) if job.id == job_id else job
-                    for job in jobs
-                ]
 
 
 def _run(  # noqa: PLR0913
@@ -154,17 +63,6 @@ def _run(  # noqa: PLR0913
             raw=raw,
         ),
     )
-
-
-def _job(
-    job_id: int,
-    stage: str = "annotation",
-    state: str = "completed",
-    *,
-    job_type: str = "annotation",
-    frame: int = 0,
-) -> RawJob:
-    return RawJob(job_id, frame, frame, stage, state, job_type, "2026-01-01T00:00:00+00:00")
 
 
 def test_accepts_finished_annotation_and_exports_fresh_completion(
@@ -211,7 +109,7 @@ def test_promotes_all_eligible_jobs_and_retry_makes_no_redundant_updates(
     assert set(partition.dataset["task_id"]) == {11, 12, 13}
     assert partition.in_progress.empty
     assert all(all(snapshot.values()) for snapshot in api.completion_at_annotations)
-    assert set(partition.dataset["task_updated_date"]) == {"unchanged"}
+    assert set(partition.dataset["task_updated_date"]) == {TASK_UPDATED_DATE}
     _run(api, tmp_path, completed_only=completed_only)
     assert api.update_attempts == [101, 102, 202, 203]
 
@@ -282,13 +180,25 @@ def test_option_default_preserves_normal_reads_and_leaves_jobs_unchanged(
     assert set(partition.in_progress["task_id"]) == {11}
 
 
-def test_public_api_default_leaves_completed_annotation_jobs_unchanged(
-    tmp_path: Path,
-) -> None:
+def test_public_api_promotes_by_default(tmp_path: Path) -> None:
     api = PromotionApi({11: [_job(101)]})
     partition = cveta2.fetch(
         1,
         tmp_path,
+        download_images=False,
+        cache="off",
+        connection=cveta2.Connection(client=client_with_api(api)),
+    )
+    assert api.writes.job_updates == [(101, "acceptance", "completed")]
+    assert set(partition.dataset["task_id"]) == {11}
+
+
+def test_public_api_opt_out_leaves_jobs_unchanged(tmp_path: Path) -> None:
+    api = PromotionApi({11: [_job(101)]})
+    partition = cveta2.fetch(
+        1,
+        tmp_path,
+        skip_validation=False,
         download_images=False,
         cache="off",
         connection=cveta2.Connection(client=client_with_api(api)),
@@ -366,23 +276,87 @@ def test_concurrent_failure_waits_for_in_flight_promotion_and_never_fetches(
     assert list(tmp_path.iterdir()) == []
 
 
-@pytest.mark.parametrize("failure", ["project-list", "job-list"])
 def test_promotion_read_failure_aborts_with_context_before_annotations(
     tmp_path: Path,
-    failure: str,
 ) -> None:
     api = PromotionApi({11: [_job(101)]})
-    api.fail_project_reads = failure == "project-list"
-    api.fail_job_reads = {11} if failure == "job-list" else set()
+    api.fail_project_reads = True
     with pytest.raises(Cveta2Error) as caught:
         _run(api, tmp_path)
     message = str(caught.value)
     assert "promotion" in message or "1" in message
-    if failure == "job-list":
-        assert "11" in message
     assert api.annotation_calls == []
     assert api.update_attempts == []
     assert list(tmp_path.iterdir()) == []
+
+
+def test_failed_job_read_warns_and_leaves_the_task_to_the_fetch(tmp_path: Path, capture_logs: list[str]) -> None:
+    api = PromotionApi({11: [_job(101)], 12: [_job(201)]})
+    api.fail_job_reads_once = {11: 500}
+    partition = _run(api, tmp_path)
+    assert api.update_attempts == [201]
+    assert set(partition.in_progress["task_id"]) == {11}
+    assert set(partition.dataset["task_id"]) == {12}
+    assert [m for m in capture_logs if "jobs задачи 11" in m and "не принята" in m]
+
+
+def test_rate_limited_job_read_stops_with_the_rate_limit_advice(tmp_path: Path) -> None:
+    api = PromotionApi({11: [_job(101)]})
+    api.fail_job_reads_once = {11: 429}
+    with pytest.raises(Cveta2Error) as caught:
+        _run(api, tmp_path)
+    assert "CVETA2_CVAT_WORKERS" in str(caught.value)
+    assert "--no-skip-validation" not in str(caught.value)
+    assert api.update_attempts == []
+    assert api.annotation_calls == []
+
+
+def test_failed_job_update_names_the_opt_out(tmp_path: Path) -> None:
+    api = PromotionApi({11: [_job(101)]})
+    api.fail_updates = {101}
+    with pytest.raises(Cveta2Error) as caught:
+        _run(api, tmp_path)
+    assert "--no-skip-validation" in str(caught.value)
+    assert "skip_validation=False" in str(caught.value)
+
+
+def test_rate_limited_job_update_keeps_the_rate_limit_advice(tmp_path: Path, capture_info_logs: list[str]) -> None:
+    api = PromotionApi({11: [_job(101), _job(102)]})
+    api.fail_updates, api.update_failure_status = {102}, 429
+    with pytest.raises(Cveta2Error) as caught:
+        _run(api, tmp_path)
+    assert "CVETA2_CVAT_WORKERS" in str(caught.value)
+    assert "остаются на stage acceptance" in str(caught.value)
+    assert "--no-skip-validation" not in str(caught.value)
+    assert api.writes.job_updates == [(101, "acceptance", "completed")]
+    # The job that moved is in the log although its task failed halfway; the one that did not is absent.
+    assert [m for m in capture_info_logs if "Задача 11: job 101" in m]
+    assert not [m for m in capture_info_logs if "Задача 11: job 102" in m]
+
+
+def test_failed_cache_open_names_the_opt_out_and_changes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CVETA2_DISABLE_CACHE", "false")
+    api = PromotionApi({11: [_job(101)]})
+
+    def refused(*_args: object, **_kwargs: object) -> None:
+        raise CvatApiError("storage denied", status_code=403)
+
+    monkeypatch.setattr("cveta2.composition.client.CvatClient.detect_project_cloud_storage", refused)
+    with pytest.raises(Cveta2Error) as caught:
+        _run(api, tmp_path / "output", use_cache=True)
+    assert "кэш аннотаций проекта 1" in str(caught.value)
+    assert "--no-skip-validation" in str(caught.value)
+    assert api.update_attempts == []
+    assert api.annotation_calls == []
+
+
+def test_each_promoted_job_is_logged(tmp_path: Path, capture_info_logs: list[str]) -> None:
+    api = PromotionApi({11: [_job(101), _job(102)]})
+    _run(api, tmp_path)
+    assert [m for m in capture_info_logs if "Задача 11: job 101" in m]
+    assert [m for m in capture_info_logs if "Задача 11: job 102" in m]
 
 
 def test_partial_update_failure_preserves_changes_aborts_outputs_and_can_retry(
@@ -575,6 +549,7 @@ def test_invalidation_failure_aborts_before_task_mutation(
     with pytest.raises(Cveta2Error) as caught:
         _run(api, tmp_path / "output", use_cache=use_cache, config_path=config)
     assert "кэш задачи 11" in str(caught.value)
+    assert "--no-skip-validation" in str(caught.value)
     assert api.update_attempts == []
     assert api.annotation_calls == []
     assert not (tmp_path / "output").exists()
@@ -593,8 +568,9 @@ def test_promotion_without_an_s3_client_aborts_before_task_mutation(
         raise ProfileNotFound(profile="absent")
 
     monkeypatch.setattr("cveta2.adapters.s3.task_cache.make_s3_client", missing_profile)
-    with pytest.raises(Cveta2Error, match="кэш задачи 11"):
+    with pytest.raises(Cveta2Error, match="кэш задачи 11") as caught:
         _run(api, tmp_path / "output", use_cache=True, config_path=config)
+    assert "--no-skip-validation" in str(caught.value)
     assert api.update_attempts == []
     assert api.annotation_calls == []
 
@@ -638,12 +614,56 @@ def test_skip_validation_stops_before_the_first_cvat_write_when_no_folder_is_rea
     _shared_folders(tmp_path, isolated_config_path, create=False)
     api = PromotionApi({11: [_job(101)]})
 
-    with pytest.raises(CacheFoldersUnavailableError):
+    with pytest.raises(CacheFoldersUnavailableError) as caught:
         _run(api, tmp_path / "out")
 
     assert api.writes.job_updates == []
-    assert api.call_counts["get_project_tasks"] == 0
+    assert api.call_counts["get_project_tasks"] == 1
+    assert "--no-skip-validation" not in str(caught.value)
     assert not (tmp_path / "out").exists()
+
+
+def test_nothing_to_promote_never_checks_unreadable_folders(tmp_path: Path, isolated_config_path: Path) -> None:
+    _shared_folders(tmp_path, isolated_config_path, create=False)
+    api = PromotionApi({11: [_job(101, "acceptance")], 12: [_job(201, state="in progress")]})
+    _run(api, tmp_path / "out")  # use_cache=False, no images: the fetch itself needs no folder
+    assert api.update_attempts == []
+    assert (tmp_path / "out" / "dataset.csv").exists()
+
+
+def test_nothing_to_promote_prints_no_stale_entries_advice(
+    tmp_path: Path, isolated_config_path: Path, capture_logs: list[str]
+) -> None:
+    _shared_folders(tmp_path, isolated_config_path, create=False)
+    api = PromotionApi({11: [_job(101, "acceptance")]})
+    _run(api, tmp_path / "out")
+    assert [m for m in capture_logs if "Общий каталог кэша" in m]
+    assert not [m for m in capture_logs if "fetch --force" in m]
+
+
+@pytest.mark.parametrize("jobs", [{}, {11: [_job(101)]}])
+def test_no_task_left_after_the_ignore_list_changes_nothing(
+    tmp_path: Path, isolated_config_path: Path, jobs: dict[int, list[RawJob]]
+) -> None:
+    _shared_folders(tmp_path, isolated_config_path, create=False)
+    api = PromotionApi(jobs)
+    _run(api, tmp_path / "out", ignore_task_ids=set(jobs), silent_task_ids=set(jobs))
+    assert api.job_reads == []
+    assert api.update_attempts == []
+
+
+def test_a_failed_folder_check_is_made_once_for_all_workers(tmp_path: Path, isolated_config_path: Path) -> None:
+    _shared_folders(tmp_path, isolated_config_path, create=False)
+    api = ConcurrentPromotionApi({11: [_job(101)], 12: [_job(201)]})  # both first reads overlap
+    configure_workers(s3=1, cvat=2)
+    with (
+        patch.object(SharedCacheFolders, "require", autospec=True, side_effect=SharedCacheFolders.require) as require,
+        pytest.raises(CacheFoldersUnavailableError),
+    ):
+        _run(api, tmp_path / "out")
+    assert require.call_count == 1
+    assert sorted(api.job_reads) == [11, 12]  # both workers read their jobs before the one shared check
+    assert api.writes.job_updates == []
 
 
 @_SKIP_ROOT

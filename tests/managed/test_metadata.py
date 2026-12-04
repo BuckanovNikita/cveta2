@@ -29,22 +29,17 @@ images: {local_root: [/offline/mirror-a, /offline/mirror-b]}
 """
 
 
-def test_managed_definition_preserves_source_order_and_registry_keys() -> None:
-    text = DEFINITION + 'classes: {"-1": {name: "Нет дефектов", is_empty: true}, "0": {name: Кромка, is_empty: false}}'
-    definition = parse_metadata(text)
+def test_managed_definition_preserves_source_order() -> None:
+    definition = parse_metadata(DEFINITION)
 
-    assert parse_metadata(text.encode("utf-8")) == definition
+    assert parse_metadata(DEFINITION.encode("utf-8")) == definition
     assert [source.identity for source in definition.sources] == [
         ("s3-csv", "s3://annotations/steel.csv"),
         ("cvat-project", 7),
     ]
     assert definition.clearml.output_uri == "s3://results/steel"
     assert definition.images.local_root == ["/offline/mirror-a", "/offline/mirror-b"]
-    assert definition.classes is not None
-    assert definition.classes["-1"].name == "Нет дефектов"
-    assert definition.classes["0"].is_empty is False
-    assert "classes" not in parse_metadata(DEFINITION).model_dump()
-    assert parse_metadata(DEFINITION + "classes: {}").model_dump()["classes"] == {}
+    assert "classes" not in definition.model_dump()
 
 
 @pytest.mark.parametrize(
@@ -72,29 +67,22 @@ def test_invalid_definition_reports_field_without_credentials(old: str, new: str
 
 @pytest.mark.parametrize(
     "classes",
-    [
-        "null",
-        "{0: {name: Label, is_empty: true}}",
-        '{"x": {name: Label, is_empty: true}}',
-        '{"0": {name: Label, is_empty: "false"}}',
-        '{"0": {name: Label, is_empty: true, is_empty: false}}',
-    ],
+    ["null", "{}", '{"0": {name: Label, is_empty: true}}', '{"2": {name: steel}, "3": {name: steel}}'],
 )
-def test_ambiguous_frozen_classes_fail_with_location(classes: str) -> None:
-    with pytest.raises(ManagedDatasetError, match=r"/local/dataset.yaml.*(classes|line)"):
+def test_the_retired_frozen_classes_block_is_refused_by_name(classes: str) -> None:
+    with pytest.raises(ManagedDatasetError) as info:
         parse_metadata(DEFINITION + f"classes: {classes}", "/local/dataset.yaml")
+
+    assert str(info.value) == (
+        "Invalid managed file /local/dataset.yaml: Value error, dataset.yaml no longer holds frozen classes; "
+        "class expectations live in classes.yaml, so remove the classes block"
+    )
 
 
 @pytest.mark.parametrize("text", [b"\xff", "x: [", "x: &x [*x]", "!!python/name:sys.exit"])
 def test_malformed_yaml_rejected(text: str | bytes) -> None:
     with pytest.raises(ManagedDatasetError, match=r"dataset\.yaml"):
         parse_metadata(text)
-
-
-def test_class_name_cannot_map_to_two_registry_numbers() -> None:
-    classes = 'classes: {"2": {name: steel, is_empty: false}, "3": {name: steel, is_empty: false}}'
-    with pytest.raises(ManagedDatasetError, match="Duplicate class name"):
-        parse_metadata(DEFINITION + classes)
 
 
 def snapshot() -> dict[str, Any]:

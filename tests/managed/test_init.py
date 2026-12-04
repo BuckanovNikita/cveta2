@@ -1,10 +1,12 @@
 """Initial source fetches through the public managed lifecycle."""
 
+from collections.abc import Sequence
 from contextlib import nullcontext
 from pathlib import Path
 
 import pandas as pd
 import pytest
+import yaml
 
 from cveta2 import ManagedDataset
 from cveta2.domain.class_registry import ApiClass
@@ -69,12 +71,22 @@ class Sources:
         self.reads: list[int | str] = []
         self.registry: list[ApiClass] = []
         self.ignored: tuple[int, ...] = (11,)
+        self.calls: list[str] = []
 
     def fetch_registry(self, _url: str) -> list[ApiClass]:
         """Return the registry independently of annotation transfers."""
+        self.calls.append("registry")
         return list(self.registry)
 
+    def promote_completed(self, sources: Sequence[CvatProjectSource]) -> None:
+        """Record the call and move completed annotation-stage fixture jobs, as CVAT would."""
+        self.calls.append("promote " + " ".join(str(source.project_id) for source in sources))
+        for task, jobs in self.jobs.items():
+            if all(job.state == "completed" and job.stage in {"annotation", "acceptance"} for job in jobs):
+                self.jobs[task] = [job.model_copy(update={"stage": "acceptance"}) for job in jobs]
+
     def inspect(self, source: ManagedSource) -> ObservedSource:
+        self.calls.append(f"inspect {source.identity[1]}")
         if isinstance(source, CvatProjectSource):
             tasks: list[dict[str, object]] = [
                 {
@@ -113,7 +125,9 @@ def sources(monkeypatch: pytest.MonkeyPatch) -> Sources:
     return reader
 
 
-def initialize(output: Path, *, raw: bool = False, save_tasks: bool = False) -> ManagedDataset:
+def initialize(
+    output: Path, *, raw: bool = False, save_tasks: bool = False, skip_validation: bool = True
+) -> ManagedDataset:
     return ManagedDataset.init(
         output,
         reference="Quality/Steel/defects",
@@ -121,6 +135,7 @@ def initialize(output: Path, *, raw: bool = False, save_tasks: bool = False) -> 
         sources=[FIRST, "cvat:7", SECOND],
         raw=raw,
         save_tasks=save_tasks,
+        skip_validation=skip_validation,
     )
 
 
@@ -131,7 +146,7 @@ def test_init_records_competing_sources_and_standalone_partitions(
     output = tmp_path / "draft"
     dataset = initialize(output, raw=raw, save_tasks=save_tasks)
     assert dataset.directory == output
-    assert dataset.metadata.classes is None
+    assert "classes" not in yaml.safe_load((output / "dataset.yaml").read_bytes())
     assert dataset.metadata.clearml.project == "Quality/Steel"
     assert sources.reads == [FIRST, 12, 20, 21, SECOND]
     rows = pd.read_csv(output / "dataset.csv")

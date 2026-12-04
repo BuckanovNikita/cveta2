@@ -21,6 +21,7 @@ from cveta2.application.ports.cache_folders import CacheFolders
 from cveta2.application.ports.execution import ConcurrentRunner
 from cveta2.application.ports.workflow_files import FetchFiles
 from cveta2.application.settings import CacheProjectSettings
+from cveta2.application.use_cases.promotion import PromotionDependencies, promote_completed_annotations
 from cveta2.domain.errors import Cveta2Error
 from cveta2.domain.models import (
     CSV_COLUMNS,
@@ -99,7 +100,7 @@ def fetch_project(
     if options.skip_validation:
         started = deps.clock()
         _promote_completed_annotations(client, target, options, deps=deps)
-        logger.info(f"Принятие завершённой разметки: прошло {deps.clock() - started:.1f} с")
+        logger.info(f"Принятие готовой разметки: прошло {deps.clock() - started:.1f} с")
     result = _fetch_core(client, target, options, prune_cache=True, require_data=False, deps=deps)
 
     if options.raw:
@@ -124,63 +125,31 @@ def _promote_completed_annotations(
     *,
     deps: FetchDependencies,
 ) -> None:
-    """Accept eligible tasks before normal fetch applies completion filtering."""
-    if deps.cache_folders is not None:
-        # No task changes while no shared cache folder can be read; this holds with the cache disabled too.
-        deps.cache_folders.require(write=False)
-    try:
-        tasks = client.list_project_tasks(target.project_id)
-    except Cveta2Error as error:
-        raise Cveta2Error(f"Не удалось получить задачи проекта {target.project_id}: {error}") from error
-    tasks = [t for t in tasks if t.id not in (options.ignore_task_ids or set())]
-    settings = deps.cache_settings
-    cache = _build_task_cache(client, target.project_id, options, settings, deps=deps)
-    if cache is None:
-        # Disabled caching still leaves old local entries from earlier runs.
-        cache = deps.caches.create(target.project_id, None, settings, local_only=True, folders=deps.cache_folders)
+    """Promote eligible tasks before normal fetch applies completion filtering."""
 
-    def promote(task: TaskInfo) -> None:
-        """Perform the declared workflow operation."""
-        _promote_task(client, task, cache)
+    def open_cache() -> TaskCache:
+        """Open the cache that promotion invalidates, once a task has jobs to promote."""
+        if deps.cache_folders is not None:
+            # No task changes while no shared cache folder can be read; this holds with the cache disabled too.
+            deps.cache_folders.require(write=False)
+        settings = deps.cache_settings
+        cache = _build_task_cache(client, target.project_id, options, settings, deps=deps)
+        if cache is None:
+            # Disabled caching still leaves old local entries from earlier runs.
+            cache = deps.caches.create(target.project_id, None, settings, local_only=True, folders=deps.cache_folders)
+        return cache
 
-    # Propagate failures after waiting for in-flight workers; no fetch or output
-    # may start until the entire promotion phase succeeds.
-    deps.runner(
-        tasks,
-        promote,
-        max_workers=deps.cvat_workers,
-        catch=(),
-        desc="Accepting completed annotations",
-        unit="task",
+    promote_completed_annotations(
+        client,
+        target.project_id,
+        options.ignore_task_ids or (),
+        deps=PromotionDependencies(
+            runner=deps.runner,
+            workers=deps.cvat_workers,
+            open_cache=open_cache,
+            lock_factory=deps.lock_factory,
+        ),
     )
-
-
-def _promote_task(
-    client: CvatClient,
-    task: TaskInfo,
-    cache: TaskCache,
-) -> None:
-    """Check every job and invalidate before the first sequential mutation."""
-    try:
-        jobs = client.api.get_task_jobs(task.id)
-    except Cveta2Error as error:
-        raise Cveta2Error(f"Не удалось получить jobs задачи {task.id}: {error}") from error
-    if not jobs or any(job.state != "completed" or job.stage not in {"annotation", "acceptance"} for job in jobs):
-        return
-    pending = [job for job in jobs if job.stage == "annotation"]
-    if not pending:
-        return
-    try:
-        # Strict pre-invalidation keeps a partial PATCH failure retryable even
-        # when CVAT leaves updated_date unchanged. A failed delete precedes writes.
-        cache.invalidate(task.id, strict=True)
-    except (Cveta2Error, OSError) as error:
-        raise Cveta2Error(f"Не удалось очистить кэш задачи {task.id}: {error}") from error
-    try:
-        for job in pending:
-            client.api.update_job(job.id, stage="acceptance", state="completed")
-    except Cveta2Error as error:
-        raise Cveta2Error(f"Не удалось принять job {job.id} задачи {task.id}: {error}") from error
 
 
 def fetch_selected_tasks(

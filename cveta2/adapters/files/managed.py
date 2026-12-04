@@ -165,9 +165,7 @@ def verify_version(directory: Path, *, phase: CountedPhase = silent_phase) -> Ma
                 source.identity for source in payload.snapshot.sources
             ]:
                 blockers.append("The ordered sources disagree between dataset.yaml and snapshot.yaml.")
-            if payload.definition.classes is None:
-                blockers.append("dataset.yaml: frozen classes are missing. Run dataset verify --for-publish.")
-            findings = verify_annotations(payload.annotations, payload.definition, payload.snapshot)
+            findings = verify_annotations(payload.annotations, payload.classes, payload.snapshot)
             if any(finding.severity == "error" for finding in findings):
                 blockers.append("dataset.csv failed offline validation.")
         names = {

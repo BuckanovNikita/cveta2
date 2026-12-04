@@ -37,7 +37,7 @@ class PublicationDraft:
 
 @dataclass(frozen=True)
 class PublicationParent:
-    """Frozen classes and image assignments of the exact parent."""
+    """Definition and image assignments of the exact parent."""
 
     definition: ManagedDefinition
     annotations: pd.DataFrame
@@ -73,7 +73,6 @@ class PublicationChanges:
     split_changes: tuple[tuple[str, Split, str], ...] = ()
     missing_split_images: tuple[str, ...] = ()
     quarantined_images: tuple[str, ...] = ()
-    registry_changes: tuple[str, ...] = ()
     autofixes: int = 0
 
 
@@ -82,7 +81,6 @@ class PublicationAttempt:
     """Validation evidence retained even when a publication is declined."""
 
     draft: PublicationDraft | None = None
-    classes: SavedClasses | None = None
     definition: ManagedDefinition | None = None
     validation: ValidationResult | None = None
     media: MediaInspection | None = None

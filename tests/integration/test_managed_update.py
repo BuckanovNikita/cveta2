@@ -83,7 +83,7 @@ class BodyReads:
 
     def update(self, parent: ManagedDataset, output: Path, *, tasks: set[int], objects: list[str]) -> ManagedDataset:
         self.reset()
-        result = parent.update(output=output)
+        result = parent.update(output=output, skip_validation=False)
         self.check(result, tasks=tasks, objects=objects)
         return result
 
@@ -165,7 +165,7 @@ def run_incremental_updates(root: Path, fixture: Scenario, patch: pytest.MonkeyP
     before = {name: (restored.directory / name).read_bytes() for name in ROOT_FILES}
     _replace_csv(fixture, collide=True)
     with pytest.raises(ManagedDatasetError, match="Conflicting dimensions") as conflict:
-        restored.update(output=root / "invalid")
+        restored.update(output=root / "invalid", skip_validation=False)
     assert IMAGE_NAMES[0] in str(conflict.value)
     assert fixture.object_uri in str(conflict.value)
     assert str(fixture.projects[1]) in str(conflict.value)

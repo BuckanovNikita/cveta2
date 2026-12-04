@@ -50,7 +50,7 @@ def validation_details(error: OSError | ValidationError) -> str:
     if isinstance(error, OSError):
         return str(error)
     return "; ".join(
-        f"{'.'.join(str(part) for part in item['loc'])}: {item['msg']}"
+        f"{'.'.join(str(part) for part in item['loc'])}: {item['msg']}" if item["loc"] else item["msg"]
         for item in error.errors(include_input=False, include_url=False)
     )
 

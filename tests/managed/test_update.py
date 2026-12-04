@@ -42,7 +42,7 @@ def live(monkeypatch: pytest.MonkeyPatch) -> Sources:
     return reader
 
 
-def test_source_unchanged_retains_removed_image_and_explicit_classes(
+def test_source_unchanged_retains_removed_image(
     live: Sources, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     parent = initialize(tmp_path / "parent", raw=True, save_tasks=True)
@@ -50,8 +50,6 @@ def test_source_unchanged_retains_removed_image_and_explicit_classes(
     reviewed = pd.read_csv(csv_path)
     reviewed = reviewed.loc[reviewed.image_name == "other.jpg"].assign(split="test", instance_label="ручная правка")
     reviewed.to_csv(csv_path, index=False)
-    metadata = parent.directory / "dataset.yaml"
-    metadata.write_text(metadata.read_text() + "classes: {}\n")
     live.reads.clear()
     output = tmp_path / "next"
     capsys.readouterr()
@@ -65,7 +63,6 @@ def test_source_unchanged_retains_removed_image_and_explicit_classes(
     result = pd.read_csv(output / "dataset.csv")
     assert result.instance_label.tolist() == ["ручная правка"]
     assert result.split.tolist() == ["test"]
-    assert yaml.safe_load((output / "dataset.yaml").read_bytes())["classes"] == {}
     assert not (output / "extended/raw.csv.tar.gz").exists()
     assert not (output / "extended/.tasks").exists()
     live.tasks[9] = [box("new.jpg", "newer source", 9)]
@@ -299,9 +296,7 @@ def test_new_source_rows_require_reviewer_split_on_first_and_incremental_fetch(
     assert updated.loc[updated.image_name == "fresh.jpg", "split"].isna().all()
 
 
-def test_remote_update_pins_parent_and_checkout_only_drops_generated_map(
-    live: Sources, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_remote_update_pins_parent_and_checkout(live: Sources, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import sys
     from types import SimpleNamespace
 
@@ -313,18 +308,9 @@ def test_remote_update_pins_parent_and_checkout_only_drops_generated_map(
     monkeypatch.setitem(sys.modules, "clearml", SimpleNamespace(Dataset=store))
     named = ManagedDataset.update_from(_REFERENCE, output=tmp_path / "named")
     assert read_snapshot(named.directory).expected_parent == "old"
-    assert named.metadata.classes is None
     checkout = ManagedDataset.get(version_id="new", output=tmp_path / "checkout")
     clean = checkout.update(output=tmp_path / "clean")
     assert read_snapshot(clean.directory).expected_parent == "new"
-    assert clean.metadata.classes is None
-    metadata = checkout.directory / "dataset.yaml"
-    data = yaml.safe_load(metadata.read_bytes())
-    data["classes"] = {"3": {"name": "manual", "is_empty": True}}
-    metadata.write_text(yaml.safe_dump(data))
-    edited = checkout.update(output=tmp_path / "edited")
-    assert edited.metadata.classes is not None
-    assert edited.metadata.classes["3"].name == "manual"
     assert 20 in live.reads
 
 
@@ -422,8 +408,6 @@ def test_checkout_restores_published_split_across_locally_curated_generations(
     from cveta2 import ManagedDataset
 
     version = initialize(tmp_path / "version")
-    metadata = version.directory / "dataset.yaml"
-    metadata.write_text(metadata.read_text() + "classes: {}\n")
     root_csv = version.directory / "dataset.csv"
     published = pd.read_csv(root_csv, dtype=str).fillna("")
     published["split"] = published.image_name.map({"steel.jpg": "val", "other.jpg": "train"})
@@ -524,19 +508,23 @@ def test_saved_classes_refresh_full_class_api_response_on_unchanged_sources(
     parent = initialize(tmp_path / "initial")
     initial = {"retired": False, "old_names": [], "is_empty": False}
     assert load_classes(parent.directory) == [{"api": removed, **initial}, {"api": entry, **initial}]
-    reviewed = {"retired": True, "old_names": ["Legacy"], "is_empty": True}
+    reviewed = {"retired": False, "old_names": ["Legacy"], "is_empty": True}
     saved = [{"api": removed, **initial}, {"api": dict(entry), **reviewed}]
     (parent.directory / "classes.yaml").write_text(yaml.safe_dump({"classes": saved}), encoding="utf-8")
     entry["name"] = "Renamed"
     response[:] = [added, entry]
     live.reads.clear()
     child = parent.update(output=tmp_path / "next")
-    assert load_classes(child.directory) == [{"api": added, **initial}, {"api": entry, **reviewed}]
+    assert load_classes(child.directory) == [
+        {"api": removed, "retired": True, "old_names": [], "is_empty": True},
+        {"api": added, **initial},
+        {"api": entry, **reviewed, "old_names": ["Legacy", "Unused"]},
+    ]
     assert live.reads == []
     assert calls == ["https://registry.example/classes"] * 2
     output = capsys.readouterr().err
     assert "#42 name: 'Unused' → 'Renamed'" in output
-    assert "#-1 − Removed" in output
+    assert "#-1 − Removed (retired)" in output
     assert "#0 + Added" in output
     assert load_classes(parent.directory) == saved
 

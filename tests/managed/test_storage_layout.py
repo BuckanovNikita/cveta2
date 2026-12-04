@@ -358,7 +358,7 @@ def test_update_carries_reviewed_expectations_by_registry_number(sources: Source
         {
             "api": {"id": 93, "number": 7, "name": "new", "threshold": 0.5, "color": "#00ff00"},
             "retired": False,
-            "old_names": ["auto"],
+            "old_names": ["auto", "car"],
             "is_empty": False,
         },
         {

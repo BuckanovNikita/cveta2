@@ -66,7 +66,7 @@ result = cveta2.fetch("Retail shelves", "output/fetch")
 print(len(result.dataset), len(result.obsolete), len(result.in_progress))
 ```
 
-Как и команда `cveta2 fetch`, функция кладёт рядом с CSV [черновик `dataset.yaml`](../GLOSSARY.md#fetch-and-partition) с [настройками публикации](../GLOSSARY.md#configuration) проекта из общего файла. Предупреждения о пробелах в черновике `dataset.yaml` и о покрытии классов уходят в журнал и исключений не вызывают. Подробнее — в [fetch.md](commands/fetch.md).
+Как и команда `cveta2 fetch`, функция кладёт рядом с CSV [черновик `dataset.yaml`](../GLOSSARY.md#fetch-and-partition) с [настройками публикации](../GLOSSARY.md#configuration) проекта из общего файла. Предупреждения о пробелах в черновике `dataset.yaml` и о покрытии классов уходят в журнал и исключений не вызывают. По умолчанию вызов, как и команда, меняет job в CVAT: он [принимает готовую разметку](commands/fetch.md#принятие-готовой-разметки), а с `skip_validation=False` только читает проект. Подробнее — в [fetch.md](commands/fetch.md).
 
 ### Пример: один клиент на несколько вызовов
 
@@ -123,7 +123,8 @@ with cveta2.CvatClient(cfg) as client:
 | `fetch`, `fetch_task` | Без `images_dir` изображения попадают в каталог проекта `<каталог>/images/<организация>/<имя проекта>.<ID>/` каждого общего каталога кэша, доступного для записи. `images_dir=` заменяет общие каталоги на один вызов. Записи [кэша аннотаций](../GLOSSARY.md#images-and-caches) хранятся в общих каталогах. |
 | `s3_sync(project, target_dir=None, *, root=None, connection=None)` | Без `target_dir` файлы попадают в каталог проекта каждого общего каталога кэша, доступного для записи, а с `target_dir` — только в него. Без `target_dir` и без `cache_folders` функция выбрасывает `Cveta2Error` с текстом `s3_sync: передайте target_dir= или задайте cache_folders в общей конфигурации.` Если ни в один общий каталог кэша нельзя записать, текст ошибки: `No shared cache folder in cache_folders can be written; check permissions and free space: cveta2 doctor`. |
 | `upload` | Изображения ищутся в `image_dirs`, затем в общих каталогах кэша. См. [upload.md](commands/upload.md). |
-| `upload`, `task_set_status`, `task_delete`, `task_drop_label`, `task_mark_deleted`, `fetch(skip_validation=True)` | До первого изменения в CVAT проверяют общие каталоги кэша. Если ни один нельзя прочитать, функция выбрасывает `Cveta2Error` с текстом `No shared cache folder in cache_folders can be read; check that the disks are mounted: cveta2 doctor`. |
+| `upload`, `task_set_status`, `task_delete`, `task_drop_label`, `task_mark_deleted` | До первого изменения в CVAT проверяют общие каталоги кэша. Если ни один нельзя прочитать, функция выбрасывает `Cveta2Error` с текстом `No shared cache folder in cache_folders can be read; check that the disks are mounted: cveta2 doctor`. |
+| `fetch`, `ManagedDataset.init`, `ManagedDataset.update`, `ManagedDataset.update_from` | По умолчанию (`skip_validation=True`) [принимают готовую разметку](commands/fetch.md#принятие-готовой-разметки), то есть меняют job в CVAT. Ту же проверку общих каталогов кэша они делают до первого изменения и только когда нашлась задача, готовую разметку которой нужно принять. С `skip_validation=False` они CVAT не меняют. |
 | `cveta2.config.resolve_images_cache_dir(project_name, config_path=None, project_id=None, *, organization=None)` | Возвращает каталог проекта в первом общем каталоге кэша, даже если его ещё нет на диске. С общими каталогами кэша нужен `project_id`, без него функция выбрасывает `Cveta2Error`. `organization=None` — организация общего файла, `organization=""` — личное пространство. Без общих каталогов кэша возвращает `None`. |
 | `cveta2.config.resolve_images_cache_dirs(...)` | Те же аргументы. Возвращает `list[Path]`: каталог проекта в каждом общем каталоге кэша, который сейчас доступен для чтения, в порядке списка. Без общих каталогов кэша возвращает пустой список. |
 
@@ -450,14 +451,14 @@ print(len(parts.dataset), len(parts.obsolete), len(parts.in_progress))
 
 | Метод | Что делает | Где описан |
 | --- | --- | --- |
-| `ManagedDataset.init(directory, *, reference, api_url, sources, raw=False, save_tasks=False)` | Выгружает [источники](../GLOSSARY.md#managed-datasets) в новый [черновик управляемого датасета](../GLOSSARY.md#managed-datasets). | [dataset init](commands/dataset.md#из-python) |
+| `ManagedDataset.init(directory, *, reference, api_url, sources, raw=False, save_tasks=False, skip_validation=True)` | Выгружает [источники](../GLOSSARY.md#managed-datasets) в новый [черновик управляемого датасета](../GLOSSARY.md#managed-datasets). | [dataset init](commands/dataset.md#из-python) |
 | `ManagedDataset.get(reference=None, *, version_id=None, output=None)` | Скачивает финализированную версию ClearML в [рабочую копию](../GLOSSARY.md#managed-datasets). | [dataset get](commands/dataset.md#из-python-1) |
-| `dataset.update(*, output=None, raw=False, save_tasks=False)` | Пишет новый черновик из этого каталога и свежих источников. | [dataset update](commands/dataset.md#из-python-2) |
-| `ManagedDataset.update_from(reference=None, *, version_id=None, output=None, raw=False, save_tasks=False)` | Пишет новый черновик из версии ClearML и свежих источников. | [dataset update](commands/dataset.md#из-python-2) |
+| `dataset.update(*, output=None, raw=False, save_tasks=False, skip_validation=True)` | Пишет новый черновик из этого каталога и свежих источников. | [dataset update](commands/dataset.md#из-python-2) |
+| `ManagedDataset.update_from(reference=None, *, version_id=None, output=None, raw=False, save_tasks=False, skip_validation=True)` | Пишет новый черновик из версии ClearML и свежих источников. | [dataset update](commands/dataset.md#из-python-2) |
 | `dataset.verify(*, for_publish=False, output=None, force_resplit=False)` | Без `for_publish` делает [локальную проверку](../GLOSSARY.md#managed-datasets), с `for_publish=True` пишет [каталог проверки](../GLOSSARY.md#managed-datasets). | [dataset verify](commands/dataset.md#из-python-3) |
 | `dataset.publish(*, force_resplit=False)` | Проверяет черновик и публикует его как новую версию ClearML. | [dataset publish](commands/dataset.md#из-python-4) |
 
-Здесь `dataset` — объект `ManagedDataset`. Ниже описаны части класса, у которых нет подкоманды.
+Здесь `dataset` — объект `ManagedDataset`. `init`, `update` и `update_from` по умолчанию меняют job в CVAT: они [принимают готовую разметку](commands/fetch.md#принятие-готовой-разметки), а с `skip_validation=False` только читают CVAT. Ниже описаны части класса, у которых нет подкоманды.
 
 ### Открыть каталог
 
@@ -487,7 +488,6 @@ ManagedDataset.open(directory: str | Path) -> ManagedDataset
 | `api_url` | Адрес API [реестра классов](../GLOSSARY.md#classes). |
 | `sources` | Список источников в [порядке источников](../GLOSSARY.md#managed-datasets). У проекта CVAT поля `type="cvat-project"` и `project_id`, у CSV в S3 — `type="s3-csv"` и `uri`. |
 | `images` | Блок `images`: `local_root` и `s3_root`, списки строк. |
-| `classes` | Блок `classes`: словарь «[номер класса](../GLOSSARY.md#classes) строкой → класс с полями `name` и `is_empty`». `None`, если в файле нет блока `classes`. |
 
 Формат самого файла описан в [dataset-format.md](dataset-format.md#datasetyaml-1).
 
@@ -527,7 +527,7 @@ ManagedDataset.observe_progress(observer=<вывод в stderr>, *, interval: fl
 | Поле | Значение |
 | --- | --- |
 | `ready` | `True`, если `blockers` пуст. |
-| `blockers` | Кортеж строк: найденные [blocker](../GLOSSARY.md#verification). Например, нет файла или архива, источники в `dataset.yaml` и `snapshot.yaml` расходятся, в `dataset.yaml` нет блока `classes`, `dataset.csv` не прошёл проверку. |
+| `blockers` | Кортеж строк: найденные [blocker](../GLOSSARY.md#verification). Например, нет файла или архива, источники в `dataset.yaml` и `snapshot.yaml` расходятся, `dataset.csv` не прошёл проверку. |
 | `findings` | Кортеж `cveta2.Issue`: находки проверки `dataset.csv`. Находка с `severity="error"` добавляет blocker `dataset.csv failed offline validation.` |
 | `row_count` | Число строк `dataset.csv`; `0`, если файлы не прочитаны. |
 | `archive_count` | Число прочитанных архивов `extended/`, включая архивы источников `extended/sources/source_<N>.csv.tar.gz`. |
@@ -561,7 +561,6 @@ ManagedDataset.observe_progress(observer=<вывод в stderr>, *, interval: fl
 | `split_changes` | Тройки «имя изображения, split в родителе, новый split». |
 | `missing_split_images` | Изображения с пустым `split`. |
 | `quarantined_images` | Изображения черновика, все строки которых проверка убрала. |
-| `registry_changes` | Отличия текущего ответа реестра классов от записей, сохранённых в `classes.yaml`, по строке на отличие. |
 | `autofixes` | Число исправлений, целое. |
 
 ### Исключения управляемого датасета
@@ -599,7 +598,6 @@ except Cveta2Error as error:
 print(dataset.directory.name)
 print(metadata.clearml.project, metadata.clearml.dataset)
 print([source.type for source in metadata.sources])
-print({number: (entry.name, entry.is_empty) for number, entry in (metadata.classes or {}).items()})
 print(result.ready, result.row_count, result.archive_count)
 for blocker in result.blockers:
     print("blocker:", blocker)
@@ -608,13 +606,12 @@ for finding in result.findings:
 print(len(events), events[0], events[-1])
 ```
 
-Вывод для рабочей копии с двумя строками `dataset.csv`, пятью архивами (`obsolete`, `in_progress`, `deleted` и два архива источников) и классами `scratch` и `dent`:
+Вывод для рабочей копии с двумя строками `dataset.csv` и пятью архивами (`obsolete`, `in_progress`, `deleted` и два архива источников):
 
 ```text
 defects
 Quality/Steel defects
 ['cvat-project', 's3-csv']
-{'0': ('scratch', False), '1': ('dent', True)}
 True 2 5
 37 ('Открытие каталога датасета', 'started', 0.0) ('Проверка управляемого датасета', 'finished', 0.1)
 ```
@@ -627,4 +624,4 @@ blocker: dataset.csv failed offline validation.
 error pending_split 1 Assign a train, val or test split before publication.
 ```
 
-В черновике после `dataset init` нет блока `classes`. После `dataset update` его тоже нет, если вы не меняли блок `classes` рабочей копии (см. [dataset update](commands/dataset.md#update)). На черновике без этого блока локальная проверка возвращает blocker `dataset.yaml: frozen classes are missing. Run dataset verify --for-publish.`, поэтому черновик проверяйте через `verify(for_publish=True)`.
+Метки `dataset.csv` локальная проверка сверяет с `classes.yaml`: нарушения приходят в `findings` с кодами `forbidden_class`, `ambiguous_class`, `unknown_class` и `missing_class`.

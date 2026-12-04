@@ -26,9 +26,6 @@ sources:
   - {type: cvat-project, project_id: 123}
 images:
   local_root: [/publisher/cache/images/Steel.123]
-classes:
-  "-1": {name: "Нет дефектов", is_empty: true}
-  "0": {name: "Кромка", is_empty: false}
 """
 _SNAPSHOT = """\
 format: cveta2-managed-snapshot
@@ -74,7 +71,7 @@ def relocated_dataset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (original / "dataset.yaml").write_text(_METADATA, encoding="utf-8")
     (original / "snapshot.yaml").write_text(_SNAPSHOT, encoding="utf-8")
     (original / "tasks.csv").write_text(tasks_csv([]), encoding="utf-8")
-    save_classes(original, _REGISTRY)
+    save_classes(original, _REGISTRY, empty=[-1])
     (original / "dataset.csv").write_text(_DATASET_CSV, encoding="utf-8")
     header = (",".join(CSV_COLUMNS) + "\n").encode()
     for basename in ("obsolete.csv", "in_progress.csv", "deleted.csv"):
@@ -95,23 +92,17 @@ def test_open_and_in_memory_parsing_share_typed_metadata(relocated_dataset: Path
     metadata = dataset.metadata
     assert metadata == ManagedDataset.parse_yaml(_METADATA.encode()) == ManagedDataset.parse_yaml(_METADATA)
     assert [source.type for source in metadata.sources] == ["s3-csv", "cvat-project"]
-    assert metadata.classes is not None
-    assert metadata.classes["-1"].is_empty is True
-    assert metadata.classes["0"].name == "Кромка"
 
 
-def test_metadata_rereads_edited_yaml_and_preserves_omitted_and_empty_classes(relocated_dataset: Path) -> None:
+def test_metadata_rereads_edited_yaml(relocated_dataset: Path) -> None:
     from cveta2 import ManagedDataset
 
     dataset = ManagedDataset.open(relocated_dataset)
     initial = dataset.metadata
     metadata_path = relocated_dataset / "dataset.yaml"
-    without_classes = _METADATA.partition("classes:\n")[0]
-    metadata_path.write_text(without_classes, encoding="utf-8")
-    assert dataset.metadata.classes is None
-    metadata_path.write_text(f"{without_classes}classes: {{}}\n", encoding="utf-8")
-    assert dataset.metadata.classes == {}
-    assert initial.classes
+    metadata_path.write_text(_METADATA.replace("dataset: defects", "dataset: scratches"), encoding="utf-8")
+    assert dataset.metadata.clearml.dataset == "scratches"
+    assert initial.clearml.dataset == "defects"
 
 
 @pytest.mark.parametrize(
@@ -119,7 +110,7 @@ def test_metadata_rereads_edited_yaml_and_preserves_omitted_and_empty_classes(re
     [
         ("classes: [", "line"),
         (_METADATA + "schema_version: 1\n", "schema_version"),
-        (_METADATA.replace("is_empty: true", 'is_empty: "true"'), "is_empty"),
+        (_METADATA.replace("project_id: 123", 'project_id: "123"'), "project_id"),
     ],
     ids=("malformed", "duplicate-key", "invalid-type"),
 )
@@ -177,16 +168,15 @@ def test_cli_verify_reports_declared_missing_archive(
     assert archive.name in captured.out
 
 
-def test_verify_reloads_class_dictionary_after_open(relocated_dataset: Path) -> None:
+def test_verify_rereads_class_expectations_after_open(relocated_dataset: Path) -> None:
     from cveta2 import ManagedDataset
 
     dataset = ManagedDataset.open(relocated_dataset)
-    edited = _METADATA.replace('name: "Кромка", is_empty: false', 'name: "Кромка", is_empty: true')
-    (relocated_dataset / "dataset.yaml").write_text(edited, encoding="utf-8")
+    save_classes(relocated_dataset, _REGISTRY, empty=[-1, 0])
 
     result = dataset.verify()
     assert not result.ready
-    assert "class_presence_mismatch" in {finding.code for finding in result.findings}
+    assert "forbidden_class" in {finding.code for finding in result.findings}
 
 
 def test_verify_reports_progress_while_a_file_read_is_held(

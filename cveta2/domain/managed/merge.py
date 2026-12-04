@@ -64,10 +64,11 @@ class SourceTables:
 
 @dataclass(frozen=True)
 class FetchOptions:
-    """Optional extended tables to preserve for this generation."""
+    """What one managed fetch is asked to do: optional extended tables and annotation promotion."""
 
     raw: bool
     save_tasks: bool
+    skip_validation: bool
 
 
 @dataclass

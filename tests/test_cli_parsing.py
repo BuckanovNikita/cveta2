@@ -28,7 +28,7 @@ _PARSE_CASES: list[tuple[list[str], dict[str, object]]] = [
             "output_dir": "out",
             "raw": False,
             "completed_only": False,
-            "skip_validation": False,
+            "no_skip_validation": False,
             "no_images": False,
             "images_dir": None,
             "save_tasks": False,
@@ -45,7 +45,7 @@ _PARSE_CASES: list[tuple[list[str], dict[str, object]]] = [
             "out",
             "--raw",
             "--completed-only",
-            "--skip-validation",
+            "--no-skip-validation",
             "--no-images",
             "--images-dir",
             "imgs",
@@ -59,7 +59,7 @@ _PARSE_CASES: list[tuple[list[str], dict[str, object]]] = [
             "output_dir": "out",
             "raw": True,
             "completed_only": True,
-            "skip_validation": True,
+            "no_skip_validation": True,
             "no_images": True,
             "images_dir": "imgs",
             "save_tasks": True,
@@ -427,20 +427,28 @@ def test_task_run_dispatches_to_action(handler: str, argv: list[str]) -> None:
     mock_handler.assert_called_once()
 
 
-def test_fetch_task_rejects_skip_validation() -> None:
+@pytest.mark.parametrize("flag", ["--skip-validation", "--no-skip-validation"])
+def test_fetch_task_rejects_both_promotion_flags(flag: str) -> None:
     with pytest.raises(SystemExit):
-        _parse(["fetch-task", "-p", "p", "-t", "1", "-o", "out", "--skip-validation"])
+        _parse(["fetch-task", "-p", "p", "-t", "1", "-o", "out", flag])
 
 
-@pytest.mark.parametrize("enabled", [False, True])
+def test_fetch_rejects_the_removed_skip_validation_flag(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as caught:
+        _parse(["fetch", "-p", "p", "-o", "out", "--skip-validation"])
+    assert caught.value.code == 2
+    assert "--skip-validation" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("opted_out", [False, True])
 @pytest.mark.usefixtures("test_config")
-def test_fetch_forwards_and_echoes_skip_validation(
+def test_fetch_promotes_by_default_and_echoes_only_the_opt_out(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
     *,
-    enabled: bool,
+    opted_out: bool,
 ) -> None:
-    """A resolved rerun command keeps the opt-in alongside service options."""
+    """A resolved rerun command keeps the opt-out alongside service options."""
     with (
         patch_cli_client(),
         patch("cveta2.interfaces.commands.fetch.fetch_project") as service,
@@ -449,6 +457,8 @@ def test_fetch_forwards_and_echoes_skip_validation(
             return_value=tmp_path / "chosen",
         ),
     ):
-        CliApp().run(["fetch", "-p", "1", "-o", "out", "--no-images"] + (["--skip-validation"] if enabled else []))
-    assert service.call_args.args[2].skip_validation is enabled
-    assert ("--skip-validation" in capsys.readouterr().out) is enabled
+        CliApp().run(["fetch", "-p", "1", "-o", "out", "--no-images"] + (["--no-skip-validation"] if opted_out else []))
+    assert service.call_args.args[2].skip_validation is not opted_out
+    out = capsys.readouterr().out
+    assert ("--no-skip-validation" in out) is opted_out
+    assert " --skip-validation" not in out

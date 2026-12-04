@@ -30,7 +30,7 @@ def _encode(model: BaseModel) -> bytes:
 
 
 def parse_metadata(content: str | bytes, name: str = "dataset.yaml") -> ManagedDefinition:
-    """Read the ordered source definition and optional frozen classes without I/O."""
+    """Read the ordered source definition without I/O."""
     return _decode(content, name, ManagedDefinition)
 
 

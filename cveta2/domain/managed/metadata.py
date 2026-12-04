@@ -5,7 +5,7 @@ from pathlib import PurePosixPath, PureWindowsPath
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
 
 from cveta2.domain.bundle.models import ImageRoots
 from cveta2.domain.configuration.models import ClearMLDestination, PublicationSettings, has_url_userinfo
@@ -37,7 +37,6 @@ def _current_layout(value: object) -> object:
 type DefinitionVersion = Annotated[
     int, BeforeValidator(_current_layout), Field(ge=DEFINITION_VERSION, le=DEFINITION_VERSION)
 ]
-type RegistryNumber = Annotated[str, Field(pattern=r"^(0|-?[1-9][0-9]*)$")]
 
 
 class CvatProjectSource(ManagedRecord):
@@ -90,13 +89,6 @@ def require_unique_sources(sources: Sequence[ManagedSource]) -> None:
         raise ValueError("Duplicate source identity in sources")
 
 
-class FrozenClass(ManagedRecord):
-    """Class name and object presence at publication, keyed by registry number."""
-
-    name: str = Field(min_length=1)
-    is_empty: bool
-
-
 class ManagedImageRoots(ImageRoots):
     """Cache directories observed by the producer and readable after relocation."""
 
@@ -114,7 +106,7 @@ class ManagedImageRoots(ImageRoots):
 
 
 class ManagedDefinition(ManagedRecord):
-    """The ordered inputs, publication destination and optional frozen classes."""
+    """The ordered inputs, class API and publication destination."""
 
     format: Literal["cveta2-managed"]
     schema_version: DefinitionVersion
@@ -122,7 +114,17 @@ class ManagedDefinition(ManagedRecord):
     api_url: str
     sources: list[ManagedSource] = Field(min_length=1)
     images: ManagedImageRoots
-    classes: dict[RegistryNumber, FrozenClass] | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @model_validator(mode="before")
+    @classmethod
+    def retired_frozen_classes(cls, data: object) -> object:
+        """Refuse the classes block that publication used to compute, instead of an unknown-field error."""
+        if isinstance(data, dict) and "classes" in data:
+            raise ValueError(
+                "dataset.yaml no longer holds frozen classes; class expectations live in classes.yaml, "
+                "so remove the classes block"
+            )
+        return data
 
     @field_validator("api_url")
     @staticmethod
@@ -135,14 +137,4 @@ class ManagedDefinition(ManagedRecord):
     def ordered_sources(value: list[ManagedSource]) -> list[ManagedSource]:
         """Reject duplicate CVAT projects and S3 object URIs."""
         require_unique_sources(value)
-        return value
-
-    @field_validator("classes")
-    @staticmethod
-    def supplied_classes(value: dict[str, FrozenClass] | None) -> dict[str, FrozenClass]:
-        """Require a mapping whenever classes are supplied."""
-        if value is None:
-            raise ValueError("Omit classes in a draft or supply a mapping")
-        if len({entry.name for entry in value.values()}) != len(value):
-            raise ValueError("Duplicate class name in frozen classes")
         return value

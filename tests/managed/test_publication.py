@@ -44,7 +44,7 @@ def test_publish_reruns_current_draft_checks_and_keeps_diagnostics(
 
     assert error.value.result is not None
     assert error.value.result.errors_csv == directory / "errors.csv"
-    assert len(calls) == 2
+    assert calls == []
     assert original.read_bytes() == edited
     assert (directory / "errors.csv").is_file()
     report = json.loads((directory / "report.json").read_text(encoding="utf-8"))
@@ -92,7 +92,7 @@ def test_publish_uses_current_storage_and_exact_fresh_staging(
     monkeypatch.setattr(ClearMLStore, "publish_managed", publish)
     main(["dataset", "publish", str(directory)])
 
-    assert len(calls) == 2
+    assert calls == []
     assert len(sent) == 1
     captured = capsys.readouterr()
     assert "Проверка архивов" in captured.out
@@ -150,7 +150,7 @@ def test_lost_finalize_response_reconciles_pending_receipt_without_creating_agai
     assert result.dataset_id == "already-finalized"
     assert len(sent) == 1
     assert len(reconciled) == 1
-    assert len(calls) == 1
+    assert calls == []
     assert not (directory / _PENDING).exists()
     report = json.loads((directory / "report.json").read_text(encoding="utf-8"))
     assert "publication_failure" not in report
@@ -191,7 +191,7 @@ def test_unknown_create_outcome_keeps_receipt_and_blocks_another_create(
 
     assert (directory / _PENDING).read_bytes() == pending
     assert len(sent) == 1
-    assert len(calls) == 1
+    assert calls == []
 
 
 def test_pending_unfinalized_child_requires_the_same_current_verified_payload(
@@ -237,4 +237,4 @@ def test_pending_unfinalized_child_requires_the_same_current_verified_payload(
 
     assert result.dataset_id == "unfinished"
     assert ids == [None, "unfinished"]
-    assert len(calls) == 3
+    assert calls == []

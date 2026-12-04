@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     import pandas as pd
 
     from cveta2.application.ports.managed_progress import Phase
-    from cveta2.domain.bundle.models import ApiClass, Publication
+    from cveta2.domain.bundle.models import Publication
     from cveta2.domain.configuration.models import ClearMLDestination
     from cveta2.domain.managed.publication import (
         ManagedPublicationPreview,
@@ -28,11 +28,10 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class PublicationServices:
-    """Files, parent, registry, inspected images and observable operation stages."""
+    """Files, parent, inspected images and observable operation stages; never the class API."""
 
     read_draft: Callable[[Path], PublicationDraft]
     read_parent: Callable[[ClearMLDestination, str | None], PublicationParent | None]
-    fetch_registry: Callable[[str], Sequence[ApiClass]]
     sync_media_sources: Callable[[PublicationDraft], tuple[PublicationImageCache, ...]]
     inspect_media: Callable[[Path, PublicationDraft, Sequence[PublicationImageCache]], PublicationMedia]
     matching_roots: Callable[[pd.DataFrame, Sequence[Sequence[Path]]], list[str]]
