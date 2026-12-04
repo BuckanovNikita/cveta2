@@ -1,15 +1,15 @@
 [build-system]
-requires = ["hatchling>=1.27"]
+requires = ["hatchling>=1.27", "hatch-fancy-pypi-readme>=25.1"]
 build-backend = "hatchling.build"
 
 [project]
 name = "cveta2"
-dynamic = ["version"]
+dynamic = ["version", "readme"]
 description = "CVAT project annotation utilities"
-readme = "README.md"
 requires-python = ">=3.12,<3.14"
 license = "MIT"
-authors = [{ name = "Buckanov Nikita", email = "buckanov32@gmail.com" }]
+license-files = ["LICENSE"]
+authors = [{ name = "Buckanov Nikita" }]
 keywords = ["cvat", "annotations", "dataset", "yolo", "coco", "computer-vision"]
 classifiers = [
     "Development Status :: 3 - Alpha",
@@ -23,7 +23,7 @@ classifiers = [
 dependencies = [
     "boto3>=1.42.49",
     "cvat-sdk>=2.82.0",
-    "detection-dataset-contract @ git+https://github.com/sv-vibe/detection-dataset-contract.git@v1.0.0",
+    "detection-dataset-contract>=1.0.1,<2",
     "loguru>=0.7.3",
     "pandas>=2.2.3",
     "pandera[pandas]>=0.34.1,<0.35",
@@ -48,13 +48,28 @@ Issues = "https://github.com/sv-vibe/cveta2/issues"
 [project.scripts]
 cveta2 = "cveta2.cli:main"
 
-[tool.hatch.metadata]
-allow-direct-references = true
-
 # The version lives in the package, so neither this file nor uv.lock repeats it
 # and a release changes no dependency metadata.
 [tool.hatch.version]
 path = "cveta2/__init__.py"
+
+# README.md is written for GitHub. PyPI serves the same text from pypi.org, where a
+# relative link leads nowhere and a mermaid block is shown as source, so the build
+# points each relative link at the release tag and replaces the diagram with a link.
+[tool.hatch.metadata.hooks.fancy-pypi-readme]
+content-type = "text/markdown"
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.fragments]]
+path = "README.md"
+
+# The diagram first: its replacement is already an absolute link.
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '(?s)```mermaid\n.*?\n```'
+replacement = 'Схема команд есть в [README на GitHub](https://github.com/sv-vibe/cveta2/blob/v$HFPR_VERSION/README.md#какие-команды-для-какой-задачи).'
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '\]\((?!https?://|mailto:|#)([^)\s]+)\)'
+replacement = '](https://github.com/sv-vibe/cveta2/blob/v$HFPR_VERSION/\1)'
 
 [tool.hatch.build.targets.wheel]
 packages = ["cveta2"]
@@ -107,8 +122,9 @@ commit_message = "chore(release): {version}"
 # Author, committer and tagger of the release commit and annotated tag.
 commit_author = "github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>"
 no_git_verify = false
-# Releases run only in GitHub Actions (.github/workflows/release.yml). There is no
-# build command: a release stamps the version file and the changelog, nothing else.
+# semantic-release runs only in GitHub Actions (.github/workflows/release.yml). It has
+# no build command: it stamps the version file and the changelog and pushes the release
+# commit and tag. The tag starts .github/workflows/pypi.yml, which builds and uploads.
 
 [tool.semantic_release.commit_parser_options]
 # GitHub squash merges list the merged commits in the body; read each one, so a PR

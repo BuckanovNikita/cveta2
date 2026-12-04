@@ -347,7 +347,7 @@ requires-dist = [
     { name = "boto3", specifier = ">=1.42.49" },
     { name = "clearml", extras = ["s3"], specifier = ">=2.1.12,<3" },
     { name = "cvat-sdk", specifier = ">=2.82.0" },
-    { name = "detection-dataset-contract", git = "https://github.com/sv-vibe/detection-dataset-contract.git?rev=v1.0.0" },
+    { name = "detection-dataset-contract", specifier = ">=1.0.1,<2" },
     { name = "imagesize", specifier = ">=2.0.1" },
     { name = "loguru", specifier = ">=0.7.3" },
     { name = "pandas", specifier = ">=2.2.3" },
@@ -408,8 +408,12 @@ wheels = [
 
 [[package]]
 name = "detection-dataset-contract"
-version = "1.0.0"
-source = { git = "https://github.com/sv-vibe/detection-dataset-contract.git?rev=v1.0.0#b4a3c1304294b8baddd4bc27f5fd9535a57778ca" }
+version = "1.0.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/cb/82/5ff1429e8ba5b8d88454ad7ed6dc0f93c10ad7b70384216018823e7a4ccb/detection_dataset_contract-1.0.1.tar.gz", hash = "sha256:f62c66af750591ca54ed7ea95c52cf9235362253b7291a78d4caeade77d622ea", size = 5637, upload-time = "2026-12-04T17:32:56.72Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ee/f3/eebdca309d9cc4ce513b8229c01a354e57ffe2ed3443d520f5d8cf3ac276/detection_dataset_contract-1.0.1-py3-none-any.whl", hash = "sha256:0b2f2fcbaf21f9d68b78b79517d4f265257edc2dd1d5453f82ed405fc3673d1a", size = 7058, upload-time = "2026-12-04T17:32:55.728Z" },
+]
 
 [[package]]
 name = "execnet"
