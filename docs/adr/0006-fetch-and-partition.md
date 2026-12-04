@@ -1,6 +1,6 @@
 # Use completed CVAT results to decide which image annotations are current
 
-Pinned source references use `BuckanovNikita/cveta2@8bf1e29ad4176e47419c87797b554315798051b3`.
+Pinned source references use `sv-vibe/cveta2@8bf1e29ad4176e47419c87797b554315798051b3`.
 
 ## Current result per image
 

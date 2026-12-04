@@ -1,6 +1,6 @@
 # Issues and pull requests
 
-Track work in GitHub repository `BuckanovNikita/cveta2`. Search open and closed issues before filing. Imported issues retain their `SIP-NN` identifiers for lookup. Reference new work by GitHub issue number. Read the body, comments and related blockers or PRs when taking an issue. For migration history, follow the snapshot reference on the imported issue.
+Track work in GitHub repository `sv-vibe/cveta2`. Search open and closed issues before filing. Imported issues retain their `SIP-NN` identifiers for lookup. Reference new work by GitHub issue number. Read the body, comments and related blockers or PRs when taking an issue. For migration history, follow the snapshot reference on the imported issue.
 
 ## Triage
 

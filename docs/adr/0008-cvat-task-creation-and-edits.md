@@ -1,6 +1,6 @@
 # Make CVAT task creation resumable and scope edits to the selected CVAT entity
 
-Pinned source references use `BuckanovNikita/cveta2@8bf1e29ad4176e47419c87797b554315798051b3`.
+Pinned source references use `sv-vibe/cveta2@8bf1e29ad4176e47419c87797b554315798051b3`.
 
 ## Frame selection
 

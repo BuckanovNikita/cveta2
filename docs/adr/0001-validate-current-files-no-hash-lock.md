@@ -1,6 +1,6 @@
 # Validate the current files at publication
 
-Pinned source references use `BuckanovNikita/cveta2@8bf1e29ad4176e47419c87797b554315798051b3`.
+Pinned source references use `sv-vibe/cveta2@8bf1e29ad4176e47419c87797b554315798051b3`.
 
 In 0.15, editing a row after preparation invalidated the recorded checksums. Since 0.16, publication reads the files as they are and validates their contents. Users can correct annotations, classes, roots or splits in a prepared bundle.
 
