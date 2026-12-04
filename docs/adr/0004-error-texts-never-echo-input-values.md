@@ -1,6 +1,6 @@
 # Name the location of a value that can hold a secret
 
-Pinned source references use `BuckanovNikita/cveta2@8bf1e29ad4176e47419c87797b554315798051b3`.
+Pinned source references use `sv-vibe/cveta2@8bf1e29ad4176e47419c87797b554315798051b3`.
 
 Configuration and dataset diagnostics get pasted into shared issues. A diagnostic therefore never prints a value that can hold a secret: a URL, an S3 URL, anything with URL userinfo, a token, or free text in a field meant for something else (a cell refused as a task ID is such text). It names the field, path, line, column, row or entry instead. A diagnostic may print a local filesystem path, because the path finds the row faster than a row number and carries no secret. A value meant to be a local path counts as URL-shaped when it contains `://`, even in an absolute path, or when it has URL userinfo and either is not an absolute path or starts with two slashes or two backslashes, as a network-path reference does (see below). A local root is refused as a URL on a narrower test: it contains `://`, or it starts with two slashes or two backslashes and has URL userinfo. A URL-shaped value, or one that is not a string, is named by its location. A YAML syntax error omits the source line. A diagnostic for an external exception should name the exception's class rather than repeat its text. An OS error about a local file may be repeated, because it carries only the local path. When a value can hold a secret, the regression check must show that the value is absent from the output.
 

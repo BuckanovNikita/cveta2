@@ -1,6 +1,6 @@
 # Keep a noninteractive Python API behind stable public names
 
-Pinned source references use `BuckanovNikita/cveta2@8bf1e29ad4176e47419c87797b554315798051b3`.
+Pinned source references use `sv-vibe/cveta2@8bf1e29ad4176e47419c87797b554315798051b3`.
 
 ## Calling the public API
 

@@ -23,7 +23,7 @@ classifiers = [
 dependencies = [
     "boto3>=1.42.49",
     "cvat-sdk>=2.82.0",
-    "detection-dataset-contract @ git+https://github.com/BuckanovNikita/detection-dataset-contract.git@v1.0.0",
+    "detection-dataset-contract @ git+https://github.com/sv-vibe/detection-dataset-contract.git@v1.0.0",
     "loguru>=0.7.3",
     "pandas>=2.2.3",
     "pandera[pandas]>=0.34.1,<0.35",
@@ -40,10 +40,10 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/BuckanovNikita/cveta2"
-Repository = "https://github.com/BuckanovNikita/cveta2"
-Changelog = "https://github.com/BuckanovNikita/cveta2/blob/main/CHANGELOG.md"
-Issues = "https://github.com/BuckanovNikita/cveta2/issues"
+Homepage = "https://github.com/sv-vibe/cveta2"
+Repository = "https://github.com/sv-vibe/cveta2"
+Changelog = "https://github.com/sv-vibe/cveta2/blob/main/CHANGELOG.md"
+Issues = "https://github.com/sv-vibe/cveta2/issues"
 
 [project.scripts]
 cveta2 = "cveta2.cli:main"

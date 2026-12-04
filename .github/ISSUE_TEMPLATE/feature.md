@@ -41,7 +41,7 @@ flowchart LR
 
 ### Taskfile checks
 
-Clean-tip acceptance with automatic worker selection uses `CVETA2_TEST_WORKERS=auto uv run --locked task acceptance`. [Taskfile.yml](https://github.com/BuckanovNikita/cveta2/blob/main/Taskfile.yml)
+Clean-tip acceptance with automatic worker selection uses `CVETA2_TEST_WORKERS=auto uv run --locked task acceptance`. [Taskfile.yml](https://github.com/sv-vibe/cveta2/blob/main/Taskfile.yml)
 
 **Clean-tip acceptance**
 
