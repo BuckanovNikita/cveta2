@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import shutil
@@ -15,6 +16,7 @@ import pytest
 import yaml
 
 from cveta2 import ManagedDataset
+from cveta2.adapters.files.cache_folders import FolderImageStore
 from cveta2.domain.errors import Cveta2Error
 from cveta2.domain.models import ProjectInfo
 from cveta2.domain.storage import CloudStorageInfo
@@ -280,12 +282,37 @@ def test_path_only_row_held_in_second_folder_syncs(tmp_path: Path, monkeypatch: 
 
 def test_path_only_row_deleted_everywhere_is_downloaded_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cached = complete_unkeyed(tmp_path, monkeypatch)
+    before = outcome(check(cached, tmp_path / "before"))
     for project in cached.projects:
         (project / "val.jpg").unlink()
-    result = check(cached)
+    result = check(cached, tmp_path / "after")
     assert len(cached.s3.list_requests) == 1
     assert cached.s3.get_calls == ["bucket/images/val.jpg"]
     assert result.changes.quarantined_images == ()
+    assert outcome(result) == before
+
+
+def test_folder_switched_off_during_the_look_is_left_out_of_the_preview(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cached = complete(tmp_path, monkeypatch)
+    bad = tmp_path / "shared-1"
+    original = FolderImageStore._mode_below
+
+    def mode_below(root: Path, destination: Path) -> int:
+        if root == bad:
+            raise OSError(errno.EIO, "io error")
+        return original(root, destination)
+
+    monkeypatch.setattr(FolderImageStore, "_mode_below", staticmethod(mode_below))
+    result = check(cached, tmp_path / "out")
+    assert cached.s3.list_requests == []
+    assert result.preview_directory is not None
+    local_root = ManagedDataset.open(result.preview_directory).metadata.images.local_root
+    assert local_root
+    assert not any(str(bad) in root for root in local_root)
+    rows = pd.read_csv(result.preview_directory / "dataset.csv")
+    assert not any(str(bad) in cell for cell in rows["image_path"].astype(str))
 
 
 def test_key_with_hash_claims_through_its_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -459,9 +486,12 @@ def test_no_writable_folder_names_the_project_and_the_count(
 ) -> None:
     check(read_only_folder(tmp_path, monkeypatch))
     assert not any("изображений датасета уже есть" in line for line in capture_info_logs)
-    assert any(
-        "Проект CVAT 123: 1 изображений" in line and "ни один общий каталог кэша" in line for line in capture_info_logs
-    )
+    warnings = [
+        line
+        for line in capture_info_logs
+        if "Проект CVAT 123: 1 изображений" in line and "ни один общий каталог кэша" in line
+    ]
+    assert len(warnings) == 1
 
 
 @_SKIP_ROOT
