@@ -31,7 +31,7 @@ _Russian_: сессия интеграционных тестов
 ## Packaging and release
 
 **Release**:
-A version of the cveta2 package identified by a Git tag. The release workflow derives the version and changelog from merged commits.
+A version of the cveta2 package identified by a Git tag and uploaded to PyPI as a source distribution and a wheel. The release workflow derives the version and changelog from merged commits; the PyPI workflow uploads the tagged files.
 _Russian_: выпуск версии cveta2
 
 For CVAT tasks, datasets and publication, see the `GLOSSARY.md`.

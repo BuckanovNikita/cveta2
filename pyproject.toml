@@ -125,8 +125,9 @@ commit_message = "chore(release): {version}"
 # Author, committer and tagger of the release commit and annotated tag.
 commit_author = "github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>"
 no_git_verify = false
-# Releases run only in GitHub Actions (.github/workflows/release.yml). There is no
-# build command: a release stamps the version file and the changelog, nothing else.
+# semantic-release runs only in GitHub Actions (.github/workflows/release.yml). It has
+# no build command: it stamps the version file and the changelog and pushes the release
+# commit and tag. The tag starts .github/workflows/pypi.yml, which builds and uploads.
 
 [tool.semantic_release.commit_parser_options]
 # GitHub squash merges list the merged commits in the body; read each one, so a PR
