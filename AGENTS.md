@@ -4,6 +4,7 @@
 - Use the glossary's English terms in issues, code and tests, and its Russian equivalents in user guides. Check existing usage for unlisted terms. Snapshot examples describe the revision cited. Check current behavior in code and identify the affected ADR and rationale when proposing a different decision.
 - When filing a GitHub feature issue, including a child implementation ticket, fill in the Markdown body from `.github/ISSUE_TEMPLATE/feature.md`.
 - For GitHub issue triage, blockers, wayfinding or PR issue references, use `docs/agents/issue-tracker.md`. For stand discovery, admission waits, reconnects, wheel refresh or replay, use `docs/agents/kept-session.md`.
+- After changing the root `README.md`, the packaging tables of `pyproject.toml` or `scripts/check_wheel.sh`, run `uv run --locked task check-wheel`. The release tag runs the same check on the PyPI description built from `README.md`, and a failure there leaves that version off PyPI.
 
 ## Documentation
 

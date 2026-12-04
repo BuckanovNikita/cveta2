@@ -1,6 +1,6 @@
 # Upload each release to PyPI from its tag and derive releases from merged changes
 
-Pinned source references use `sv-vibe/cveta2@3383c5bcc59cad557c656e1a1070387319cf5e12`.
+Pinned source references use `sv-vibe/cveta2@c16d58d999625983ab811c66620414f2d6d04516`.
 
 ## Package build
 
@@ -12,11 +12,11 @@ A push to main, which is how a merged PR arrives, triggers a serialized job on m
 
 ## PyPI upload
 
-`pypi.yml` runs on a `v*` tag push, or by hand from `main` with a tag. It is separate from the release job because it is keyed on the tag, sits outside the `release-main` concurrency group and never shares a job with the deploy key. The build job has no credentials. It refuses a tag that is not `chore(release): <version>` on `main`, builds once, and runs `twine check --strict` and `scripts/check_wheel.sh` on those files. The upload job runs no repository code and holds only `id-token: write` in the `pypi` environment, which accepts `v*` tags and `main`. PyPI Trusted Publishing means no token is stored. Renaming `pypi.yml`, the environment, the repository or the organization requires changing the publisher on PyPI first. Anyone who can push a `v*` tag can cause an upload, as anyone who can merge can cause a release. PyPI workflow (`.github/workflows/pypi.yml`) · Wheel check (`scripts/check_wheel.sh`)
+`pypi.yml` runs on a `v*` tag push, or by hand from `main` with a tag. It is separate from the release job because it is keyed on the tag, sits outside the `release-main` concurrency group and never shares a job with the deploy key. The build job has no upload or write credentials. It refuses a tag that is not `chore(release): <version>` on `main`, builds once, and runs `twine check --strict` on both files and `scripts/check_wheel.sh` checks the wheel. The upload job runs no repository code and holds only `id-token: write` in the `pypi` environment, which accepts `v*` tags and `main`. PyPI Trusted Publishing means no token is stored. Renaming `pypi.yml`, the environment, the repository or the organization requires changing the publisher on PyPI first. Anyone who can push a `v*` tag can cause an upload, as anyone who can merge can cause a release. PyPI workflow (`.github/workflows/pypi.yml`) · Wheel check (`scripts/check_wheel.sh`)
 
 ## Recovery
 
-PyPI never accepts different bytes under an uploaded file name, nor the name of a deleted file, so a bad upload is yanked and fixed by the next release. A failed upload is retried with "re-run failed jobs", which reuses the same files while the 7-day artifact exists. A tag-push run and its re-runs use `pypi.yml` from the tagged commit, so a defect in the workflow is fixed on `main` and the tag is uploaded with `gh workflow run pypi.yml --ref main -f tag=vX.Y.Z`. The build always uses the tagged commit's package, README and `scripts/check_wheel.sh`: if a check fails there, that version stays off PyPI and the fix ships in the next release. If semantic-release pushed the release commit but not the tag, push the tag by hand. PyPI workflow (`.github/workflows/pypi.yml`)
+PyPI never accepts different bytes under an uploaded file name, nor the name of a deleted file, so a bad upload is yanked and fixed by the next release. A failed upload is retried with "re-run failed jobs", which reuses the same files while the 7-day artifact exists. A tag-push run and its re-runs use `pypi.yml` from the tagged commit, so a defect in the workflow is fixed on `main` and the tag is uploaded with `gh workflow run pypi.yml --ref main -f tag=vX.Y.Z`. If no PyPI run appears for a new release tag, start it with `gh workflow run pypi.yml --ref main -f tag=vX.Y.Z`. The build always uses the tagged commit's package, README and `scripts/check_wheel.sh`: if a check fails there, that version stays off PyPI and the fix ships in the next release. If semantic-release pushed the release commit but not the tag, push the tag by hand. PyPI workflow (`.github/workflows/pypi.yml`)
 
 ## Main protection
 
