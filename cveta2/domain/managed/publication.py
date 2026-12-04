@@ -11,7 +11,7 @@ from cveta2.domain.configuration.models import ClearMLDestination
 from cveta2.domain.managed.metadata import ManagedDatasetError, ManagedRecord, SchemaVersion
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from pathlib import Path, PurePosixPath
 
     import pandas as pd
 
@@ -52,7 +52,17 @@ class PublicationImageCache:
     storage: CloudStorageInfo | None
     ignored_prefix: str | None
     listed_keys: frozenset[str] | None = None
-    current_directory_name: str | None = None
+    current_directory: PurePosixPath | None = None  # images/<organization>/<name>.<ID> below a folder root
+
+    @property
+    def current_directory_name(self) -> str | None:
+        """The last component of the current-name directory."""
+        return None if self.current_directory is None else self.current_directory.name
+
+    @property
+    def syncable(self) -> bool:
+        """Whether the project's CVAT lookup gave both a cloud storage and a directory."""
+        return self.storage is not None and self.current_directory is not None
 
 
 @dataclass(frozen=True)

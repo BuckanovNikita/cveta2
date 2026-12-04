@@ -7,6 +7,8 @@ registry calls; the staged payload is still read back by offline verification.
 from __future__ import annotations
 
 import json
+from contextlib import nullcontext
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
@@ -94,12 +96,25 @@ def _inspect(_directory: Path, draft: PublicationDraft, _caches: object) -> Publ
     return PublicationMedia(MediaInspection(facts), paths, ())
 
 
+@dataclass(frozen=True)
+class _Media:
+    """Media sources that sync nothing and find every referenced image."""
+
+    directory: Path
+    draft: PublicationDraft
+
+    def sync(self) -> None:
+        """Nothing to sync."""
+
+    def inspect(self) -> PublicationMedia:
+        return _inspect(self.directory, self.draft, ())
+
+
 def _services() -> PublicationServices:
     return PublicationServices(
         read_draft=read_publication_draft,
         read_parent=lambda _destination, _expected: None,
-        sync_media_sources=lambda _draft: (),
-        inspect_media=_inspect,
+        media_sources=lambda directory, draft: nullcontext(_Media(directory, draft)),
         matching_roots=lambda _clean, _projects: [],
         write_preview=write_publication_preview,
         phase=silent_phase,

@@ -20,10 +20,21 @@ if TYPE_CHECKING:
         PendingPublication,
         PublicationAttempt,
         PublicationDraft,
-        PublicationImageCache,
         PublicationMedia,
         PublicationParent,
     )
+
+
+class MediaSources(Protocol):
+    """One check's image cache: sync the declared projects, then inspect the rows."""
+
+    def sync(self) -> None:
+        """Bring the shared cache folders up to date; failures warn."""
+        ...
+
+    def inspect(self) -> PublicationMedia:
+        """Find every row's file in the cache the sync left and read its header."""
+        ...
 
 
 @dataclass(frozen=True)
@@ -32,8 +43,7 @@ class PublicationServices:
 
     read_draft: Callable[[Path], PublicationDraft]
     read_parent: Callable[[ClearMLDestination, str | None], PublicationParent | None]
-    sync_media_sources: Callable[[PublicationDraft], tuple[PublicationImageCache, ...]]
-    inspect_media: Callable[[Path, PublicationDraft, Sequence[PublicationImageCache]], PublicationMedia]
+    media_sources: Callable[[Path, PublicationDraft], AbstractContextManager[MediaSources]]
     matching_roots: Callable[[pd.DataFrame, Sequence[Sequence[Path]]], list[str]]
     write_preview: Callable[[Path, Path | None, PublicationAttempt], ManagedPublicationPreview]
     phase: Phase

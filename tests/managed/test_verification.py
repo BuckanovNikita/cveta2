@@ -36,6 +36,7 @@ if TYPE_CHECKING:
     from typing import Any
 
     from cveta2.adapters.execution.progress import ProgressEvent
+    from cveta2.application.ports.cache_folders import CacheFolders
     from cveta2.domain.managed.publication import PublicationDraft, PublicationImageCache, PublicationMedia
 
 
@@ -541,7 +542,7 @@ def test_verify_releases_cache_sync_and_media_only_after_waiting_progress(
     media = "Проверка изображений"
     reached = {stage: threading.Event() for stage in (sync, media)}
     ticks = dict.fromkeys(reached, 0)
-    synchronize = managed_publication._sync_media_sources
+    synchronize = managed_publication._sync_project
     inspect = managed_publication._inspect_media
 
     def observe(event: ProgressEvent) -> None:
@@ -550,9 +551,9 @@ def test_verify_releases_cache_sync_and_media_only_after_waiting_progress(
             if ticks[event.stage] == 2:
                 reached[event.stage].set()
 
-    def wait_on_sync(draft: PublicationDraft) -> tuple[PublicationImageCache, ...]:
+    def wait_on_sync(project_id: int, cache: PublicationImageCache, folders: CacheFolders) -> PublicationImageCache:
         assert reached[sync].wait(3)
-        return synchronize(draft)
+        return synchronize(project_id, cache, folders)
 
     def wait_on_media(
         path: Path, draft: PublicationDraft, projects: Sequence[PublicationImageCache]
@@ -560,7 +561,7 @@ def test_verify_releases_cache_sync_and_media_only_after_waiting_progress(
         assert reached[media].wait(3)
         return inspect(path, draft, projects)
 
-    monkeypatch.setattr(managed_publication, "_sync_media_sources", wait_on_sync)
+    monkeypatch.setattr(managed_publication, "_sync_project", wait_on_sync)
     monkeypatch.setattr(managed_publication, "_inspect_media", wait_on_media)
     with ManagedDataset.observe_progress(observe, interval=0.01):
         result = ManagedDataset.open(directory).verify(for_publish=True)
